@@ -766,3 +766,24 @@ makes itself. Where a write decides (a step, a login, a create), it is repeated 
 passkeys) in a random order that never strictly alternates and at spread places among all requests. Every closing proof ends with 8 reads a side in a secret random order (1 in 12,870).
 
 Tests: `harness/test_session_identity.py`, `harness/test_session_identity_accounts.py`, `harness/test_clean_twin_identity.py`.
+
+## Default and guessable passwords (`validators.password_checks`, off by default)
+
+WSTG-ATHN-02; CWE-1392 for a vendor's default, CWE-521 for another named password. Needs `validators.active_enabled`,
+`validators.allow_mutating_replay` and `mutating_ceiling_by_check: {password_checks: 9}` at least. `passive-only` forces it off.
+
+- **Who.** Only accounts in `engagement_terms.password_accounts` (`{login, account, email}`, `email` optional). Without the list
+  nothing is sent. Accounts the run came across are suggested for the list, never tried; an account of the run is not guessed.
+- **How often.** At most 5 tries for an account, for good, counted before each send in `harness/password_tries.db`. The rows are
+  keyed hashes; the key is `harness/.password_tries_key`. No setting, restart, new list, host wipe or other engagement store gives
+  more. If one of the two files is lost, nothing is tried. `max_tries_per_login` holds all accounts of a login page together.
+- **What.** The documented default of a product the captures show, the operator's `password_file` (one password a line, or
+  `account<TAB>password`), then the company's or product's name with the year or 123. At most two candidates for an account.
+- **When it stops.** At the first answer that speaks of a lockout or a limit, 423, 429, `Retry-After`, a captcha, a second factor,
+  a slower answer, a mail about it (`mail_sink`), or any wrong answer unlike the first. That ends the account for good; two
+  accounts end the login page. At the end the run's own login is used once; if it fails, that is said first.
+
+Writes for one account: at most 5 tries, 2 logins of the run's own account and 2 logouts. A session that signed in only reads the
+page that names its account, and is logged out the way that page or a capture shows; otherwise the result says it was left open.
+
+Tests: `harness/test_password_checks.py`, `harness/test_password_checks_chance.py`, `harness/test_clean_twin_passwords.py`.

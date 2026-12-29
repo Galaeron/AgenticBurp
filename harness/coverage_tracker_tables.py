@@ -333,6 +333,8 @@ _LEG_CONFIRMATIONS = {
     # validators.session_identity: accounts and objects of the run; each needs allow_mutating_replay and an
     # entry of its own in mutating_ceiling_by_check (guardrails.CEILING_LEGS).
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
+    # WSTG-ATHN-02: only accounts in engagement_terms.password_accounts, five tries each in the engagement.
+    "password_checks",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

@@ -146,6 +146,7 @@ harness.job_status
 harness.knowledge
 harness.run_journal
 harness.self_ownership
+harness.password_tries
 harness.store*
 
 [run]

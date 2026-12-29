@@ -29,6 +29,7 @@ from harness.testing_fixtures.fake_store import temp_store
 
 from .clean_twin import HOST, PAGES, TOKENS, USERS, Capture, Twin
 from .clean_twin_execution import ZONE, dns_port
+from .clean_twin_passwords import LISTED
 from .clean_twin_reset import ADDRESSES, mail_folder
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
@@ -38,7 +39,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "query_injection type_confusion repeated_parameters "
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
-           "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey").split()
+           "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks").split()
 
 
 class _Sinks(HTMLParser):
@@ -138,6 +139,9 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         # The rule that makes a second working session a finding.
         config.setdefault("engagement_terms", {})["one_session_per_account"] = any(p.group == "one_session" for p in known)
         validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
+        validators["password_checks"].update(enabled=True, pause_seconds=0.0, company="Acme", max_tries_per_login=5)
+        config["engagement_terms"]["password_accounts"] = [
+            {"login": f"http://{HOST}:{port}/{p.name}/login", "account": LISTED[p.name]} for p in known if p.name in LISTED]
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)

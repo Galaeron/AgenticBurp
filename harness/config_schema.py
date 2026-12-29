@@ -365,6 +365,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.session_identity.lookalike_names",
     "validators.session_identity.captcha",
     "validators.session_identity.passkeys",
+    # It tries passwords for the accounts the engagement terms list.
+    "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

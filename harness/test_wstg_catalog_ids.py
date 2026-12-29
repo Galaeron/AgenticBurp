@@ -96,6 +96,7 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
                      "auth_sequence"),
     "WSTG-ATHN-11": ("Multi-Factor Authentication (MFA)", "auth", "auth_sequence"),
     "WSTG-SESS-02": ("Cookies Attributes", "crypto", "crypto"),
+    "WSTG-ATHN-02": ("Default Credentials", "default_credentials", "password_checks"),
     "WSTG-SESS-08": ("Session Puzzling", "session_puzzling", "session_puzzling"),
     "WSTG-SESS-11": ("Concurrent Sessions", "parallel_sessions", "parallel_sessions"),
     "WSTG-IDNT-05": ("Weak or Unenforced Username Policy", "lookalike_account", "lookalike_name"),
@@ -459,7 +460,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 122)
+        self.assertEqual(rep["totals"]["requirements"], 123)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

@@ -59,7 +59,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | IDNT-04 | Account enumeration | V | auth_sequence `username_enumeration` (not in catalog) |
 | IDNT-05 | Username policy | N | — |
 | ATHN-01 | Credentials over encrypted channel | A | Crypto agent; no leg (catalog misuses this ID) |
-| ATHN-02 | Default credentials | N | Only report text mentions it |
+| ATHN-02 | Default credentials | V | `password_checks_validator` (off by default; listed accounts only) |
 | ATHN-03 | Lockout | V | `rate_limit_validator` |
 | ATHN-04 | Bypass authentication | V | `missing_auth_probe`, cross_identity anonymous replay |
 | ATHN-05 | Remember password | N | No remember-me/autocomplete logic anywhere |

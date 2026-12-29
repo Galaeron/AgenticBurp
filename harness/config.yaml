@@ -1738,6 +1738,18 @@ validators:
     passkeys: false                # a passkey login that is not checked (passkey: 19)
     max_requests: 60               # writes and first reads of one check; closing reads are not counted
     max_candidates: 50             # computed ids that are read; 50 is also the most
+  # Default and guessable passwords (WSTG-ATHN-02, CWE-1392, CWE-521), only for the accounts in
+  # engagement_terms.password_accounts. At most 5 tries for an account, counted before each send in
+  # harness/password_tries.db for good: no setting, restart or new list raises that. The first sign of a lockout ends the account. Off by
+  # default. Needs active_enabled, allow_mutating_replay and mutating_ceiling_by_check: {password_checks: 9}
+  # (9 at least, for one account). See docs/WRITE_CHECKS.md.
+  password_checks:
+    enabled: false
+    max_tries_per_account: 5       # may be lower; below 4 nothing can be shown, so nothing is sent
+    max_tries_per_login: 10        # all accounts of one login page together, for good
+    pause_seconds: 5.0             # between two tries
+    password_file: ""              # the operator's own file: one password a line, or "account<TAB>password"
+    company: ""                    # two passwords are built from it, after the defaults and the file
   # The whole password-reset flow with accounts of the run (AV-RESET-*, validators/reset_flow_validator.py):
   # our host in the mailed link, a token used twice, a token with another account's name, no token at all, a
   # token that outlives a password change (CWE-640, CWE-639). A mail that arrived or a login that works proves

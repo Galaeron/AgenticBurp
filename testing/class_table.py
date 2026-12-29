@@ -50,7 +50,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "session_expiry", "session_after_password_change", "session_id_in_url", "reset_token",
         "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
         "web_messaging", "session_puzzling", "parallel_sessions",
-        "lookalike_account", "captcha_bypass", "passkey_bypass", "oauth_pkce_bypass", "oauth_code_replay",
+        "lookalike_account", "captcha_bypass", "passkey_bypass", "default_credentials", "guessable_password", "oauth_pkce_bypass", "oauth_code_replay",
         "reset_link_poisoning", "reset_token_reuse", "reset_without_token", "reset_token_outlives_change"),
     "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),
     "A10:SSRF": ("ssrf",),

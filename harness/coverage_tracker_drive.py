@@ -103,6 +103,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "reset_flow",
     # logins, registrations and objects of the run's accounts: one at a time
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
+    # tries at one login: one at a time, with a pause
+    "password_checks",
 })
 # Read-only legs whose oracle is a response diff, a reflected header or an
 # out-of-band callback on a unique token: safe to overlap on a GET/HEAD/OPTIONS cell.

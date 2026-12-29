@@ -45,7 +45,8 @@ SLOW_FIRST = (
     'harness.test_clean_twin_isolation', 'harness.test_browser_isolation_reads', 'harness.test_browser_isolation',
     'harness.test_clean_twin_values', 'harness.test_clean_twin_oauth', 'harness.test_clean_twin_oauth_codes',
     'harness.test_clean_twin_oauth_rights', 'harness.test_clean_twin_identity', 'harness.test_session_identity_accounts',
-    'harness.test_session_identity',
+    'harness.test_session_identity', 'harness.test_clean_twin_passwords', 'harness.test_password_checks_chance',
+    'harness.test_password_checks',
     'harness.test_clean_twin_reset', 'harness.test_clean_twin_reset_tokens',
 )
 # These assert how much real work overlaps within a real time window (throughput, reviews done

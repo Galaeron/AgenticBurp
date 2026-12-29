@@ -107,6 +107,8 @@ _REMEDIATION_HINTS: dict[str, str] = {
     "parallel_sessions": "End the older sessions of an account when it signs in again, or show the user the open sessions with a way to end them.",
     "computable_identifier": "Check on every read that the caller may see the object; use random identifiers (UUID version 4) where an address must not be guessed.",
     "lookalike_account": "Bring a name to one form before it is stored and compared (NFKC, no invisible characters, no outer blanks), refuse names that mix alphabets, and compare new names with the skeleton of the existing ones (Unicode TS 39).",
+    "default_credentials": "Change the vendor's default password now, and refuse to start or to sign in with it until it has been changed.",
+    "guessable_password": "Change this password, refuse known and derived passwords when one is set, and add a second factor.",
     "captcha_bypass": "Verify every answer with the captcha's service on the server, for the right action and host, accept each answer once, and refuse the request when the check fails or cannot be made.",
     "passkey_bypass": "Use a maintained WebAuthn library and let it check the challenge (stored, used once), the origin, the RP ID hash, the user verification flag, the signature and that the credential belongs to the account.",
     "type_confusion": "Validate the type of every JSON value against a schema before any check or lookup reads it, answer 400 to any other type, compare with a strict comparison, and pass the validated value on, never the raw one.",

@@ -685,6 +685,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # through probe_leg's sender with a method of their own.
             "made_objects.py", "run_visitor.py", "session_puzzling_validator.py", "computable_ids_validator.py",
             "lookalike_name_validator.py", "captcha_bypass_validator.py", "passkey_validator.py",
+            # A login is only repeated where it is a POST; a logout goes out the way the page or a capture shows it.
+            "password_checks_validator.py",
         }
 
         violations = []

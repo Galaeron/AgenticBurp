@@ -145,6 +145,9 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "lookalike_account": CweRef(1007, "Insufficient Visual Distinction of Homoglyphs Presented to User", _A07),
     "captcha_bypass": CweRef(804, "Guessable CAPTCHA", _A07),
     "passkey_bypass": CweRef(287, "Improper Authentication", _A07),
+    # validators.password_checks.
+    "default_credentials": CweRef(1392, "Use of Default Credentials", _A07),
+    "guessable_password": CweRef(521, "Weak Password Requirements", _A07),
     # oauth_flow_validator. CWE-1390: the code verifier shows that whoever redeems the code began the
     # flow; a server that does without it authenticates weakly, no permission is missing.
     "oauth_redirect_address": CweRef(601, "URL Redirection to Untrusted Site ('Open Redirect')", _A01),

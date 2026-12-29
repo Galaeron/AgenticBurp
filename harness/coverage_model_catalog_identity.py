@@ -1,4 +1,5 @@
-"""Catalog rows of validators.session_identity: whose session, whose name, which identifier.
+"""Catalog rows of validators.session_identity (whose session, whose name, which identifier) and of
+validators.password_checks.
 
 Part of harness.coverage_model_catalog; import CHECK_CATALOG from harness.coverage_model.
 """
@@ -38,6 +39,13 @@ def _is_passkey_flow(endpoint: dict) -> tuple[bool, str]:
     return False, "no passkey flow"
 
 
+def _is_login_path(endpoint: dict) -> tuple[bool, str]:
+    path = (endpoint.get("path") or "").lower()
+    if "POST" in (endpoint.get("methods") or ()) and any(w in path for w in ("login", "signin", "sign-in", "logon", "auth", "session")):
+        return True, "a login"
+    return False, "no login"
+
+
 def _identity_row(check_id: str, title: str, label: str, applies: Callable[[dict], tuple[bool, str]], leg: str, how: str, cwe: int,
          name: str) -> Check:
     return Check(check_id, title, Phase.ENDPOINT, label, applies, leg, how, "Authentication vulnerabilities",
@@ -70,4 +78,12 @@ IDENTITY_ROWS: tuple[Check, ...] = (
          "Register a key the test makes for a run account and log in with one point changed: signature, used challenge, "
          "origin, RP ID, user verification, another account's credential id.",
          287, "Improper Authentication"),
+    Check("WSTG-ATHN-02", "Default and guessable passwords", Phase.ENDPOINT, "default_credentials", _is_login_path, "password_checks",
+          "For accounts in engagement_terms.password_accounts only, five tries each in the whole engagement: a random password, "
+          "the recognised product's default or an entry of the operator's file, a second random one, and what worked once more.",
+          "Authentication vulnerabilities",
+          external_refs=(ExternalRef("CWE", "CWE-1392", "https://cwe.mitre.org/data/definitions/1392.html", "Use of Default Credentials"),
+                         ExternalRef("CWE", "CWE-521", "https://cwe.mitre.org/data/definitions/521.html", "Weak Password Requirements")),
+          specific_classes=("default_credentials", "default credentials", "default_password", "default password",
+                            "guessable_password", "guessable password")),
 )

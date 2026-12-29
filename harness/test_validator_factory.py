@@ -75,7 +75,7 @@ class FactoryTest(unittest.TestCase):
                   "browser_messages", "client_injection", "code_eval", "argument_option", "page_directives",
                   "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
                   "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass",
-                  "passkey"}
+                  "passkey", "password_checks"}
         self.assertEqual(list(reg.validators), [n for n in SPECS if n not in opt_in])
         self.assertEqual(reg.validators["ssrf"].timeout, 2.5)
         self.assertIs(reg.validators["ssrf"]._collab, reg.collaborator)
