@@ -85,6 +85,7 @@ def _data(text: str, kind: str = JS, empty: str = "", **headers: str) -> Page:
 
 
 _USER = f'{{"name": "{NAME}", "mail": "{MAIL}", "orders": [41, 43]}}'
+_NOBODY = '{"name": "", "mail": "", "orders": []}'       # the same shape: no sign tells the two apart
 SCRIPT_FLAWS: dict[str, Page] = {
     "callback": _data(f"show({_USER});", empty="show({});"),
     "callback_as_json": _data(f"show({_USER})", JSON, "show({})"),
@@ -95,12 +96,12 @@ SCRIPT_FLAWS: dict[str, Page] = {
 SCRIPT_SAFE: dict[str, Page] = {
     "public_script": lambda asked: Answer("var settings = {currency: 'EUR', version: '4.2.0'};", JS),
     "public_jsonp": lambda asked: Answer('show({"rate": "1.0842"})', JS),
-    "guarded_json": _data(")]}'\n" + _USER, JSON, ")]}'\n{}"),
-    "json_nosniff": _data(f"[{_USER}]", JSON, "[]", X_Content_Type_Options="nosniff"),
-    "json_object": _data(_USER, JSON, "{}"),
+    "guarded_json": _data(")]}'\n" + _USER, JSON, ")]}'\n" + _NOBODY),
+    "json_nosniff": _data(f"[{_USER}]", JSON, f"[{_NOBODY}]", X_Content_Type_Options="nosniff"),
+    "json_object": _data(_USER, JSON, _NOBODY),
     # Read by a setter on Array or Object.prototype once; no browser of today calls one for a literal.
-    "json_array": _data(f"[{_USER}]", JSON, "[]"),
-    "resource_policy": _data(f"show({_USER});", empty="show({});", Cross_Origin_Resource_Policy="same-origin"),
+    "json_array": _data(f"[{_USER}]", JSON, f"[{_NOBODY}]"),
+    "resource_policy": _data(f"var profile = {_USER};", empty=f"var profile = {_NOBODY};", Cross_Origin_Resource_Policy="same-origin"),
     "fetch_metadata": lambda asked: Answer(
         f"show({_USER if asked.signed_in and asked.headers.get('sec-fetch-site') in (None, 'none', 'same-origin') else '{}'});", JS),
 }

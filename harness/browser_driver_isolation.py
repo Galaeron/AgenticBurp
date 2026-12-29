@@ -184,9 +184,9 @@ _NEVER_SNIFFED = re.compile(
     r"vnd\.apple\.mpegurl|dash\+xml|x-protobuffer|vnd\.google\.protobuf|signed-exchange)|text/(?:csv|event-stream)|"
     r"multipart/(?:byteranges|signed)|audio/mpegurl")
 _IMAGE_BYTES = re.compile(rb"GIF8|\x89PNG\r\n\x1a\n|\xff\xd8\xff|RIFF....WEBP|BM|\x00\x00[\x01\x02]\x00", re.S)
-_HTML_START = re.compile(rb"(?:<!--.*?-->\s*)*<(?:!doctype html|script|html|head|iframe|h1|div|font|table|a|style|title|b|"
+_HTML_START = re.compile(rb"(?:<!--.*?-->[^\r\n]*[\r\n]\s*)*<(?:!doctype html|script|html|head|iframe|h1|div|font|table|a|style|title|b|"
                          rb"body|br|p)[\s>]", re.I | re.S)
-_JSON_START = re.compile(rb"\s*\{\s*(?:\"(?:[^\"\\]|\\.)*\"\s*:|\})", re.S)
+_JSON_START = re.compile(rb"\s*\{\s*(?:\"(?:[^\"\\]|\\.)*\"\s*:)", re.S)
 _GUARDED_JSON = re.compile(rb"\)\]\}'|\{\}&&|(?:for|while)\s*\((?:;;|1|true)\)", re.I)
 
 
@@ -205,16 +205,15 @@ def refused_by_network(headers: dict, body: bytes, kind: str) -> str:
         return blocked
     if mime == "image/svg+xml" or mime == "text/css":
         return ""
-    start = body[:1024].lstrip()
+    start = body[:1024].removeprefix(b"\xef\xbb\xbf").lstrip()
     plain, data = mime == "text/plain", bool(_JSON_TYPE.fullmatch(mime))
     markup, xml = mime == "text/html", bool(_XML_TYPE.fullmatch(mime))
     if nosniff and (plain or data or markup or xml):
         return blocked if body else ""
     if _IMAGE_BYTES.match(start):
         return ""
-    if (plain or data or _JS_TYPE.fullmatch(mime)) and _JSON_START.match(start) or mime and _GUARDED_JSON.match(start):
-        return blocked
-    if (plain or markup) and _HTML_START.match(start) or (plain or xml) and start.startswith(b"<?xml"):
+    if mime and (_JSON_START.match(start) or _GUARDED_JSON.match(start) or _HTML_START.match(start)
+                 or start.startswith(b"<?xml")):
         return blocked
     return ""
 

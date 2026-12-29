@@ -97,6 +97,13 @@ class WhatTheVisitorSendsTests(IsolationCase):
             return answer._replace(headers=(("Set-Cookie", FREE.replace("=x", "=c0ffee11")),)) if asked.signed_in else answer
         self.is_confirmed(self.judge(renews, "framed_action", set_cookie=None, before=page), "framed_action")
 
+    def test_the_rule_may_come_with_any_answer_of_the_run(self):
+        page = ip.FRAME_FLAWS["form"]
+
+        def signs_in(asked):
+            return ip.Answer("welcome", headers=(("Set-Cookie", FREE),)) if asked.path == "/enter" else page(asked)
+        self.is_confirmed(self.judge(signs_in, "framed_action", set_cookie=None, before=page, first="/enter"), "framed_action")
+
     def test_the_other_site_never_sends_the_captured_headers(self):
         token = {"X-Auth-Token": "tok-9911", **{"Cookie": "session=c0ffee11; theme=dark"}}
         self.judge(ip.LEAK_SAFE["same_shape"], LEAK, headers=token)

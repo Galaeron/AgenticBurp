@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from harness.browser_driver import PlaywrightDriver
 from harness.browser_driver_isolation import IsolationProbe, cookie_rules, refused_by_network
+from harness.run_context_scope import ScopePolicy
 from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_port import bind_browser_safe
@@ -44,7 +45,23 @@ def _cases() -> dict[str, Case]:
         "csv": ("text/csv", b"var a = 1"), "xml": ("text/xml", b"<?xml version='1.0'?><a/>"), "xml_js": ("text/xml", b"var a = 1"),
         "empty": ("text/html", b""), "octet": ("application/octet-stream", b"var a = 1"), "comment": (
             "text/html", b"<!-- x -->\nvar a = 1"), "zip": ("application/zip", b"var a = 1"),
-        "vendor_json": ("application/vnd.api+json", _OBJECT), "css": ("text/css", b"a{}")}
+        "vendor_json": ("application/vnd.api+json", _OBJECT), "css": ("text/css", b"a{}"),
+        "html_octet": ("application/octet-stream", b"<!doctype html>x"), "html_js": ("text/javascript", b"<!doctype html>x"),
+        "html_as_xml": ("text/xml", b"<html>x"), "xml_as_html": ("text/html", b"<?xml version='1.0'?><a/>"),
+        "xml_as_json": ("application/json", b"<?xml version='1.0'?><a/>"), "xml_text": ("text/plain", b"<?xml version='1.0'?><a/>"),
+        "xhtml": ("application/xhtml+xml", b"<html xmlns='http://www.w3.org/1999/xhtml'/>"), "json_css": ("text/css", _OBJECT),
+        "json_xml": ("text/xml", _OBJECT), "json_gif": ("image/gif", _OBJECT), "json_svg": ("image/svg+xml", _OBJECT),
+        "json_csp_type": ("application/unknown", _OBJECT), "guarded_none": ("", _GUARDED),
+        "guarded_octet": ("application/octet-stream", _GUARDED), "guarded_text": ("text/plain", _GUARDED),
+        "guarded_html": ("text/html", _GUARDED), "png": ("text/plain", b"\x89PNG\r\n\x1a\n"), "tag_a": ("text/html", b"<a href=x>y</a>"),
+        "tag_ul": ("text/html", b"<ul><li>x</ul>"), "comments_html": ("text/html", b"<!-- a --> <!-- b --><html>"),
+        "comment_twice": ("text/html", b"<!-- a -->\n <!-- b\n -->\n<p>x"), "comment_js": ("text/javascript", b"<!-- a -->\nvar a = 1"),
+        "comment_lines": ("text/html", b"<!-- a -->\n<html>"),
+        "xml_real_js": ("text/javascript", b"<?xml version='1.0'?><a/>"), "xml_octet": ("application/octet-stream", b"<?xml version='1.0'?>"),
+        "html_none": ("", b"<!doctype html>x"), "html_css": ("text/css", b"<!doctype html>x"), "late_json": ("application/json", b" " * 600 + _OBJECT), "json_utf16": ("application/json", _OBJECT.decode().encode("utf-16")),
+        "bom_json": ("application/json", b"\xef\xbb\xbf" + _OBJECT), "excel": ("application/vnd.ms-excel", b"var a = 1"),
+        "docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", b"var a = 1"),
+        "ld_json": ("application/ld+json", b"cb(1)"), "text_json": ("text/json", b"cb(1)"), "events": ("text/event-stream", b"var a = 1")}
     cases: dict[str, Case] = {}
     for name, (kind, body) in bodies.items():
         cases[name] = (200, kind, body, {})
@@ -116,9 +133,10 @@ class SameAsChromiumTests(unittest.TestCase):
         self.addCleanup(self.site.close)
         self.base = f"http://127.0.0.1:{self.site.port}/"
 
-    def probe(self, **kw):
+    def probe(self):
         return PlaywrightDriver(launch_timeout_ms=60_000).page_probe(self.base, page_seconds=60, wait_ms=100,
-                                                                     probe_type=IsolationProbe, **kw)
+                                                                     probe_type=IsolationProbe, scope=ScopePolicy(
+                                                                         allowed_hosts=frozenset({"127.0.0.1", "localhost"})))
 
     def test_what_a_script_tag_and_an_image_get(self):
         async def fulfil(route, request):

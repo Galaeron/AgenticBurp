@@ -17,7 +17,8 @@ the first misfit ends it. Before that the same address is opened on its own site
 for everybody proves nothing. The headers that should prevent all this are not judged: the browser
 decides (browser_driver_isolation says which of its rules the driver has to apply itself).
 
-The login travels only when the capture's cookies are known by their Set-Cookie line. A login in a
+The login travels only when a Set-Cookie line for it was seen: in the capture, in any answer of this
+run (a login among them) or in the page's own. A login in a
 header never does: no other site can make a browser send one.
 
 Limits: 6 loads to examine an address, 16 to 18 more to prove one hit, `max_pages` in a run, one at
@@ -58,6 +59,7 @@ MAX_PAGES = 100
 PAGE_SECONDS = 15.0
 _WHAT = {FRAMING: "framing by another site", INCLUSION: "reading by a script tag of another site",
          LEAK: "what another site can tell"}
+_REACH = {"Strict": 0, "Lax": 1, "": 1, "None": 2}
 _LOGIN_COOKIE = re.compile(r"sess|sid|token|auth|jwt|login|remember|credential|identity", re.I)
 _SANDBOX = "allow-forms allow-scripts allow-same-origin"      # a frame that may not take the window
 
@@ -272,7 +274,7 @@ class BrowserIsolationValidator(Validator):
                                     f"had {before or 'no status'}")
         if not any(n in s.rules and s.rules[n].kept for n in s.cookie_names):
             return self._skipped(part, f"how the login cookie ({', '.join(sorted(s.cookie_names))[:200]}) was set is not "
-                                       f"known: no Set-Cookie for it was captured, so whether a browser sends it from "
+                                       f"known: no Set-Cookie for it was seen, so whether a browser sends it from "
                                        f"another site cannot be told")
         if part == FRAMING:
             return await self._framing(s, own)
@@ -281,16 +283,23 @@ class BrowserIsolationValidator(Validator):
         return await self._leak(s, own, owned)
 
     def _known_rules(self, exchange: HttpExchange) -> dict[str, CookieRule]:
-        """How the target set the capture's cookies: from the run's captures of this host, then this one."""
+        """How the target set the capture's cookies: from this run's answers and its captures of this host.
+        Where they differ, the rule that takes the cookie to the fewest places."""
         host = (urlsplit(exchange.url).hostname or "").lower()
-        lines: list[str] = []
+        notes = getattr(self.run_context, "cookie_attributes", {})
+        lines = [line for (where, _name), seen in notes.items() if where == host for line in sorted(seen)]
         for one in (*captured(self.run_context), exchange):
             if (urlsplit(one.url).hostname or "").lower() == host:
                 for name, value in (one.response_headers or {}).items():
                     if name.lower() == "set-cookie":
                         lines += [x for part in str(value).split("\n") for x in split_set_cookie(part)]
         names = _cookie_names(dict(exchange.request_headers or {}))
-        return {name: rule for name, rule in cookie_rules(lines).items() if name in names}
+        rules: dict[str, CookieRule] = {}
+        for line in lines:
+            for name, rule in cookie_rules([line]).items():
+                if name in names and (name not in rules or _REACH[rule.same_site] < _REACH[rules[name].same_site]):
+                    rules[name] = rule
+        return rules
 
     def _owned_part(self, exchange: HttpExchange) -> ap.Part | None:
         """The part of the address that names an object known to be the run identity's own."""

@@ -422,6 +422,7 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
     """Feed one answered hop back into the run (cookies, counts, health, observers)."""
     ctx, capability, session, url = transport.ctx, call.capability, call.session, hop.url
     run_context_cookies.keep_cookies(call.jar, hop.anonymous, resp)
+    run_context_cookies.note_attributes(ctx, url, resp)
     if not hop.anonymous:
         call.carry.observe(url, resp.headers)
     transport.sent_count += 1

@@ -13,6 +13,7 @@ from harness.browser_driver_router import _IdentityRouter
 from harness.models import Finding, HttpExchange
 from harness.principals import OwnershipLedger
 from harness.run_context import RunContext, ScopePolicy
+from harness.run_context_requests import TypedRequest
 from harness.testing_fixtures import isolation_pages as ip
 from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
 from harness.testing_fixtures.fake_store import module_temp_store
@@ -96,7 +97,7 @@ class IsolationCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def judge(self, page: ip.Page, cls: str, address: str = "/account", *, set_cookie: str | None = FREE,
-              headers=None, owner: str = "", max_pages: int = 40, before=None):
+              headers=None, owner: str = "", max_pages: int = 40, before=None, first: str = ""):
         self.went.clear()
         with Target(page) as target:
             url = f"http://127.0.0.1:{target.port}{address}"
@@ -105,6 +106,9 @@ class IsolationCase(unittest.TestCase):
             async def go():
                 async with RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": True}) as run:
                     ledger = None
+                    if first:
+                        await run.target_transport().execute(TypedRequest("GET", f"http://127.0.0.1:{target.port}{first}"),
+                                                             capability="test")
                     if owner:
                         run.sessions.register(owner, owner, dict(LOGIN), allowed_origins=[url])
                         ledger = OwnershipLedger()

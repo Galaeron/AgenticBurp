@@ -662,6 +662,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # GUARD, `(exchange.method or "GET").upper() != "GET"`: anything but a captured GET is
             # skipped. The page is opened by the browser driver, which only navigates with GET.
             "browser_messages_validator.py",
+            # browser_isolation_validator.py: the same guard, for the same reason.
+            "browser_isolation_validator.py",
             # probe_inputs.py: which captured methods are reads (not_a_search, a guard) and keys of
             # inputs already asked. Pure: no client, gate send or transport.
             "probe_inputs.py",
