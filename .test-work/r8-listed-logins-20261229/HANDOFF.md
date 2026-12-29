@@ -32,7 +32,9 @@ Playwright asks for.
 - `harness/test_listed_logins.py`: 13 tests; the proxy, the browser, ffuf and the run around sqlmap use real sockets. sqlmap and ffuf
   themselves are stand-ins.
 - 29 conditions removed one at a time, all noticed (two of them only after a test was added).
-RESULTS
+- On `b899185` (only this file changed after it): 86 modules pass, among them sqlmap, ffuf, egress proxy, browser driver, unsafe agent,
+  password checks, scope, tool runner, `test_proof_class_binding`, `test_guardrail_legs`, both function ratchets,
+  `test_runtime_split_facade` and `test_orchestrator_precondition`. `python -m harness.suite smoke`: 302 tests OK.
 - ruff, mypy, import rules, `api_contract --check`, `config_settings_gen --check`: clean.
 
 ## Not tested
