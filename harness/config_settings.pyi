@@ -673,6 +673,17 @@ class ValidatorsExecutionProofSettings(BaseModel):
     enabled: bool | None
 
 
+class ValidatorsExportFormulaSettings(BaseModel):
+    enabled: bool
+
+
+class ValidatorsFormatStringSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
 class ValidatorsGraphqlAuthzSettings(BaseModel):
     enabled: bool
     query_as_read: bool
@@ -722,6 +733,18 @@ class ValidatorsJwtForgeSettings(BaseModel):
     enabled: bool
     timeout: int | float
     key_sources: bool
+
+
+class ValidatorsMailCommandSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
+class ValidatorsMailHeaderSettings(BaseModel):
+    enabled: bool
+    own_forms: list[Any]
 
 
 class ValidatorsOauthSettings(BaseModel):
@@ -867,6 +890,10 @@ class ValidatorsSettings(BaseModel):
     repeated_parameters: ValidatorsRepeatedParametersSettings
     oauth: ValidatorsOauthSettings
     reset_flow: ValidatorsResetFlowSettings
+    mail_header: ValidatorsMailHeaderSettings
+    mail_command: ValidatorsMailCommandSettings
+    export_formula: ValidatorsExportFormulaSettings
+    format_string: ValidatorsFormatStringSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1407,6 +1434,14 @@ def validator_section(validators: ValidatorsSettings, name: Literal['repeated_pa
 def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['reset_flow']) -> ValidatorsResetFlowSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['mail_header']) -> ValidatorsMailHeaderSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['mail_command']) -> ValidatorsMailCommandSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

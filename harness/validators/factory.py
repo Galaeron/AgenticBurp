@@ -147,6 +147,13 @@ SPECS: dict[str, _Spec] = {
     "reset_flow": (".reset_flow_validator:ResetFlowValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts,
         "settings": importlib.import_module("harness.validators.reset_flow").Settings.of(s)}),
+    # P14: a line break into a mail header, a command to a mail server, a formula in an export, a format string. Default off.
+    "mail_header": (".mail_header_validator:MailHeaderValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "own_forms": setting(s, "own_forms", None) or ()}),
+    "mail_command": (".mail_command_validator:MailCommandValidator", _value_probe),
+    "export_formula": (".export_formula_validator:ExportFormulaValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "restore_routes": f.validators.write_integrity.restore_routes or ()}),
+    "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),
@@ -358,7 +365,8 @@ _DEFAULT_OFF = frozenset({
     "prompt_canary", "public_backends", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow"})
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
+    "mail_header", "mail_command", "export_formula", "format_string"})
 
 
 def validator_class(name: str):

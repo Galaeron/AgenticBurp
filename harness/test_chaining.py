@@ -238,6 +238,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         # The reset flow: standalone classes, no chain rule yet.
         "reset_link_poisoning", "reset_token_reuse", "reset_account_swap",
         "reset_without_token", "reset_token_outlives_change",
+        # P14, values that change a mail, a mail command, an export or an output format: standalone classes, no chain rule yet.
+        "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
         # Finished OAuth flows: standalone classes, no chain rule yet.
         "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",

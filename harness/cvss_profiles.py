@@ -216,6 +216,13 @@ PROFILES: dict[str, Profile] = {
     "reset_account_swap": _p("H", "H", "N", _LLN, pr="L"),
     "reset_without_token": _p("H", "H", "N", _LLN, pr_from_principal=False, pr_basis=_OAUTH_PR),
     "reset_token_outlives_change": _p("H", "H", "N", _LLN, ac="H", ac_basis=_RESET_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    # P14. A formula needs somebody to open the file and to agree to its content (UI:R, AC:H).
+    "mail_header_injection": _p("L", "L", "N", _NLN,
+                                note="a header of our own proves the line break, not a mail to a stranger"),
+    "mail_command_injection": _p("L", "L", "N", _LNN, pr="L",
+                                 note="commands that read proved it; the others run with the session's own mailbox rights"),
+    "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
+    "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

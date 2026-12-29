@@ -99,6 +99,9 @@ class Mail:
     other_urls: list[str] = field(repr=False)                       # images, styles, forms
     size: int = 0
     number: int = 0
+    # Lower-case names of the headers that begin a line after a line feed. The parser also ends a line at a lone
+    # carriage return, which a mail server does not have to.
+    own_lines: frozenset[str] = frozenset()
 
     def header(self, name: str) -> list[str]:
         return [v for k, v in self.headers if k.lower() == name.lower()]
@@ -106,6 +109,16 @@ class Mail:
     def facts(self) -> dict[str, Any]:
         when = datetime.fromtimestamp(self.received, timezone.utc).isoformat(timespec="seconds")
         return {"to": list(self.to), "received": when, "bytes": self.size}
+
+
+def _own_lines(raw: bytes) -> frozenset[str]:
+    names = set()
+    for line in raw.split(b"\n"):
+        if not line.strip():
+            break
+        if line[:1] not in b" \t" and b":" in line:
+            names.add(line.split(b":", 1)[0].decode("ascii", "replace").strip().lower())
+    return frozenset(names)
 
 
 class _Html(HTMLParser):
@@ -155,7 +168,8 @@ def parse(raw: bytes, to: tuple[str, ...], received: float) -> Mail:
         texts.append(content)
     text = "\n".join(texts)
     links += [u.rstrip(".,;:!?)]}") for u in _URL.findall(text)]
-    return Mail(to, received, headers, text, list(dict.fromkeys(links)), others, len(raw))
+    return Mail(to, received, headers, text, list(dict.fromkeys(links)), others, len(raw),
+                own_lines=_own_lines(raw))
 
 
 # -- the readers --------------------------------------------------------------------------------------
@@ -468,17 +482,17 @@ class Mailroom:
         return time.time()
 
     async def mails_for(self, address: str, since: float) -> list[Mail]:
-        """The mails for `address` that arrived at `since` or later, oldest first."""
+        """The mails for `address` ("" = any declared one) that arrived at `since` or later, oldest first."""
         if self.reader is None or self._state:
             return []
         try:
             await self.reader.refresh()
         except Exception:   # boundary: a catcher that is away for a moment; what was read stays
             pass
-        return [m for m in self.reader.mails if address in m.to and m.received >= since]
+        return [m for m in self.reader.mails if (not address or address in m.to) and m.received >= since]
 
     async def wait_for(self, address: str, since: float, fits: Callable[[Mail], bool] = lambda _m: True) -> Mail | None:
-        """The first mail for `address` since that moment that `fits`; None after `wait_seconds`."""
+        """The first mail for `address` ("" = any declared one) since that moment that `fits`; None after `wait_seconds`."""
         until = time.monotonic() + self.settings.wait_seconds
         while True:
             for mail in await self.mails_for(address, since):

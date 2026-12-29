@@ -131,6 +131,8 @@ The profile defaults, and the score of the "if confirmed" vector:
 | dom_clobbering | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
+| format_string | L | N | N | U | L/L/N | L/N/N | 6.5 medium |
+| formula_injection | H | L | R | U | L/L/N | N/L/N | 3.7 low |
 | framed_action | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | header_identity_trust | L | L | N | U | H/H/N | L/N/N | 8.1 high |
@@ -143,6 +145,8 @@ The profile defaults, and the score of the "if confirmed" vector:
 | jwt | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | ldap_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | lost_update | H | L | N | U | N/L/N | N/L/N | 3.1 low |
+| mail_command_injection | L | L | N | U | L/L/N | L/N/N | 5.4 medium |
+| mail_header_injection | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | metrics_exposure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | missing_headers | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | nosql | L | N | N | U | H/L/N | L/N/N | 8.2 high |

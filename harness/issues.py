@@ -421,7 +421,8 @@ _CANONICAL_SET = frozenset(_CANONICAL_CATEGORIES) | frozenset(_GROUPING_CLASSES)
 _INPUT_BEARING_CLASSES = frozenset({
     "sqli", "nosql", "ldap_injection", "xpath_injection", "xss", "dom_xss", "command_injection",
     "ssti", "path_traversal", "xxe", "header_injection", "open_redirect", "ssrf", "file_upload",
-    "deserialization", "code_eval", "argument_injection", "page_directive_injection"})
+    "deserialization", "code_eval", "argument_injection", "page_directive_injection",
+    "mail_header_injection", "mail_command_injection", "formula_injection", "format_string"})
 
 
 def issue_id_for(key: tuple) -> str:
@@ -581,6 +582,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
                    "oauth_account_link", "oauth_scope_upgrade"),
     "reset_flow": ("reset_link_poisoning", "reset_token_reuse", "reset_account_swap", "reset_without_token",
                    "reset_token_outlives_change"),
+    "mail_header": ("mail_header_injection",), "mail_command": ("mail_command_injection",),
+    "export_formula": ("formula_injection",), "format_string": ("format_string",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1083,6 +1086,10 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "code_eval": "User input must never be passed to an evaluator of the application's own language.",
     "argument_injection": "User input handed to a program must not be read as one of its options.",
     "page_directive_injection": "User input written into a page must not be read as a server-side or edge-side include.",
+    "mail_header_injection": "User input must not add a header or a recipient to a mail the application sends.",
+    "mail_command_injection": "User input must not end one command to the mail server and begin another.",
+    "formula_injection": "A stored value must reach a spreadsheet as text, never as a formula.",
+    "format_string": "User input must be an argument of an output function, never its format.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",
 }

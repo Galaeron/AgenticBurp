@@ -127,6 +127,10 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
     # P13: server-side and edge-side includes.
     "WSTG-INJT-08": ("SSI Injection", "page_directive_injection", "page_directives"),
+    # P14: a command to a mail server, a format string, a formula in an exported table.
+    "WSTG-INJT-10": ("IMAP SMTP Injection", "mail_command_injection", "mail_command"),
+    "WSTG-INJT-13": ("Format String Injection", "format_string", "format_string"),
+    "WSTG-INJT-21": ("CSV Injection", "formula_injection", "export_formula"),
     # graphql-authz-20261201: GraphQL object-level authorization (class idor).
     "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
     # browser-messages-20261228: messages from another window, proven in the browser (CWE-346).
@@ -178,6 +182,8 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-RESET-SWAP-01": ("reset_account_swap", "reset_flow"),
     "AV-RESET-BOUND-01": ("reset_without_token", "reset_flow"),
     "AV-RESET-CHANGE-01": ("reset_token_outlives_change", "reset_flow"),
+    # P14: WSTG-INJT-10's row is mail_command's; it is the reference here.
+    "AV-MAIL-HEADER-01": ("mail_header_injection", "mail_header"),
     # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
     "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
     "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
@@ -452,7 +458,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 116)
+        self.assertEqual(rep["totals"]["requirements"], 120)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

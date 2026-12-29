@@ -680,6 +680,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "oauth_known.py",
             # reset_known.py and reset_flow_validator.py: method names in guards and texts; reset_flow.py sends.
             "reset_known.py", "reset_flow_validator.py",
+            # P14: the method in the test of the capture's shape; probe_leg.Sender and the run's transport send.
+            "export_formula_validator.py", "mail_header_validator.py",
         }
 
         violations = []

@@ -46,6 +46,7 @@ SLOW_FIRST = (
     'harness.test_clean_twin_values', 'harness.test_clean_twin_oauth', 'harness.test_clean_twin_oauth_codes',
     'harness.test_clean_twin_oauth_rights',
     'harness.test_clean_twin_reset', 'harness.test_clean_twin_reset_tokens',
+    'harness.test_clean_twin_outputs', 'harness.test_output_checks',
 )
 # These assert how much real work overlaps within a real time window (throughput, reviews done
 # before a sweep ends), so a machine busy with other modules fails them.

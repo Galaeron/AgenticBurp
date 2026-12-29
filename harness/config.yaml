@@ -1733,6 +1733,35 @@ validators:
     enabled: false
     max_requests: 60               # in one class, reads included; what is put back is not held by it
     max_wait_seconds: 0            # wait this long at most for a token to expire; 0: not tested
+  # A line break in a field of a form that sends a mail (AV-MAIL-HEADER-01, CWE-93): one harmless header with a random
+  # name, or a second declared address as Bcc. The run's own mailbox proves it (mail_sink). Only a captured form whose
+  # recipients are all in mail_sink.addresses. Off by default. Needs active_enabled, allow_mutating_replay and
+  # mutating_ceiling_by_check: {mail_header: 9} (9 for one field, 20 for all); 9 to 20 mails of mail_sink.max_mails.
+  mail_header:
+    enabled: false
+    own_forms: []                  # paths of forms that name no recipient and mail a declared address only, e.g. ["/contact"]
+  # A value of a webmail that ends in a command to its mail server (WSTG-INJT-10, CWE-77): NOOP, CAPABILITY and the STATUS
+  # of a mailbox with a random name. Only on a captured webmail read, IMAP only. Off by default. At most
+  # max_requests_per_input an input and 17 more before a confirmation; a POST search needs allow_mutating_replay and
+  # mutating_ceiling_by_check: {mail_command: 19}.
+  mail_command:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 12
+    max_inputs: 20
+  # A stored value that an export hands to a spreadsheet as a formula (WSTG-INJT-21, CWE-1236): a harmless sum in objects
+  # the run makes and deletes. Needs a captured export (CSV, XLSX), a captured request that makes such an object and a
+  # DELETE route for it (captured, or in write_integrity.restore_routes). Off by default. Needs active_enabled,
+  # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
+  export_formula:
+    enabled: false
+  # A value used as a format string (WSTG-INJT-13, CWE-134): directives that only read, with a width of 21 to 60
+  # characters. Off by default. The same limits as mail_command; a write needs mutating_ceiling_by_check: {format_string: 19}.
+  format_string:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 12
+    max_inputs: 20
 
 # A mailbox of the run's own (harness/mail_sink.py), for the checks whose proof is a mail that arrived. Off
 # by default: no port is opened. Set exactly one of listen, folder and catcher. Only the addresses declared

@@ -12,7 +12,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Awaitable, Callable
 
-__all__ = ["READ_REPEATS", "follows", "random_order", "shuffled"]
+__all__ = ["READ_REPEATS", "follows", "out_of_step", "random_order", "shuffled"]
 
 READ_REPEATS = 8
 
@@ -27,6 +27,15 @@ def random_order(repeats: int) -> list[bool]:
     return order
 
 
+def out_of_step(repeats: int) -> list[bool]:
+    """A random order whose attacks do not all stand at even places, nor all at odd ones: with few repeats a server
+    that answers every second request differently would fit those two orders too often."""
+    while True:
+        order = random_order(repeats)
+        if len({place % 2 for place, attacking in enumerate(order) if attacking}) == 2:
+            return order
+
+
 def shuffled(count: int) -> list[int]:
     """0 .. count - 1 in secret random order: several controls share a proof's turns evenly."""
     order = list(range(count))
@@ -34,9 +43,10 @@ def shuffled(count: int) -> list[int]:
     return order
 
 
-async def follows(attack: Side, control: Side, repeats: int = READ_REPEATS) -> bool | None:
-    """True when every answer is its side's; else the first that is not (False) or is missing (None)."""
-    for attacking in random_order(repeats):
+async def follows(attack: Side, control: Side, repeats: int = READ_REPEATS, order: list[bool] | None = None) -> bool | None:
+    """True when every answer is its side's; else the first that is not (False) or is missing (None). `order`: one drawn
+    already (out_of_step)."""
+    for attacking in random_order(repeats) if order is None else order:
         fits = await (attack() if attacking else control())
         if fits is not True:
             return fits
