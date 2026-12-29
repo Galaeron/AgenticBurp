@@ -54,6 +54,7 @@ sample size counts as "predictable").
 from __future__ import annotations
 from harness import scope_lock
 
+import copy
 import json
 import re
 import secrets
@@ -72,6 +73,7 @@ from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .send_failures import write_shortfall
 from . import effects as fx
 from .auth_fixation_probes import (_cookie, _FixationProbesMixin, _observed_url_session_id,
                                    _url_session_id, _with_url_session_id, _without_url_session_id,
@@ -97,6 +99,18 @@ from .auth_sequence_support import (
 USER_ENUMERATION = re.compile(
     r"(?:user|username|account|email|login)s?[\s_-]*enumerat|enumerat\w*\s+(?:of\s+)?(?:user|account)",
     re.I)
+
+
+# What each check sends with a writing method at most, on a captured login or registration.
+WRITES_NEEDED = {
+    "fixation": 3,          # the login; with a made-up id in its cookie; with one in its URL
+    "enum": 4,              # an unknown account, the known one, and each once more on a difference
+    "mfa": 1, "url_exposure": 1,        # the login
+    "logout": 2,            # a fresh login and its logout
+    "weak": 3,              # the registration, and two logins of the new account
+}
+CHECK_NAMES = {"fixation": "session fixation", "enum": "account enumeration", "mfa": "second factor",
+               "url_exposure": "session id in the URL", "logout": "logout", "weak": "password policy"}
 
 
 @dataclass
@@ -177,6 +191,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
     }
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
+    case_ref = ""       # set on the copy one validate() call works with
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  confirm_lookup: bool = True):
@@ -242,20 +257,27 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
                 "no auth_sequence check applies to this finding's class",
                 finding.vulnerability_class or "broken_authentication")
         last_result = None
+        leg = copy.copy(self)     # its writes are charged to this finding, whatever runs beside it
+        leg.case_ref = finding.finding_id or ""
         try:
             for check in checks:
+                short = write_shortfall(self.run_context, self.name, leg.case_ref, exchange.method or "GET",
+                                        WRITES_NEEDED[check], f"the {CHECK_NAMES[check]} check")
+                if short is not None:
+                    last_result = last_result or self._skip(short[0], guardrail=short[1])
+                    continue
                 if check == "fixation":
-                    result = await self._check_session_fixation(exchange)
+                    result = await leg._check_session_fixation(exchange)
                 elif check == "weak":
-                    result = await self._check_weak_password(exchange)
+                    result = await leg._check_weak_password(exchange)
                 elif check == "mfa":
-                    result = await self._check_mfa_bypass(exchange)
+                    result = await leg._check_mfa_bypass(exchange)
                 elif check == "logout":
-                    result = await self._check_logout_invalidation(exchange)
+                    result = await leg._check_logout_invalidation(exchange)
                 elif check == "url_exposure":
-                    result = await self._check_url_exposure(exchange)
+                    result = await leg._check_url_exposure(exchange)
                 else:
-                    result = await self._check_username_enum(
+                    result = await leg._check_username_enum(
                         exchange, new_lookup_leg=is_recovery_lookup_leg(finding))
                 if result.confirmed:
                     return result
@@ -283,7 +305,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         session id gets the same adoption test (auth_fixation_probes)."""
         fc = "session_fixation"
         method = (exchange.method or "POST").upper()
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             # 1. establish a pre-auth session by hitting the origin root.
@@ -429,7 +451,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
 
     async def _send_alone(self, method, url, headers, body=None):
         """One request in a fresh gated client, so no cookie jar carries over."""
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref, timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             return await self._send(client, method, url, headers, body)
 
@@ -545,7 +567,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         """1. Fresh throwaway login (_headers never forwards the captured Cookie).
         A login that minted a bearer token and no cookie goes to _token_logout."""
         exchange = run.exchange
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             body = await self._refresh_login_body(client, exchange)
@@ -599,7 +621,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         lo_headers = dict(headers, Cookie=run.cookie)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
             logout = run.logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
@@ -620,7 +642,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         """5. (c) Replay the authenticated request with the same pre-logout cookie(s)."""
         page, names, lo_method, lo_url = run.page, run.names, run.lo_method, run.lo_url
         status_a, denial_a, logout, fields, done = run.status_a, run.denial_a, run.logout, run.fields, run.done
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
             after = await self._send(replay_client, "GET", page, dict(run.headers, Cookie=run.cookie), None)
@@ -666,7 +688,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
                 if sends >= _MAX_TOKEN_READS:
                     return None, failed
                 sends += 1
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     try:
@@ -677,7 +699,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
                     break  # no such read here; another carrier would not change that
                 if not _shows_account(got, identifiers):
                     continue
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                             follow_redirects=False, verify=False) as anon:
                     try:
@@ -754,7 +776,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         lo_headers = _carry(headers, carrier, token)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
             logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
@@ -764,7 +786,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
             return done("inconclusive",
                         f"Logout invalidation not tested: {lo_method} {lo_path} ({lo_where}) answered "
                         f"HTTP {logout.status_code}, so the logout itself did not complete.")
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
             after = await self._send(replay_client, "GET", page, _carry(headers, carrier, token), None)
@@ -812,7 +834,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         p = urlsplit(exchange.url)
         run = _MfaRun(fc, exchange, (exchange.method or "POST").upper(),
                       str(fields.get(ukey) or "").strip() if ukey else "", f"{p.scheme}://{p.netloc}")
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             if not await self._mfa_step_one(run, client):
@@ -904,7 +926,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         answered when not a denial, the denial)."""
         from harness.missing_auth_probe import _substantive
         anon_answer, denial = "", ""
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as anon:
             try:
@@ -994,7 +1016,7 @@ class AuthSequenceValidator(_FixationProbesMixin, _CheckPlanMixin, Validator):
         case = self._enum_case(exchange)
         if isinstance(case, ValidationResult):
             return case
-        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=self.case_ref,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             case.r_invalid = await self._enum_probe(case, client, case.invalid_user)

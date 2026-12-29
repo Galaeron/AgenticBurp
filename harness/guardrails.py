@@ -80,7 +80,7 @@ MUTATING_LEGS = frozenset({
 PARTIAL_WRITE_LEGS = frozenset({
     "auth_sequence", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
     "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob",
-    "type_confusion", "repeated_parameters"})
+    "jndi_injection", "type_confusion", "repeated_parameters"})
 # leg -> (writes needed per finding, an explicit mutating_ceiling_by_check entry required).
 # Kept equal to the legs' own constants by test_guardrails.
 CEILING_LEGS: dict[str, tuple[int, bool]] = {

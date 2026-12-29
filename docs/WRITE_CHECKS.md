@@ -115,6 +115,30 @@ own), 19 for an object (always 8 repeats a side), 1 more for each payload that w
 same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
 could not be sent again, the finding says `RESIDUAL STATE`.
 
+# What a check needs in the write ceiling
+
+A request that is not a GET, HEAD or OPTIONS counts against the ceiling of its finding
+(`validators.mutating_ceiling_by_check.<check>`, else `max_mutating_requests_per_finding`, 1 as shipped; the gate
+allows 20 at most). A check that needs more than is left says so before its first request, with the entry to set, and
+sends nothing. Where it has more inputs than the ceiling pays for, it tests the first ones and names the rest.
+A request that undoes an earlier one counts too, but is not held back: at the ceiling it still goes out, at most once
+for each write the finding made.
+
+| Check | Least on a write | Made up of |
+|---|---|---|
+| `xxe` | 8 (1 with `oob_callbacks_enabled` off) | the entity for a file; the entity for our listener; 3 repeats and 3 controls before a confirmation |
+| `deserialization_oob` | 8 | two forms of the beacon for one value; 3 repeats and 3 controls. Each further value: 2 |
+| `open_redirect` | 6 | four addresses for one parameter; the captured request and an on-origin address beside a confirmation. Each further parameter: 4 |
+| `ssrf` | 5; 8 for two parameters | the in-band pair (first two parameters only); one address of our listener a parameter; the captured request and a closed port beside a confirmation |
+| `reset_token` | 5 (`samples`) | one reset request a sample |
+| `auth_sequence` | fixation 3, enumeration 4, weak password 3, logout 2, second factor 1, session id in the URL 1 | logins, or the registration and two logins of the account it made. A broad label runs several checks; each states its own need |
+| `client_trust` | price or amount 1; another field on an object 2 + its tampered values; on a create 2 + 2 for each value | the control, the tampered writes, the write-back or the removals |
+| `file_upload` | 1 | the upload. The comparison with the upload policy the application declares: up to 2 more, or it is named as not done |
+| `api_security` | 1 | the write with one more field (a create goes to `write_integrity`) |
+| `sequence` | 1; 2 (shipped) with its restore | the write with the privileged fields; the write-back |
+| `stored_xss` | 1 | one plant; more plants and the restore as the ceiling allows |
+| `jndi_injection` | 8; 9 with both `modes` | one lookup a mode; 3 repeats and 3 controls before a confirmation; the captured request. Each further input: 1 a mode |
+
 # Multi-step business flows (`business_flow`, R11-7)
 
 `harness/validators/business_flow_validator.py` replays the run's own captured

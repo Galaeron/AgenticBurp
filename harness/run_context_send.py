@@ -321,7 +321,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     #    mutating method is gated exactly as the validators' sends are.
     decision = ctx.gate.authorize(validator_name=capability, method=method, url=url,
                                   body=body if isinstance(body, str) else None,
-                                  finding_id=call.mutation_key or None)
+                                  finding_id=call.mutation_key or None,
+                                  **({"undo": True} if call.cleanup else {}))
     if not decision.allowed:
         return call.refuse(transport, "blocked", url, "blocked", decision.reason,
                            guardrail=_guardrails.from_authorization(decision))

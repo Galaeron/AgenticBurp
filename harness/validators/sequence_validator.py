@@ -274,7 +274,7 @@ class SequenceValidator(Validator):
             return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
         method = (exchange.method or "").upper()
         if needs_read_body(exchange):
-            return await self.validate_from_read(exchange)
+            return await self.validate_from_read(exchange, finding.finding_id or "")
         if request_body_is_placeholder(exchange):
             # The crawler's guessed body names no field of the endpoint; a
             # create (POST) has no object to read a body from or restore.
@@ -282,6 +282,7 @@ class SequenceValidator(Validator):
                               "endpoint's parameters, and a create has no object to build a body "
                               "from; nothing was written")
         kind, base_body = self._parse_body(exchange)
+        case_ref = finding.finding_id or ""
         if base_body is None:
             return self._skip("request body is not a JSON object or urlencoded form")
         # Fields not already privileged in the ORIGINAL request body.
@@ -292,7 +293,7 @@ class SequenceValidator(Validator):
         headers.setdefault("Content-Type",
                            "application/json" if kind == "json" else "application/x-www-form-urlencoded")
         try:
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 # 1. baseline read
                 b_status, baseline = await self._get_json(client, exchange.url, headers)
@@ -327,7 +328,7 @@ class SequenceValidator(Validator):
                     return self._skip("no non-privileged candidate field to flip "
                                       "(request/resource already carry the privileged fields)")
                 # The snapshot restore that undoes the write, and lets encoding parity retry it.
-                plan, no_restore = self._captured_restore(method, exchange.url, kind, baseline, cands)
+                plan, no_restore = self._captured_restore(method, exchange.url, kind, baseline, cands, case_ref)
                 if plan is not None:
                     return await self._captured_with_restore(client, plan, method, exchange.url, kind,
                                                              headers, base_body, cands, baseline)
@@ -369,7 +370,7 @@ class SequenceValidator(Validator):
 
     # -- a snapshot restore for the captured-body path (owner answer 2026-12-24, 12) --
 
-    def _captured_restore(self, method: str, url: str, kind: str, baseline, cands: dict):
+    def _captured_restore(self, method: str, url: str, kind: str, baseline, cands: dict, case_ref: str = ""):
         """((snapshot fields, restorable candidates, snapshot object, restore body, ceiling),
         "") when the captured-body write can be undone: an update (PUT/PATCH), a read that
         yields a settable body faithful in the captured encoding, a ceiling for the write and
@@ -383,7 +384,7 @@ class SequenceValidator(Validator):
         if fields is None or why:
             return None, f"the object's read gives no body to write back ({why})"
         gate = self.run_context.gate
-        _, _, ceiling = gate.mutating_headroom(None, self.name)
+        ceiling = gate.mutating_headroom(case_ref or None, self.name)[0]
         if ceiling < 2:
             return None, (f"a restore is a second write and the limit is {ceiling} "
                           f"(validators.mutating_ceiling_by_check.sequence >= 2 allows it)")
@@ -582,7 +583,7 @@ class SequenceValidator(Validator):
             doc = None
         return resp, (doc if 200 <= resp.status_code < 300 else None)
 
-    async def validate_from_read(self, exchange: HttpExchange) -> ValidationResult:
+    async def validate_from_read(self, exchange: HttpExchange, case_ref: str = "") -> ValidationResult:
         """Mass assignment on a PUT/PATCH of one object whose write was never
         captured (or only guessed): GET the object, send its settable fields back
         with the authority fields it holds set privileged, re-read it, then write
@@ -595,18 +596,18 @@ class SequenceValidator(Validator):
         if self.allowed_hosts and not scope_lock.host_in_scope(url, self.allowed_hosts):
             return self._skip(f"host {urlsplit(url).hostname!r} out of scope", guardrails.make("scope"))
         gate = self.run_context.gate
-        _, _, ceiling = gate.mutating_headroom(None, self.name)
+        ceiling = gate.mutating_headroom(case_ref or None, self.name)[0]
         if ceiling < 2:
             return self._skip(f"a write built from the read and its restore need 2 mutating sends "
                               f"(validators.mutating_ceiling_by_check.sequence >= 2; ceiling is {ceiling}); "
-                              f"nothing was written", ceiling_guardrail(gate, None, self.name, 2))
+                              f"nothing was written", ceiling_guardrail(gate, case_ref or None, self.name, 2))
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host", "content-type")}
         headers["Content-Type"] = "application/json"
         rw = _ReadWrite(method, url, path, gate, headers,
                         {k: v for k, v in headers.items() if k.lower() != "content-type"}, ceiling)
         try:
-            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 skipped = await self._rw_prepare(client, rw)
                 if skipped is not None:
