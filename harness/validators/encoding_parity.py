@@ -396,6 +396,17 @@ def state_retry_applies(v, run) -> bool:
             and (run.on_item or (ctl.created and ctl.removed and not run.stateful)))
 
 
+def _left_for(retry: Retry, v, run, kind: str, used: int, more: int) -> tuple[int, bool]:
+    """(the ceiling, whether it leaves too little for `more` writes and the caller's write-back)."""
+    left, _, ceiling = v.run_context.gate.mutating_headroom(run.case_ref or None, v.name)
+    short = bool(run.case_ref) and left < more + int(run.on_item)
+    if short:
+        retry.trials.append(Trial(kind, f"not tried (needs {used + more} mutating sends; "
+                                        f"validators.mutating_ceiling_by_check.client_trust is {ceiling})"))
+        retry.hold(v, run.case_ref, used + more)
+    return ceiling, short
+
+
 async def retry_state(v, client, run) -> Retry:
     """Per other encoding: the untampered body (parity), then each tamper, through the
     check's own _state_write (which deletes what it created); the caller writes an item back."""
@@ -419,11 +430,8 @@ async def retry_state(v, client, run) -> Retry:
     explicit = v.name in (getattr(getattr(gate, "config", None), "mutating_ceiling_by_check", None) or {})
     default_ceiling = used + PARITY_RETRY_DEFAULT_WRITES
     for k in kinds:
-        left, _, ceiling = gate.mutating_headroom(run.case_ref or None, v.name)
-        if run.case_ref and left < per_kind + (1 if on_item else 0):    # and the caller's write-back
-            retry.trials.append(Trial(k, f"not tried (needs {used + per_kind} mutating sends; "
-                                         f"validators.mutating_ceiling_by_check.client_trust is {ceiling})"))
-            retry.hold(v, run.case_ref, used + per_kind)
+        ceiling, short = _left_for(retry, v, run, k, used, per_kind)
+        if short:
             break
         if not explicit:
             ceiling = default_ceiling

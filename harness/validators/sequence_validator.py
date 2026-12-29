@@ -50,7 +50,7 @@ from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import effects as fx
 from . import body_encoding, encoding_parity
-from .send_failures import ceiling_guardrail, refusal_guardrail
+from .send_failures import case_of, ceiling_guardrail, refusal_guardrail
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
 # Canonical privilege/authority fields to inject. value = the privileged value.
@@ -274,7 +274,7 @@ class SequenceValidator(Validator):
             return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
         method = (exchange.method or "").upper()
         if needs_read_body(exchange):
-            return await self.validate_from_read(exchange, finding.finding_id or "")
+            return await self.validate_from_read(exchange, case_of(finding))
         if request_body_is_placeholder(exchange):
             # The crawler's guessed body names no field of the endpoint; a
             # create (POST) has no object to read a body from or restore.
@@ -282,7 +282,7 @@ class SequenceValidator(Validator):
                               "endpoint's parameters, and a create has no object to build a body "
                               "from; nothing was written")
         kind, base_body = self._parse_body(exchange)
-        case_ref = finding.finding_id or ""
+        case_ref = case_of(finding)
         if base_body is None:
             return self._skip("request body is not a JSON object or urlencoded form")
         # Fields not already privileged in the ORIGINAL request body.

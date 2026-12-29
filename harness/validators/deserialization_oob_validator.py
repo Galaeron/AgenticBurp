@@ -254,27 +254,34 @@ class DeserializationOobValidator(Validator):
             evidence="Each repeat had an address of its own, so a late call counts for its own request.",
             limitation=closing.why, guardrail=held.to_dict() if held else None)
 
-    async def _validate_pickle(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+    def _may_try(self, finding: Finding, exchange: HttpExchange) -> tuple[list, str, ValidationResult | None]:
+        """(the values the write ceiling pays for, a sentence that names the others, the refusal)."""
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope",
+            return [], "", self._skip(f"host {host!r} out of scope",
                               guardrails.make("scope", reason=f"host {host!r} out of scope"))
         # Executing code on the target is strictly stronger than a read, so require
         # the mutating opt-in regardless of the HTTP method carrying the cookie.
         if not self.run_context.gate.config.allow_mutating_replay:
-            return self._skip("deserialization RCE beacon requires validators.allow_mutating_replay",
+            return [], "", self._skip("deserialization RCE beacon requires validators.allow_mutating_replay",
                               guardrails.make("mutating_replay_off",
                                               reason="a code-execution beacon is treated as a write"))
         sinks = self._sink_candidates(exchange)
         if not sinks:
-            return self._skip("no base64-pickle value present to overwrite (no deserialization sink)")
+            return [], "", self._skip("no base64-pickle value present to overwrite (no deserialization sink)")
 
         method, case_ref = (exchange.method or "GET").upper(), finding.finding_id or ""
         short = write_shortfall(self.run_context, self.name, case_ref, method, writes_needed(1),
                                 "a pickle beacon in a write and its proof")
         if short is not None:
-            return self._skip(*short)
-        sinks, left_out = within_ceiling(self.run_context, self.name, case_ref, method, sinks, writes_needed)
+            return [], "", self._skip(*short)
+        return (*within_ceiling(self.run_context, self.name, case_ref, method, sinks, writes_needed), None)
+
+    async def _validate_pickle(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        sinks, left_out, refusal = self._may_try(finding, exchange)
+        if refusal is not None:
+            return refusal
+        method = (exchange.method or "GET").upper()
         collab = self.collab()
         # Beacons that got no response: a check whose beacon never reached the
         # target is not a negative. The gate's refusal stops the remaining sends.
