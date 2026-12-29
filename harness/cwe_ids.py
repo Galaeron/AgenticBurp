@@ -126,10 +126,20 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                    "('XPath Injection')", _A03),
     "query_language_injection": CweRef(943, "Improper Neutralization of Special Elements in "
                                             "Data Query Logic", _A03),
+    # P13: values that end up as code, as an option of a program or as a page directive.
+    "code_eval": CweRef(95, "Improper Neutralization of Directives in Dynamically Evaluated Code "
+                            "('Eval Injection')", _A03),
+    "argument_injection": CweRef(88, "Improper Neutralization of Argument Delimiters in a Command "
+                                     "('Argument Injection')", _A03),
+    "page_directive_injection": CweRef(97, "Improper Neutralization of Server-Side Includes (SSI) "
+                                           "Within a Web Page", _A03),
     # workflow-misuse-20261201: a declared step skipped, repeated or switched.
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
+    # type_confusion_validator, repeated_parameters_validator.
+    "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
+    "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),
     # race-unique-otc-20261201: a used one-time code accepted again is a replay of a
     # captured authenticator (CWE-294); a refresh token the server rotated (so meant to be
     # dead) still minting access is an expiration failure (CWE-613), not a replay of

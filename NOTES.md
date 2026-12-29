@@ -18,7 +18,8 @@
 
 ## Next (exact)
 1. When run 52369994445 passes, merge `5c915f63` into main. After it: rebuild and prove the egress proxy image, load the
-   new jar (R6), archive the sessions of P09, P11 and P12. Round 5 needs an approval of its own.
+   new jar (R6), archive the sessions of P09, P11 and P12. Round 5 (P13, P15, P16, the ffuf block; not P17 or later) is approved too, once its own Windows run passes;
+   then archive the sessions of P13, P15 and P16 (idle, nothing unpushed, tip in main).
 2. Owner, to upgrade to round 2: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.

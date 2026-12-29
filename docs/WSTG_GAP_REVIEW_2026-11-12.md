@@ -89,7 +89,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | INJT-01 | Reflected XSS | V | `browser_xss_validator` |
 | INJT-02 | Stored XSS | V | `stored_xss_validator` |
 | INJT-03 | HTTP verb tampering | V | `verb_tamper_validator` |
-| INJT-04 | HTTP parameter pollution | N | SKL-4 (deprioritized) |
+| INJT-04 | HTTP parameter pollution | V | `repeated_parameters_validator` (off by default) |
 | INJT-05 | SQL injection (incl. NoSQL) | V | sqlmap (Docker), `inband_injection_validator`, `nosql_validator` |
 | INJT-06 | LDAP injection | V | `query_injection_validator` (record sets), `inband_injection_validator` (any response) |
 | INJT-07 | XML injection | P | `xxe_validator`; no XML tag/structure injection |

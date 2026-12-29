@@ -35,6 +35,7 @@ from harness.test_confirmation_soundness_rve import (_finding, _json_exchange, _
 from harness.test_default_history_caller import _exchange
 from harness.test_unsent_not_negative_rvl import (_Collaborator, _RvlBase, _evaluate_logged,
                                                   _injected, _refuse_all, _response, _text)
+from harness.testing_fixtures.value_engines import called_by_a_shell
 from harness.validators import browser_xss_validator, dom_xss_validator, stored_xss_validator
 from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.dom_xss_validator import DomXssValidator
@@ -138,8 +139,8 @@ def _shell(collab, sent, *, echo=False, fetches=False, fail=lambda url: False):
         m = re.search(r"printf (\S+)%s (\S+)", u)
         if echo and m:
             text += m[1] + m[2]
-        if fetches:
-            collab.hits.update(t for t in collab.issued if t in u)
+        if fetches:     # as a shell does: only what a command of its own fetches
+            collab.hits.update(t for t in collab.issued if any(t in called for called in called_by_a_shell(u)))
         return _response(method, url, text=text)
     return request
 

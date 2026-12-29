@@ -42,6 +42,7 @@ SLOW_FIRST = (
     'harness.test_sqlmap_rescan',
     'harness.test_clean_twin_flows', 'harness.test_clean_twin_links', 'harness.test_clean_twin_writes',
     'harness.test_clean_twin_messages', 'harness.test_clean_twin_injected', 'harness.test_client_injection',
+    'harness.test_clean_twin_values',
 )
 # These assert how much real work overlaps within a real time window (throughput, reviews done
 # before a sweep ends), so a machine busy with other modules fails them.

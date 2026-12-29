@@ -421,7 +421,7 @@ _CANONICAL_SET = frozenset(_CANONICAL_CATEGORIES) | frozenset(_GROUPING_CLASSES)
 _INPUT_BEARING_CLASSES = frozenset({
     "sqli", "nosql", "ldap_injection", "xpath_injection", "xss", "dom_xss", "command_injection",
     "ssti", "path_traversal", "xxe", "header_injection", "open_redirect", "ssrf", "file_upload",
-    "deserialization"})
+    "deserialization", "code_eval", "argument_injection", "page_directive_injection"})
 
 
 def issue_id_for(key: tuple) -> str:
@@ -539,6 +539,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "nosql": ("nosql",),
     "command_injection": ("command_injection",),
     "ssti": ("ssti",),
+    "code_eval": ("code_eval",), "argument_option": ("argument_injection",),
+    "page_directives": ("page_directive_injection",),
     "xxe": ("xxe",), "ssrf": ("ssrf",), "path_traversal": ("path_traversal",),
     "filter_bypass_validator": ("path_traversal",), "open_redirect": ("open_redirect",),
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
@@ -562,6 +564,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "business_flow": ("business_logic",),
     "workflow_misuse": ("workflow_circumvention",),
     "optimistic_lock": ("lost_update",),
+    "type_confusion": ("type_confusion",), "repeated_parameters": ("repeated_parameter",),
     "public_backends": ("public_backend_exposure", "idor", "info_disclosure"),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),
     "race_condition_validator": ("race_condition", "toctou"),
@@ -1072,6 +1075,9 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "path_traversal": "A user-supplied path must not escape its intended base directory.",
     "command_injection": "User input must never reach a shell/command interpreter.",
     "ssti": "User input must not be evaluated as a server-side template expression.",
+    "code_eval": "User input must never be passed to an evaluator of the application's own language.",
+    "argument_injection": "User input handed to a program must not be read as one of its options.",
+    "page_directive_injection": "User input written into a page must not be read as a server-side or edge-side include.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",
 }

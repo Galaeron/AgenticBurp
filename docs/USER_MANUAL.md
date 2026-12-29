@@ -377,6 +377,29 @@ captures name. It never guesses a name, writes, lists more than one entry or fet
 - Rows are not stored: evidence keeps field names, the row count and a keyed hash of the identity's own
   value.
 
+**Values that end up as code, as a program's option or as a page directive.** Three checks beside template and
+command injection, all off as shipped; each needs `active_enabled`:
+
+| Setting | Question | What it sends |
+|---|---|---|
+| `validators.code_eval.enabled` | Does the language's own evaluator run the value (CWE-95)? | a product of two random numbers between two random words, as a JavaScript, Python, Ruby or PHP expression |
+| `validators.argument_option.enabled` | Does a program read the value as an option (CWE-88)? | the option for the program's version or usage text; for a fetch tool also `--url=` with an address of the harness's listener |
+| `validators.page_directives.enabled` | Is the value read as a server-side or edge-side include (CWE-97)? | a directive that prints the year, one that chooses a branch, edge-side elements, an include of the listener's address |
+
+- **What confirms.** The answer holds what only the evaluator, the program or the page processor can write, or the listener was
+  called; the text sent does not come back; a twin that cannot work does not do the same; and 8 more requests of each,
+  in a secret random order, all agree. Anything less is a lead or a negative.
+- **`argument_option` asks only where there is evidence:** a finding of this or the command class names the input, or its name
+  and the captured answer both fit a converter, an archiver, a fetch, a version-control or a lookup tool.
+- **Formula fields.** Where the whole value is evaluated, a sum joined to text is not enough: the proof also reads a name that only
+  JavaScript, Python, Ruby or PHP itself has. A closed formula language stays a lead.
+- **Neighbours.** Where a template engine computes the value, or a shell reads it, the result is a lead that names `ssti` or
+  `command_injection`; a page that calls any address it is given is a lead for `ssrf`.
+- **Limits.** 12 requests an input (`max_requests_per_input`, can only be lowered) and 20 inputs a run (`max_inputs`), and 17 more
+  requests for an input about to be confirmed. GETs. A POST, PUT or PATCH also needs `allow_mutating_replay` and 19
+  in the check's entry of `mutating_ceiling_by_check`: see docs/WRITE_CHECKS.md.
+- `--url=` as one word is known to recent versions of curl only; an older one answers with its error.
+
 **GraphQL with introspection switched off.** `validators.graphql.suggestions: true` (off as
 shipped) lets the GraphQL check go on when the endpoint refuses its schema: it asks for
 misspelt field names, reads the real ones in error texts such as `Did you mean "users"?`, and
@@ -448,6 +471,23 @@ asked for (0, half, all of `max_delay_seconds`), and one that does not fit ends 
 A POST also needs `validators.allow_mutating_replay` and room for 19 requests in the check's
 `mutating_ceiling_by_check`; PUT, PATCH, DELETE and sign-ins are never tested this way. SQL Server,
 SQLite and Windows command shells are not covered.
+
+### Query languages, odd types and repeated names (off by default)
+
+Three switches, each also needs `active_enabled`:
+
+- `validators.query_injection.more_languages` (with `query_injection.enabled`): JMESPath, DynamoDB's PartiQL, and
+  the objects Elasticsearch and a DynamoDB scan filter take where a JSON field holds a string.
+- `validators.type_confusion.enabled`: one JSON field of a read as another type, and the password field of the
+  declared login of an identity the run owns.
+- `validators.repeated_parameters.enabled`: one name twice, where a value is refused alone and gets through beside
+  another. The result also says which of two values the application uses.
+
+The last two compare what comes back with who owns it: declare `authz.owners`, or give the run captures of a second
+identity. Without either, most inputs are reported as not tested. For the login, set `transport.session_probe.path` to a
+page of the account (or capture one), so that a guest's session is not taken for the account's. They read; a captured POST search or the login also needs
+`allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
+`type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
 
 ### Inputs a page accepts but never shows (off by default)
 

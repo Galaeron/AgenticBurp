@@ -12,7 +12,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Awaitable, Callable
 
-__all__ = ["READ_REPEATS", "follows", "random_order"]
+__all__ = ["READ_REPEATS", "follows", "random_order", "shuffled"]
 
 READ_REPEATS = 8
 
@@ -23,6 +23,13 @@ Side = Callable[[], Awaitable[bool | None]]
 def random_order(repeats: int) -> list[bool]:
     """`repeats` times True and False, in secret random order."""
     order = [True, False] * repeats
+    secrets.SystemRandom().shuffle(order)
+    return order
+
+
+def shuffled(count: int) -> list[int]:
+    """0 .. count - 1 in secret random order: several controls share a proof's turns evenly."""
+    order = list(range(count))
     secrets.SystemRandom().shuffle(order)
     return order
 

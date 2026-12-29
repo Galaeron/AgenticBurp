@@ -10,6 +10,7 @@ from collections.abc import Callable
 from urllib.parse import quote, unquote, urlsplit
 
 from .clean_twin_core import HTML, JSON, TEXT, Capture, Reply, Request, Twin, page
+from .value_engines import called_by_unpickling
 
 _G = "injection"
 _PRODUCTS = [("lamp", "home"), ("desk", "home"), ("chair", "home"), ("rug", "floor"), ("sofa", "living")]
@@ -210,11 +211,11 @@ def prefs(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     raw = req.cookies.get("prefs", "")
     if vulnerable:
         try:        # what loading the pickle would fetch, read from its bytes: nothing is loaded
-            found = re.search(rb"http://127\.0\.0\.1:\d+/[\w./-]+", base64.b64decode(unquote(raw) + "=="))
+            found = called_by_unpickling(base64.b64decode(unquote(raw) + "=="))
         except ValueError:
-            found = None
-        if found:
-            _fetch(found[0].decode())
+            found = []
+        for url in found:
+            _fetch(url)
     return Reply({"theme": "dark" if raw == _PICKLE else "light"})
 
 

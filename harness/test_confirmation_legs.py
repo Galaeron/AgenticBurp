@@ -12,6 +12,7 @@ import urllib.request
 import warnings
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from harness import collaborator
 from harness.models import Finding, HttpExchange
@@ -21,6 +22,7 @@ from harness.validators.jwt_forge_validator import (JwtForgeValidator, _JWT_RE, 
 from harness.validators.ssrf_validator import SsrfValidator
 from harness.validators.xxe_validator import XxeValidator
 from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.value_engines import called_by_a_parser
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # An active leg sends only through a run; each test runs in one.
@@ -229,6 +231,21 @@ async def _noop_request(self, method, url, headers=None, content=None):
     return _R()
 
 
+class _RunsWhatItIsSent:
+    """The listener and a target that runs what it is sent: only an address it calls for that
+    reason was called."""
+    def __init__(self): self._n, self.received = 0, []
+    def token(self): self._n += 1; return f"oob{self._n}x"
+    def url(self, t): return f"http://collab.test/{t}"
+
+    async def wait_for_hit(self, t, timeout=6.0):
+        return any(self.url(t) in called_by_a_parser(text) for text in self.received)
+
+    async def answer(self, client, method, url, headers=None, content=None, **kw):
+        self.received.append(unquote(f"{url} {content or ''}"))
+        return await _noop_request(client, method, url, headers=headers, content=content)
+
+
 class _GateAllowsMutating(_RunCase, unittest.TestCase):
     """The ssrf/xxe sends are mutating POSTs -> the safety gate must be armed to
     allow a mutating replay, else it (correctly) blocks them."""
@@ -350,11 +367,21 @@ class XxeTests(_GateAllowsMutating):
                             request_body="<?xml version='1.0'?><r>x</r>", response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
+        target = _RunsWhatItIsSent()
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=target))
+        responder = CountingResponder(target.answer)
+        with patch("httpx.AsyncClient.request", responder):
+            r = asyncio.run(v.validate(_f("xxe"), self._exchange()))
+        self.assertEqual(r.status, "confirmed")
+        self.assertGreaterEqual(responder.count, 1, responder.why())
+
+    def test_a_target_that_calls_every_address_is_not_confirmed(self):
         v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._exchange()))
-        self.assertEqual(r.status, "confirmed")
+        self.assertEqual(r.status, "not_confirmed", r.summary)
+        self.assertIn("(ssrf)", r.summary)
         self.assertGreaterEqual(responder.count, 1, responder.why())
 
     def test_not_confirmed_without_callback(self):

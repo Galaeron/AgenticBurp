@@ -26,6 +26,17 @@ fields, pagination and ordering held fixed:
                  the held control -- the true value with each delimiter replaced by
                  a letter (syntax-inert) -- does not broaden. A twin that also
                  broadens is a fuzzy or intended advanced search: refuted.
+  4. closing     the true cell, and the false cell or the twin, again and again in a
+                 secret random order (random_order.follows): every answer must hold the
+                 record set its own cell had. A page that answers by chance or by turns
+                 stops here, undecided. READ_REPEATS a side on a read, on top of the cap;
+                 on a POST what the write ceiling still pays for, four a side at least.
+
+`more_languages` (off by default) adds JMESPath, DynamoDB's PartiQL and, where a JSON field
+holds the value, the objects Elasticsearch and a DynamoDB scan filter take in place of a
+string. Their false cell goes out only after a true cell that broadened. The request's own
+page size is lowered to two records more than the baseline has. A POST carries them only
+when its capture shows a search (probe_inputs.not_a_search), and one run asks 20 inputs.
 
 A parser error or an error-shape change with no differential is a labelled LEAD
 with a proof gap; it never confirms. An empty false cell with no broadening true
@@ -52,9 +63,11 @@ short is inconclusive, never a negative.
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 from harness import global_throttle, guardrails
+from harness.intermediary_block import throttled
 from harness.control_outcome import CONTROL_HELD, CONTROL_NOT_RUN, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from . import effects as fx
@@ -62,6 +75,9 @@ from . import query_injection_grammar as g
 from .base import ValidationResult, Validator
 from .injection_targets import (QUERY, coverage_note, guessed_body, mutate, param_targets,
                                 replay_headers, select_targets, tested_inputs)
+from .probe_inputs import (JsonField, captured_types, closing_repeats, input_key, json_fields, may_ask, not_a_search, small_page,
+                           writes_left)
+from .random_order import READ_REPEATS, follows, random_order
 from .readiness import Refusal
 from .request_inputs import body_value, leaf_name
 
@@ -70,6 +86,10 @@ DEFAULT_MAX_SENDS = 24
 DEFAULT_MAX_INPUTS = 3
 # Baselines (V twice, the no-match value) plus one pair: the least one verdict costs.
 MIN_SENDS = 5
+# On a POST the closing proof counts against the write ceiling: baselines, one pair, its
+# repeat, its twin, and four of each side.
+MIN_WRITES = 15
+_NO_ROOM = "no room for the closing proof"
 _READ_METHODS = ("GET", "HEAD")
 # Inputs that are an expression by design, or that page and order the collection:
 # never targets (the brief keeps pagination and ordering fixed).
@@ -95,6 +115,12 @@ def _value_of(exchange: HttpExchange, loc: str, param: str):
         return next((v for k, v in parse_qsl(urlsplit(exchange.url).query,
                                              keep_blank_values=True) if k == param), None)
     return body_value(exchange, param)
+
+
+def _field_targets(exchange: HttpExchange) -> dict[tuple[str, str], JsonField]:
+    """The JSON strings `more_languages` can also replace by an object, by (location, name)."""
+    fields = [f for f in json_fields(exchange) if isinstance(f.value, str)]
+    return {(f.location, f.label): f for f in fields if f.name.lower() not in _NOT_SCALAR_SINKS}
 
 
 def query_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
@@ -134,6 +160,28 @@ class _CapReached(Exception):
     pass
 
 
+class _Asker:
+    """Sends one input's values and counts them. `cap` holds until the closing proof."""
+
+    def __init__(self, finding, exchange, loc, param, cap, sender, field=None):
+        self.finding_id = getattr(finding, "finding_id", "") or ""
+        # A finding that names its language is evidence for it (more_languages only).
+        self.named = f"{finding.vulnerability_class} {finding.summary}"
+        self.exchange, self.loc, self.param, self.cap = exchange, loc, param, cap
+        self.sender, self.field, self.sent = sender, field, 0
+
+    async def __call__(self, value):
+        if self.sent >= self.cap:
+            raise _CapReached()
+        if self.field is not None:
+            url, body = self.field.put(self.exchange, value)
+        else:
+            url, body = mutate(self.exchange, self.loc, self.param, str(value))
+        out = await self.sender(url, body)
+        self.sent += 1
+        return out
+
+
 class _NotSent(Exception):
     def __init__(self, reason, guardrail=None):
         super().__init__(reason)
@@ -153,7 +201,7 @@ class QueryInjectionValidator(Validator):
     }
     active = True
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
-    mechanism_version = "1"
+    mechanism_version = "2"
 
     polling_excluded = True
     takes_ownership = True
@@ -174,11 +222,12 @@ class QueryInjectionValidator(Validator):
 
     def __init__(self, *, allowed_hosts=None, timeout: float = 10.0,
                  max_sends_per_input: int = DEFAULT_MAX_SENDS,
-                 max_inputs: int = DEFAULT_MAX_INPUTS, run_context=None):
+                 max_inputs: int = DEFAULT_MAX_INPUTS, more_languages: bool = False, run_context=None):
         self.allowed_hosts = list(allowed_hosts or [])
         self.timeout = timeout
         self.max_sends_per_input = max(int(max_sends_per_input), 1)
         self.max_inputs = max(int(max_inputs), 1)
+        self.more_languages = more_languages is True
         self.run_context = run_context
         self.ownership = None
 
@@ -236,17 +285,22 @@ class QueryInjectionValidator(Validator):
                 left, used, _ = gate.mutating_headroom(finding_id or None, self.name)
             except Exception:  # boundary: an unreadable gate counts as no headroom, so nothing is sent
                 left = used = 0
-            if left < MIN_SENDS:
+            if left < MIN_WRITES:
                 entry = self.name in (gate.config.mutating_ceiling_by_check or {})
                 return self._skip(f"the per-finding mutating ceiling leaves {left} POST "
-                                  f"sends; one verdict needs at least {MIN_SENDS} (raise "
+                                  f"sends; one verdict needs at least {MIN_WRITES} (raise "
                                   f"validators.mutating_ceiling_by_check.{self.name})",
                                   guardrail=guardrails.make(
                                       "ceiling_reached" if used else "ceiling_too_low" if entry
-                                      else "ceiling_missing", check=self.name, required=MIN_SENDS,
+                                      else "ceiling_missing", check=self.name, required=MIN_WRITES,
                                       reason=f"the ceiling leaves {left} POST send(s)"))
             cap = min(cap, left)
         available = query_targets(exchange)
+        if self.more_languages:
+            held = {f.holder for f in json_fields(exchange)}    # its JSON is asked field by field
+            available = [t for t in available if t[0] != QUERY or t[1] not in held]
+            if not (method not in _READ_METHODS and guessed_body(exchange)):
+                available += [t for t in _field_targets(exchange) if t not in available]
         targets, coverage = select_targets(finding, available, self.max_inputs, exchange=exchange)
         if not targets:
             return self._result(
@@ -266,26 +320,23 @@ class QueryInjectionValidator(Validator):
         session_ref, headers = bind_session(run, replay_headers(exchange))
         method = (exchange.method or "GET").upper()
         case_ref = getattr(finding, "finding_id", "") or ""
+
+        async def sender(url, body):
+            await global_throttle.acquire(self.run_context)
+            out = await run.target_transport().execute(
+                TypedRequest(method, url, headers=dict(headers), body=body or None),
+                capability=self.name, session_ref=session_ref, case_ref=case_ref,
+                max_redirects=0)
+            if not out.executed:
+                raise _NotSent(out.error or out.outcome, guardrails.from_outcome(out))
+            return out
+
+        fields = _field_targets(exchange) if self.more_languages else {}
         verdicts = []
         for loc, param in targets:
-            state = {"sends": 0}
-
-            async def send(value, *, _loc=loc, _param=param, _state=state):
-                if _state["sends"] >= cap:
-                    raise _CapReached()
-                url, body = mutate(exchange, _loc, _param, str(value))
-                await global_throttle.acquire(self.run_context)
-                out = await run.target_transport().execute(
-                    TypedRequest(method, url, headers=dict(headers), body=body or None),
-                    capability=self.name, session_ref=session_ref, case_ref=case_ref,
-                    max_redirects=0)
-                if not out.executed:
-                    raise _NotSent(out.error or out.outcome, guardrails.from_outcome(out))
-                _state["sends"] += 1
-                return out
-
+            send = _Asker(finding, exchange, loc, param, cap, sender, fields.get((loc, param)))
             rec = await self._probe_input(exchange, loc, param, send, families, cap)
-            rec["sends"] = state["sends"]
+            rec["sends"] = send.sent
             rec["cap"] = cap
             verdicts.append(rec)
             if rec["verdict"] == "confirmed":
@@ -297,7 +348,7 @@ class QueryInjectionValidator(Validator):
         return result
 
     @staticmethod
-    def _cell(kind, value, out, *, family="", style="", baseline_body=""):
+    def _cell(kind, value, out, *, family="", style="", baseline_body="", more=False):
         status = out.status if out is not None else None
         ok = out is not None and out.ok and status is not None and 200 <= status < 300
         body = (out.body or "") if out is not None else ""
@@ -307,11 +358,11 @@ class QueryInjectionValidator(Validator):
         return {"kind": kind, "family": family, "style": style, "value": value,
                 "status": status, "count": None if recs is None else len(recs),
                 "ids": g.identities(recs), "parser_error": bool(error),
-                "parser_family": g.parser_family(body) if error else "",
+                "parser_family": g.parser_family(body, more) if error else "",
                 "_records": recs, "_out": out}
 
     async def _probe_input(self, exchange, loc, param, send, families, cap):
-        value = str(_value_of(exchange, loc, param))
+        value = str(send.field.value if send.field is not None else _value_of(exchange, loc, param))
         rec = {"location": loc, "parameter": param, "value": value, "property": "",
                "cells": [], "verdict": "unavailable", "reason": ""}
         try:
@@ -344,8 +395,11 @@ class QueryInjectionValidator(Validator):
         if not sv:
             rec["reason"] = "the captured value matched no records (empty baseline)"
             return rec
-        prop, how = g.map_property(rec["parameter"], value, b1["_records"])
-        if not prop:
+        name = send.field.name if send.field is not None else rec["parameter"]
+        prop, how = g.map_property(name, value, b1["_records"])
+        if not prop and self.more_languages:
+            prop, how = g.map_property(name, value, [g.unwrapped(r) for r in b1["_records"]])
+        if not prop and send.field is None:
             rec["reason"] = f"no record property to map the value to ({how})"
             return rec
         rec["property"], rec["mapped_by"] = prop, how
@@ -357,53 +411,137 @@ class QueryInjectionValidator(Validator):
             rec["reason"] = ("a no-match value answered records outside the baseline, so the "
                              "input does not filter the collection")
             return rec
+        families, note = self._with_more(exchange, rec, send, families)
+        if not prop:            # an object in place of the value needs no property
+            families = tuple(f for f in families if f in g.STRUCTURED_FAMILIES)
         query_names = [k for k, _ in parse_qsl(urlsplit(exchange.url).query,
                                                keep_blank_values=True)]
-        order, why = g.family_order(families, query_names=query_names,
-                                    texts=(exchange.response_body or "", base_body))
+        more = bool(set(families) & set(g.MORE_FAMILIES))
+        named = (send.named,) if more else ()
+        order, why = g.family_order(families, query_names=query_names, more=more,
+                                    texts=(*named, exchange.response_body or "", base_body))
         rec["family_order"], rec["order_evidence"] = order, why
+        if not order:
+            rec["reason"] = f"no record property to map the value to ({how}){note}"
+            return rec
         rec["verdict"] = "negative"
-        rec["reason"] = "every cell ran and no true cell broadened with a narrowing pair"
+        rec["reason"] = "every cell ran and no true cell broadened with a narrowing pair" + note
+        if more:
+            send.exchange = small_page(send.exchange, len(b1["_records"]))
         for family in order:
-            for pair in g.pairs(family, value, prop):
-                t = self._cell("true", pair.true_value, await send(pair.true_value),
-                               family=family, style=pair.style, baseline_body=base_body)
-                rec["cells"].append(t)
-                f = self._cell("false", pair.false_value, await send(pair.false_value),
-                               family=family, style=pair.style, baseline_body=base_body)
-                rec["cells"].append(f)
-                st = None if t["ids"] is None else set(t["ids"])
-                sf = None if f["ids"] is None else set(f["ids"])
-                broad = st is not None and bool(st - sv)
-                narrow = sf is not None and sf <= sv and sf != st
-                if not (broad and narrow):
-                    continue
-                t2 = self._cell("true_repeat", pair.true_value, await send(pair.true_value),
-                                family=family, style=pair.style, baseline_body=base_body)
-                rec["cells"].append(t2)
-                if t2["ids"] is None or set(t2["ids"]) != st:
-                    rec.setdefault("unstable", []).append(f"{family} {pair.style}")
-                    continue
-                w = self._cell("twin", pair.twin, await send(pair.twin),
-                               family=family, style=pair.style, baseline_body=base_body)
-                rec["cells"].append(w)
-                rec["family"], rec["style"] = family, pair.style
-                if w["ids"] is not None and set(w["ids"]) - sv:
-                    rec["verdict"] = "refuted"
-                    rec["reason"] = ("the syntax-inert twin (each delimiter replaced by a "
-                                     "letter) broadened as well: a fuzzy or intended "
-                                     "advanced search, not injected syntax")
+            structured = family in g.STRUCTURED_FAMILIES
+            for pair in g.structured_pairs(family, miss) if structured else g.pairs(family, value, prop):
+                if await self._pair(rec, send, pair, b1, sv):
                     return rec
-                rec["verdict"] = "confirmed"
-                rec["broadened"] = sorted(st - sv)
-                rec["_true"], rec["_false"], rec["_twin"], rec["_base"] = t, f, w, b1
-                rec["reason"] = ""
-                return rec
         if any(c["parser_error"] for c in rec["cells"] if c["kind"] in ("true", "false")):
             rec["verdict"] = "lead"
             rec["reason"] = ("a cell answered a parser error or a changed error shape, but no "
-                             "balanced pair gave a differential")
+                             "balanced pair gave a differential" + note)
         return rec
+
+    def _with_more(self, exchange, rec, send, families):
+        """(the families to ask, what was left out) for this input."""
+        if not self.more_languages or not set(g.GENERIC_FAMILIES) <= set(families):
+            return families, ""
+        why = not_a_search(exchange)
+        if not why and not may_ask(self.run_context, self.name, input_key(exchange, rec["location"], rec["parameter"])):
+            why = "this run's 20 inputs for them are used up"
+        if why:
+            rec["more_languages"] = f"not tested: {why}"
+            return families, f"; more_languages not tested: {why}"
+        objects = send.field is not None and dict not in captured_types(self.run_context, exchange, send.field)
+        return tuple(f for f in g.MORE_FAMILIES
+                     if objects or f not in g.STRUCTURED_FAMILIES) + tuple(families), ""
+
+    async def _pair(self, rec, send, pair, base, sv):
+        """Asks one true/false pair; whether it decided the input."""
+        base_body = base["_out"].body or ""
+        new = pair.family in g.MORE_FAMILIES
+
+        async def cell(kind, value):
+            c = self._cell(kind, value, await send(value), family=pair.family, style=pair.style,
+                           baseline_body=base_body, more=new)
+            rec["cells"].append(c)
+            return c, None if c["ids"] is None else set(c["ids"])
+
+        t, st = await cell("true", pair.true_value)
+        if new and (st is None or not st - sv):
+            return False
+        f, sf = await cell("false", pair.false_value)
+        broad = st is not None and bool(st - sv)
+        narrow = sf is not None and sf <= sv and sf != st
+        if not (broad and narrow):
+            return False
+        reads = (send.exchange.method or "GET").upper() in _READ_METHODS
+        # The closing proof repeats it anyway: a new family's POST, and the last request, are saved.
+        if not self.more_languages or (reads and send.sent + 2 <= send.cap):
+            _t2, again = await cell("true_repeat", pair.true_value)
+            if again != st:
+                rec.setdefault("unstable", []).append(f"{pair.family} {pair.style}")
+                return False
+        w, sw = await cell("twin", pair.twin)
+        rec["family"], rec["style"] = pair.family, pair.style
+        meant = await self._meant(cell, pair, w, sw, sv)
+        if meant:
+            rec["verdict"], rec["reason"] = "refuted", meant
+            return True
+        await self._close(rec, send, (t, f, w))
+        if rec["verdict"] == "confirmed":
+            rec["broadened"] = sorted(st - sv)
+            rec["_true"], rec["_false"], rec["_twin"], rec["_base"] = t, f, w, base
+        return True
+
+    @staticmethod
+    async def _meant(cell, pair, twin, sw, sv) -> str:
+        """Why the broadening is the application's own doing, or ""."""
+        if sw is not None and sw - sv:
+            return ("the syntax-inert twin (each delimiter replaced by a "
+                    "letter) broadened as well: a fuzzy or intended "
+                    "advanced search, not injected syntax")
+        if pair.inert is None:
+            return ""
+        said = (twin["_out"].body or "") if twin["parser_error"] else ""
+        listed = [w for w in g.operator_words(pair.true_value) if re.search(rf"\b{w}\b", said)]
+        if listed and g.parser_family(said, True) not in g.STRUCTURED_FAMILIES:
+            return f"the application's own answer lists the operators it takes ({', '.join(sorted(listed))})"
+        if pair.meant is not None:
+            _m, sm = await cell("own_words", pair.meant)
+            if sm is not None and sm - sv:
+                return "the application takes comparison operators in words of its own: they are meant, not injected"
+        return ""
+
+    async def _close(self, rec, send, cells) -> None:
+        """The closing proof: the true cell against the false cell and the twin, in turns nobody
+        can guess. Sets the verdict."""
+        true, false, twin = cells
+        method = (send.exchange.method or "GET").upper()
+        left = 0
+        if method not in _READ_METHODS:
+            left = writes_left(self.run_context, self.name, send.finding_id)[0]
+        repeats = closing_repeats(method, left)
+        if not repeats:
+            rec["verdict"] = "incomplete"
+            rec["reason"] = (f"a true/false difference was seen in the {true['family']} family, but the write "
+                             f"ceiling leaves {left} requests: {_NO_ROOM}")
+            return
+        send.cap = send.sent + 2 * repeats
+        controls = iter(random_order(READ_REPEATS))
+
+        async def same(cell):
+            out = await send(cell["value"])
+            if not out.ok or throttled(out.status):
+                return None
+            again = self._cell("closing", "", out)
+            if cell["ids"] is None or again["ids"] is None:
+                return again["ids"] == cell["ids"] and again["status"] == cell["status"]
+            return set(again["ids"]) == set(cell["ids"])
+
+        held = await follows(lambda: same(true), lambda: same(false if next(controls) else twin), repeats)
+        rec["closing_repeats"] = repeats
+        rec["verdict"] = "confirmed" if held else "incomplete"
+        rec["reason"] = "" if held else (
+            "the closing proof got no answer to a request" if held is None else
+            "the answers did not follow the value when both sides were sent again in a random order")
 
     # -- verdict ---------------------------------------------------------------
     def _owners(self, exchange, rec):
@@ -468,9 +606,9 @@ class QueryInjectionValidator(Validator):
                 f"{cls.replace('_', ' ').capitalize()} ({cwe}, {confirmed['family']} family) in "
                 f"the {confirmed['location']} input {param!r} of {where}: the always-true value "
                 f"{t['value']!r} returned {len(t['ids'])} records, {len(confirmed['broadened'])} "
-                f"of them absent from the {len(b['ids'])}-record baseline for {confirmed['value']!r}, "
-                f"twice; the paired always-false value {f['value']!r} returned {f['count']}; "
-                f"the syntax-inert twin {w['value']!r} did not broaden." + impact)
+                f"of them absent from the {len(b['ids'])}-record baseline for {confirmed['value']!r}; the paired always-false value {f['value']!r} returned {f['count']}; "
+                f"the syntax-inert twin {w['value']!r} did not broaden. {confirmed['closing_repeats']} times "
+                "more each way, in a random order, every answer was the same as its own first one." + impact)
             evidence = (
                 f"Baseline {param}={confirmed['value']!r} (sent twice, same records): "
                 f"{', '.join(b['ids'])}. Property {p!r} ({confirmed.get('mapped_by', '')}). "

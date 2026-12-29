@@ -342,8 +342,6 @@ class _IdentityRouter:
             response = await self._send(url, method, headers, body, hop_cookies)
             fulfilled = self._response_headers(response, url)
             location = response.headers.get("location")
-            if self.probe is not None:
-                self.probe.note_answer(response.content)
             if response.status_code not in _REDIRECT_STATUSES or not location:
                 final = fulfilled.pop("set-cookie", "")
                 if not _same_cookie_host(url, request.url):
@@ -548,8 +546,11 @@ class _IdentityRouter:
             client = self._clients[profile.pool_key] = run_context_destination._target_client(
                 verify=profile.context, timeout=self.timeout_s, http2=False, pins=self.pins)
         client.cookies.clear()   # the browser's jar is the only cookie store
-        return await client.send(client.build_request(method, url, headers=headers,
-                                                      content=body or None))
+        response = await client.send(client.build_request(method, url, headers=headers,
+                                                          content=body or None))
+        if self.probe is not None:
+            self.probe.note_answer(response.content)
+        return response
 
     def _response_headers(self, response, url: str) -> dict:
         """Response headers for fulfill(). The identity's own cookie, re-issued by
