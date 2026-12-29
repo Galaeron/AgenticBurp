@@ -228,6 +228,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Flaws inside the browser (browser_messages_validator -- computed marker, held requests)
     "web_messaging", "web messaging", "postmessage",
     "client_request_path", "client-side path traversal", "client side path traversal",
+    # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
+    "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
+    "cross_site_leak", "cross site leak",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -335,6 +338,9 @@ PROVISIONAL_MARKERS = frozenset({
     "lost_update", "lost update", "optimistic_lock_bypass",
     "web_messaging", "web messaging", "postmessage",
     "client_request_path", "client-side path traversal", "client side path traversal",
+    # What another website gets (browser_isolation_validator -- held click, digests, visible signs)
+    "framed_action", "framed action", "script_inclusion", "script inclusion", "cross site script inclusion",
+    "cross_site_leak", "cross site leak",
 })
 
 # A leg that is fixture-verified only although its finding class is live-verified
@@ -346,6 +352,8 @@ PROVISIONAL_LEGS = frozenset({
     "graphql_authz",
     # browser_messages_validator: also proves open_redirect and dom_xss (live through others)
     "browser_messages",
+    # browser_isolation_validator: no live run
+    "browser_isolation",
 })
 
 

@@ -154,6 +154,12 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # that a link makes send a write the user never asked for, with the user's credentials.
     "web_messaging": CweRef(346, "Origin Validation Error", _A07),
     "client_request_path": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
+    # browser_isolation: a page that acts inside another site's frame; the user's data in a script tag of
+    # another site, which every time needs a login cookie that is sent there (1275 names that
+    # cause); an answer that differs in a way a stranger can see.
+    "framed_action": CweRef(1021, "Improper Restriction of Rendered UI Layers or Frames", _A04),
+    "script_inclusion": CweRef(1275, "Sensitive Cookie with Improper SameSite Attribute", _A01),
+    "cross_site_leak": CweRef(203, "Observable Discrepancy", _A01),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

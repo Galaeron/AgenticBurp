@@ -525,13 +525,7 @@ class _IdentityRouter:
         headers = {k: v for k, v in request_headers.items()
                    if k.lower() not in _UNFORWARDED_REQUEST_HEADERS and not k.startswith(":")}
         headers["accept-encoding"] = "gzip, deflate"   # a body the client always decodes
-        cookies = dict(self.identity_cookies) if exact else {}
-        try:
-            jar = await self.context.cookies([url])
-        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
-            jar = []
-        cookies.update({c["name"]: c["value"] for c in jar})
-        cookies.update(hop_cookies.get(ScopePolicy.host_of(url), {}))
+        cookies = await self._cookies(url, exact, request_headers, hop_cookies)
         if cookies:
             headers["cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
         if exact:
@@ -548,6 +542,17 @@ class _IdentityRouter:
         client.cookies.clear()   # the browser's jar is the only cookie store
         return await client.send(client.build_request(method, url, headers=headers,
                                                       content=body or None))
+
+    async def _cookies(self, url: str, exact: bool, request_headers: dict, hop_cookies: dict) -> dict:
+        """The cookies one request carries: the identity's (run origin only) and the browser's jar."""
+        cookies = dict(self.identity_cookies) if exact else {}
+        try:
+            jar = await self.context.cookies([url])
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
+            jar = []
+        cookies.update({c["name"]: c["value"] for c in jar})
+        cookies.update(hop_cookies.get(ScopePolicy.host_of(url), {}))
+        return cookies
 
     def _response_headers(self, response, url: str) -> dict:
         """Response headers for fulfill(). The identity's own cookie, re-issued by

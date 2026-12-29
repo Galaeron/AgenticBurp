@@ -127,6 +127,10 @@ PROFILES: dict[str, Profile] = {
     # message that ran script records message_script_executed.
     "web_messaging": _p("L", "L", "N", _LNN, ui="R"),
     "client_request_path": _p("N", "L", "N", _NLN, ui="R"),
+    # browser_isolation: one click acts as the user; any site reads the user's data; a yes or no.
+    "framed_action": _p("N", "L", "N", _NLN, ui="R"),
+    "script_inclusion": _p("L", "N", "N", _LNN, ui="R"),
+    "cross_site_leak": _p("L", "N", "N", _LNN, ui="R"),
     "open_redirect": _p("L", "L", "N", _NLN, ui="R"),
     "cors": _p("H", "N", "N", _LNN, ui="R"),
     "websocket": _p("H", "L", "N", _LNN, ui="R"),

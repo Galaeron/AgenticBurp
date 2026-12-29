@@ -455,7 +455,7 @@ class PageProbe:
 
     def __init__(self, target_url: str, *, new_context: Callable[[], Awaitable[Any]],
                  close_context: Callable[[Any], Awaitable[None]],
-                 make_router: Callable[[dict | None], _IdentityRouter],
+                 make_router: Callable[..., _IdentityRouter],
                  page_seconds: float, wait_ms: int) -> None:
         self._new_context, self._close_context, self._make_router = new_context, close_context, make_router
         self.page_seconds, self.wait_ms = page_seconds, wait_ms

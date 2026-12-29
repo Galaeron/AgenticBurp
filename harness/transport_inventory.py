@@ -151,6 +151,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "router and only holds or answers in the browser; it sends nothing itself. Its "
                        "loopback socket reserves a port and never listens."),
 
+    TransportSite("browser_driver_isolation.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="tools", constructs_client=False,
+                  note="Page loads for validators.browser_isolation: two identity routers that change which "
+                       "cookies and Sec-Fetch headers a request carries, and send through the router's own "
+                       "pinned client. The other website is answered in the browser; nothing listens."),
+
     # ---- egress: public intelligence APIs, NOT the target ----
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="GitHub advisory API; public egress, out of target-executor scope."),
