@@ -95,6 +95,14 @@ class Keeper:
         return self._pairs(body) if re.fullmatch(r"[^\s=&]+=[^\s&]*(?:&[^\s=&]+=[^\s&]*)*", body) else HIDDEN
 
 
+class AddressKeeper(Keeper):
+    """For a check that needs no secret itself: pages stay readable, only the addresses in them and in
+    the headers lose their values."""
+
+    def body(self, body: str) -> str:
+        return self.text(body)
+
+
 _active: contextvars.ContextVar[Keeper | None] = contextvars.ContextVar("private_sends", default=None)
 
 
@@ -128,4 +136,4 @@ def shown_body(body: str | None) -> str | None:
     return body if keeper is None or not body else keeper.body(body)
 
 
-__all__ = ["HIDDEN", "SHOWN", "Keeper", "hiding", "shown_body", "shown_headers", "shown_text", "shown_url"]
+__all__ = ["HIDDEN", "SHOWN", "AddressKeeper", "Keeper", "hiding", "shown_body", "shown_headers", "shown_text", "shown_url"]
