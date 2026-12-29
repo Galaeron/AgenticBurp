@@ -1,9 +1,9 @@
 """Practice targets: the one place that says whether an address is a machine the operator owns for practice.
 
 `engagement.practice_targets` (shipped empty) names them, each as "host" or {host: ..., resettable: true}, where
-`resettable` means that the operator can put the whole application back. An address counts when its host is a
-loopback IP by itself, or when exactly that host is listed. A name counts only when it is listed, whatever it
-resolves to, and only while the run holds every name to its first address (security.pin_connect_address), so a
+`resettable` means that the operator can put the whole application back. An address counts only when exactly its
+host is listed. A loopback address does not count by itself: a tunnel or a port forward on 127.0.0.1 can lead to
+somebody else's machine. A name counts whatever it resolves to, but only while the run holds every name to its first address (security.pin_connect_address), so a
 name that changes its address between two sends is still connected to the machine it was at the first.
 
 A check that may run on practice targets only is named in PRACTICE_ONLY. The run's transport then asks
@@ -68,8 +68,6 @@ def refusal(run: Any, url: str) -> str:
     if not host:
         return "the address names no host"
     ip = _ip(host)
-    if ip is not None and ip.is_loopback:
-        return ""
     if host not in _listed(run):
         return f"{host} is no practice target (engagement.practice_targets), and this check runs on practice targets only"
     if ip is None and getattr(run, "address_pins", None) is None:

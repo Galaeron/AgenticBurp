@@ -110,6 +110,7 @@ class SendCall:
     cleanup: bool = False       # the request restores what an earlier one changed
     host_name: str = ""         # the Host header sent instead of the URL's (host_name_refusal)
     answer_note: Any = None     # what is kept of an answer with other people's data (TypedRequest)
+    raw_body: bytes | None = None       # the bytes of a body that is no text (TypedRequest)
 
     def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
                guardrail=None):
@@ -184,7 +185,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     allow_framing_headers=allow_framing_headers,
                     cleanup=bool(getattr(request, "restore_ref", "")),
                     host_name=getattr(request, "host_name", ""),
-                    answer_note=getattr(request, "answer_note", None))
+                    answer_note=getattr(request, "answer_note", None), raw_body=getattr(request, "raw_body", None))
     url = request.url
     if call.host_name:
         why = host_name_refusal(ctx, request, session_ref, capability)
@@ -315,6 +316,9 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         ctx.withheld_refusals.append(filled.reason)
         return call.refuse(transport, "blocked", url, "withheld_value", f"not sent: {filled.reason}")
     url, headers, body = filled.url, filled.headers, filled.body
+    # A body that is no text goes out as its own bytes, or not at all: policy must have read their text.
+    if call.raw_body is not None and isinstance(body, str) and body != call.raw_body.decode("utf-8", "replace"):
+        return call.refuse(transport, "blocked", url, "body_changed", "not sent: the text policy read is not that of the request's bytes")
     # 1c. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.

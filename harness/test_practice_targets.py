@@ -54,7 +54,7 @@ class _Server:
         return [host for _, host, _, _ in self.seen]
 
 
-def _run(listed=(), resolver=lambda host: "127.0.0.1", hosts=("127.0.0.1", "shop.test", "other.test")):
+def _run(listed=("127.0.0.1",), resolver=lambda host: "127.0.0.1", hosts=("127.0.0.1", "shop.test", "other.test")):
     run = RunContext.create(allowed_hosts=list(hosts), gate_config=GATE, config={"engagement": {"practice_targets": list(listed)}})
     run.address_pins = AddressPins(resolver)
     return run
@@ -69,9 +69,9 @@ def _get(run, *urls, leg=LEG, redirects=0):
 
 class TheRule(unittest.TestCase):
     def test_which_address_counts(self):
-        run = _run(["shop.test", {"host": "Lab.test.", "resettable": True}, "10.0.0.7"])
+        run = _run(["shop.test", {"host": "Lab.test.", "resettable": True}, "10.0.0.7", "127.0.0.1"])
         for url, counts, reset in (
-                ("http://127.0.0.1:81/a", True, False), ("http://[::1]/", True, False), ("https://shop.test/", True, False),
+                ("http://127.0.0.1:81/a", True, False), ("http://[::1]/", False, False), ("http://127.0.0.2/", False, False), ("https://shop.test/", True, False),
                 ("http://SHOP.test./", True, False), ("http://lab.test:8080/", True, True), ("http://10.0.0.7/", True, False),
                 ("http://localhost/", False, False), ("http://a.shop.test/", False, False), ("http://shop.test.evil.example/", False, False),
                 ("http://shop.test@other.test/", False, False), ("http://127.1/", False, False), ("http://10.0.0.8/", False, False),
@@ -81,8 +81,16 @@ class TheRule(unittest.TestCase):
                 self.assertEqual(practice_targets.can_be_reset(run, url), reset)
                 self.assertEqual(bool(practice_targets.refusal(run, url)), not counts)
 
+    def test_loopback_does_not_count_by_itself(self):
+        with _Server() as s:
+            url = f"http://127.0.0.1:{s.port}/"
+            for listed in ([], ["shop.test"]):
+                self.assertIn("no practice target", _get(_run(listed), url)[0].error)
+            self.assertEqual(s.seen, [])
+            self.assertTrue(_get(_run(["127.0.0.1"]), url)[0].ok)
+
     def test_a_listed_name_needs_the_address_pin(self):
-        run = _run(["shop.test"])
+        run = _run(["shop.test", "127.0.0.1"])
         run.address_pins = None
         self.assertIn("pin_connect_address", practice_targets.refusal(run, "http://shop.test/"))
         self.assertEqual(practice_targets.refusal(run, "http://127.0.0.1/"), "")
@@ -161,8 +169,31 @@ class BinaryBodies(unittest.TestCase):
 
             async def go():
                 return await run.target_transport().execute(request, capability=LEG, case_ref="f1")
-            self.assertFalse(asyncio.run(go()).ok)
+            out = asyncio.run(go())
+            self.assertFalse(out.ok or out.executed)
+            self.assertIn("not sent", out.error)
+            self.assertEqual(run.gate.mutating_headroom("f1", LEG)[1], 0)       # and no write was counted
             self.assertEqual(s.seen, [])
+
+    def test_a_body_the_run_changed_is_not_sent_and_raises_nothing(self):
+        from types import SimpleNamespace
+
+        from harness import withheld_values
+        from harness.validators.send_failures import SendFailures
+
+        def fill(url, headers, body, live):
+            return SimpleNamespace(missing=(), reason="", url=url, headers=headers, body=body.replace("old", "new") if body else body)
+        with _Server() as s, mock.patch.object(withheld_values, "fill", fill):
+            run = _run()
+            request = binary_request("POST", f"http://127.0.0.1:{s.port}/up", {}, b"old\xff\x00")
+
+            async def go():
+                return await run.target_transport().execute(request, capability=LEG, case_ref="f1")
+            out = asyncio.run(go())
+            self.assertEqual((out.outcome, s.seen), ("blocked", []))
+            failures = SendFailures(attempted=1)
+            failures.outcome("POST /up", out)
+            self.assertEqual(failures.result("x", "y", "z").status, "blocked")
 
 
 class HarmlessFiles(unittest.TestCase):
