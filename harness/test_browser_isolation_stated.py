@@ -61,7 +61,7 @@ class SettingTests(unittest.TestCase):
                          "Lax")
 
 
-class WeightTests(rules._RunCase):
+class WeightTests(rules._RunCase, unittest.TestCase):
     """The driver's stand-in: every page follows the login."""
     SCRIPT = rules.ProofTests.SCRIPT
     URL = rules.URL.split("/", 3)
@@ -110,7 +110,7 @@ class WeightTests(rules._RunCase):
 
 
 @unittest.skipUnless(pages._CHROMIUM, NOT_INSTALLED)
-class PageTests(pages.IsolationCase):
+class PageTests(pages.IsolationCase, unittest.TestCase):
     def test_the_browser_sends_the_login_as_stated(self):
         page = ip.FRAME_FLAWS["form"]
         result = self.judge(page, bi.FRAMING, set_cookie=None, stated={"session": NONE})

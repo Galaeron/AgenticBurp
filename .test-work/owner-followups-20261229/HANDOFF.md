@@ -41,7 +41,11 @@ Branch `claude/r8-owner-followups`, from `f61bbc87`. All three are built; each w
 ## Checks
 Linux, Python 3.14.6, Playwright 1.63.0, each module in its own process, four at a time.
 
-In progress: the closing run of 57 modules and smoke had not finished when this was committed; the results follow in the next commit.
+- 57 modules: every one of this batch, the storage, isolation, reset, mail and output modules, their clean twins, the goldens, and the lists the
+  brief names. 56 passed in the closing run. `test_no_orphan_test_files` failed because it could not see two test classes of
+  `test_browser_isolation_stated`; their base class is now written out, and both modules pass (20 and 10 tests).
+- `python -m harness.suite smoke` after that fix: exit code 0, 302 tests.
+- No golden file changed.
 - `ruff check .`, `mypy`, `tools/import_rules.py`, `config_settings_gen --check`, `api_contract --check`: no findings.
 
 - 12 deliberate breaks, one at a time. 11 were caught at once. The twelfth (the first look at an altered credential) was missed; a page that
