@@ -67,7 +67,7 @@ class CdpModeTest(_RunCase, unittest.TestCase):
             d = browser_driver.PlaywrightDriver(cdp_endpoint=cdp_endpoint)
             obs = asyncio.run(d.visit("http://localhost/x", wait_ms=0))
         browser = chromium.launch.return_value
-        browser.new_context.assert_awaited_once_with(service_workers="block")
+        browser.new_context.assert_awaited_once_with(**browser_driver.routed_context_options())
         context = browser.new_context.return_value
         context.route_web_socket.assert_awaited_once()
         self.assertEqual(context.route_web_socket.await_args.args[0], "**/*")

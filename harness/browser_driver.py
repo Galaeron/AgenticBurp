@@ -73,7 +73,7 @@ from harness.browser_driver_router import (  # noqa: E402
     _REDIRECT_STATUSES, _MAX_REDIRECT_HOPS, _MAX_NAVIGATION_BODIES, _NAVIGATION_BODY_BYTES,
     _VIEW_TEXT_JS, _MAX_SCRIPT_BODIES, _SCRIPT_BODY_BYTES, _SCRIPT_BYTES_TOTAL,
     _UNFORWARDED_REQUEST_HEADERS, _UNFORWARDED_RESPONSE_HEADERS, _redirect_method, _scope_hosts,
-    _cookie_pair, _same_cookie_host, _IdentityRouter,
+    _cookie_pair, _same_cookie_host, _IdentityRouter, routed_context_options,
 )
 from harness.browser_driver_uploads import (  # noqa: E402
     _HELD_READS, _FILE_INPUTS_JS, _SUBMIT_FILE_FORM_JS, _FILLABLE_JS, _BENIGN_FIELD_VALUES,
@@ -467,7 +467,7 @@ class PlaywrightDriver:
                 context = None
                 try:
                     # Service-worker fetches bypass Playwright route interception.
-                    context = await browser.new_context(service_workers="block")
+                    context = await browser.new_context(**routed_context_options())
                     await router.install(context)
                     # Install before page creation; HTTP routing does not cover WebSockets.
                     await context.route_web_socket('**/*', call.deny_websocket)
@@ -560,7 +560,7 @@ class PlaywrightDriver:
                 context = None
                 try:
                     # Service-worker fetches bypass Playwright route interception.
-                    context = await browser.new_context(service_workers="block")
+                    context = await browser.new_context(**routed_context_options(sockets=not router.target_policy.restricts))
                     await router.install(context)
                     page = await context.new_page()
 
@@ -628,7 +628,7 @@ class PlaywrightDriver:
                 browser = await self._open_browser(p, router)
                 context = None
                 try:
-                    context = await browser.new_context(service_workers="block")
+                    context = await browser.new_context(**routed_context_options(sockets=not router.target_policy.restricts))
                     await router.install(context)
                     page = await context.new_page()
                     pending: list = []
@@ -664,7 +664,7 @@ class PlaywrightDriver:
         async with async_playwright() as p:
             launcher = make_router(headers)
             browser = await self._open_browser(p, launcher)
-            probe = probe_type(url, new_context=lambda: browser.new_context(service_workers="block"),
+            probe = probe_type(url, new_context=lambda: browser.new_context(**routed_context_options()),
                                close_context=_close_context, make_router=make_router,
                                page_seconds=page_seconds, wait_ms=wait_ms)
             try:
@@ -778,6 +778,7 @@ class PlaywrightDriver:
                     await call.run(context)
                 finally:
                     if context is not None:
+                        await call.leave(context)
                         await _close_context(context)
                     try:
                         await browser.close()
@@ -847,6 +848,13 @@ class _CrossSiteSubmit:
             return
         if await self.submit(page):
             await self.readback(page)
+
+    async def leave(self, context) -> None:
+        """End the pages while every request is still held: this browser has a network, and sends the
+        held requests of a page that closes itself."""
+        await _quietly(context.clear_cookies())
+        for page in list(context.pages):
+            await _quietly(page.goto("about:blank", timeout=5000))
 
     async def record_response(self, resp) -> None:
         try:

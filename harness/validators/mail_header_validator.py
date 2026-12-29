@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote_plus, urlsplit
 
+from harness import guardrails
 from harness.mail_sink import Mail, Mailroom, MailsSpent, mailroom
 from harness.models import Finding, HttpExchange
 from . import effects as fx
@@ -156,9 +157,7 @@ class MailHeaderValidator(ProbeLeg):
     def readiness(cls, q):
         if not mail_form(q.exchange, getattr(q.settings, "own_forms", None) or ()):
             return Refusal("unsupported", "not_a_mail_form", "needs a captured form that names the recipient of its mail")
-        config = q.gate_config
-        if config is None or not config.allow_mutating_replay or LEG not in (config.mutating_ceiling_by_check or {}) \
-                or q.run_context.gate.mutating_headroom(None, LEG)[2] < LEAST:
+        if not guardrails.writes_open(q.gate_config, q.run_context.gate, LEG, LEAST):
             return Refusal("policy_denied", "mutating_policy_denied",
                            f"every request sends a mail: needs allow_mutating_replay and mutating_ceiling_by_check.{LEG} "
                            f">= {LEAST}")

@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-__all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text",
+__all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text", "writes_open",
            "from_readiness", "from_authorization", "from_outcome",
            "burst_clamped", "Groups", "group_rows", "preflight", "render_lines",
            "MUTATING_LEGS", "PARTIAL_WRITE_LEGS", "CEILING_LEGS", "BURST_LEGS", "OWNER_FLAGS",
@@ -156,6 +156,12 @@ def finding_limit(gate, finding_id: str | None, check: str, need: int) -> Guardr
     except Exception:  # boundary: an unreadable gate: the caller names the ceiling, as it did
         return None
     return make("finding_limit", reason=reason) if reason else None
+
+
+def writes_open(config, gate, check: str, least: int) -> bool:
+    """Whether the gate settings let `check` send the `least` writes that one case of it takes."""
+    return bool(config is not None and config.allow_mutating_replay and check in (config.mutating_ceiling_by_check or {})
+                and gate.mutating_headroom(None, check)[2] >= least)
 
 
 def unlock_text(g: Guardrail) -> str:

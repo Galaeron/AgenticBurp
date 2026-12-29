@@ -129,6 +129,11 @@ def _redirect(location: str):
     return 302, {"Location": location}, ""
 
 
+def _own_network():
+    """Fault injection: the browser may send by itself (routed_context_options gives it no network)."""
+    return patch("harness.browser_driver.routed_context_options", return_value={"service_workers": "block"})
+
+
 @unittest.skipUnless(playwright_available(), "Playwright Chromium is not installed")
 class _BrowserFixture(unittest.TestCase):
     def setUp(self):
@@ -287,8 +292,8 @@ class RedirectHopTests(_BrowserFixture):
         self.assertOnlyRunOriginCredentialed()
 
     def test_continuing_identity_requests_natively_is_detected(self):
-        """Fault injection: identity requests are continued with header overrides
-        again (the pre-I05-D handler), so Chromium follows their redirects itself."""
+        """Fault injection: identity requests are continued with header overrides again
+        (the pre-I05-D handler) by a browser with a network, so Chromium follows their redirects itself."""
 
         async def old_handle(router, route, request):
             decision = router._decide(request.url, request.method, request.resource_type,
@@ -300,7 +305,7 @@ class RedirectHopTests(_BrowserFixture):
             else:
                 await route.continue_()
 
-        with patch.object(_IdentityRouter, "handle", old_handle):
+        with _own_network(), patch.object(_IdentityRouter, "handle", old_handle):
             self._visit("/redir-port")
         self.assertTrue(self.b.credentialed(),
                         "a natively followed hop no longer carries the identity -- vacuous")
@@ -487,12 +492,12 @@ class ConnectionBoundaryTests(_BrowserFixture):
     by the resolver allow-list."""
 
     def test_dropping_the_resolver_rules_is_detected(self):
-        """Fault injection: Chromium is launched without the resolver allow-list."""
+        """Fault injection: Chromium has a network and is launched without the resolver allow-list."""
 
         async def no_rules(router):
             return []
 
-        with patch.object(_IdentityRouter, "launch_args", no_rules):
+        with _own_network(), patch.object(_IdentityRouter, "launch_args", no_rules):
             self._visit("/isolation", wait_ms=2500)
         self.assertTrue(self.o.got,
                         "an unrouted prefetch no longer reaches the out-of-scope host -- vacuous")
