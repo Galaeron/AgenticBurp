@@ -95,9 +95,12 @@ class LookAlikeTests(unittest.TestCase):
                 self.assertNotIn("confirmed", {r.status for r in results.values()})
 
     def test_a_guests_session_is_no_login(self):
-        """Only a password that a refused request carried gets a guest's session: nothing but the owner tells."""
-        results, _ = self.quiet("guest_for_tried", [NO_TOKEN])
-        self.assertEqual(raw(results[NO_TOKEN])["tried"]["no token at all"], "refused")
+        """Only a password that a refused request carried gets a guest's session: nothing but the owner tells. With
+        "says_ok" the refusal reads like a success, so the login is tried."""
+        for words in ("guest_for_tried", "guest_for_tried says_ok"):
+            with self.subTest(words=words):
+                results, _ = self.quiet(words, [NO_TOKEN])
+                self.assertEqual(raw(results[NO_TOKEN])["tried"]["no token at all"], "refused")
 
 
 class RestoreTests(unittest.TestCase):
