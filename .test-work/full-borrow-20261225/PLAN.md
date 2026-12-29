@@ -27,6 +27,8 @@ Ideas only: no code, prompt text or payload list is copied from another tool, wh
 | D7 | Ask an issuer whether a leaked key works? | Only for issuers the terms name | P37 |
 | D8 | May the tool open pull requests? | Only to a repository the operator names, one approval each | P40 |
 
+All eight are decided as recommended: D2 on 2026-12-28, the others on 2026-12-29.
+
 ## Checkpoints
 
 1. After phase B: a run on a new target nobody tuned against, with the new checks off and then on. Report
