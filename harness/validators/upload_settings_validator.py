@@ -6,7 +6,8 @@ text, with a random parameter that shows whose setting it was; it never makes a 
 
 Confirmed when, for a file of the run with that extension, each of ROUNDS settings files put its own new parameter into the
 type and the parameter was gone after the removal, and none of ROUNDS files with the same text under a harmless name did, in a
-secret random order. At most seven uploads and seven removals.
+secret random order. Each of these states is read READ_REPEATS times, and every read must agree: a parameter that shows in some
+reads only is a lead. At most seven uploads and seven removals.
 
 A settings file that was there before cannot be put back by a DELETE, and servers hide them: the address can answer 403 or 404 for
 one that is there. So the target must be marked resettable, whatever the address answers. One that can be read is never written over.
@@ -21,7 +22,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import effects as fx
 from .base import ValidationResult, artifact_id_of
-from .random_order import out_of_step
+from .random_order import READ_REPEATS, out_of_step
 from .upload_leg import Stored, UploadLeg, Uploads, bytes_of, header
 from .upload_probe_files import settings_text
 from .value_probe import word
@@ -45,22 +46,27 @@ class _Folder:
     def settings_at(self) -> str:
         return f"{self.at}/{settings_text(self.server, '', '')[0]}"
 
-    async def look(self, value: str, wanted: bool = True) -> Any:
-        """The watched file; IIS is asked again until its type holds the parameter, or holds it no longer."""
+    async def look(self, value: str, wanted: bool = True) -> list[Any]:
+        """READ_REPEATS reads of the watched file, fewer once two of them differ. IIS is asked again first, until the type
+        holds the parameter, or holds it no longer."""
         for turn in range(_IIS_READS if self.server == "iis" else 1):
             if turn:
                 await asyncio.sleep(_IIS_WAIT)
             got = await self.up.read(self.watched.url)
             if self.shows(got, value) is wanted:
                 break
-        return got
+        reads = [got]
+        while len(reads) < READ_REPEATS and self.shows(reads[-1], value) is self.shows(got, value):
+            reads.append(await self.up.read(self.watched.url))
+        return reads
 
     @staticmethod
     def shows(got: Any, value: str) -> bool:
         return got.status < 400 and f"probe={value}" in header(got, "content-type")
 
-    def serves(self, got: Any) -> bool:
-        return got.status < 400 and bytes_of(got) == self.watched.data
+    def untouched(self, reads: list[Any], value: str) -> bool:
+        """Every read serves the watched file, and none shows the parameter."""
+        return all(got.status < 400 and bytes_of(got) == self.watched.data and not self.shows(got, value) for got in reads)
 
 
 class UploadSettingsValidator(UploadLeg):
@@ -114,7 +120,7 @@ class UploadSettingsValidator(UploadLeg):
             raw={"upload": at, "file": name},
             evidence=f"Each of {ROUNDS} files named {name} gave a made-up extension a type with a new random parameter; it was gone "
                      f"after the removal. The same text under a harmless name changed nothing, {ROUNDS} of {ROUNDS} times (in a "
-                     "random order)."
+                     f"random order). Each state was read {READ_REPEATS} times, and every read agreed."
         ).with_artifacts(baseline=artifact_id_of(folder.watched.got), attack=artifact_id_of(attack),
                          controls=tuple(map(artifact_id_of, controls)))
 
@@ -131,10 +137,12 @@ class UploadSettingsValidator(UploadLeg):
             """The address may answer the same whether the file is there or not; the watched file tells."""
             told = effect or stored.got is not None
             now, again = await up.read(stored.url or folder.settings_at), await folder.look(value, False)
-            return told and now.status >= 400 and folder.serves(again) and not folder.shows(again, value)
+            return told and now.status >= 400 and folder.untouched(again, value)
         stored.gone = gone
-        got = await folder.look(value)
-        effect = folder.shows(got, value) or got.status >= 500
+        reads = await folder.look(value)
+        shown = [got for got in reads if folder.shows(got, value)]
+        got = next((got for got in reads if got.status >= 500), (shown or reads)[0])
+        effect = bool(shown) or got.status >= 500
         if effect:
             stored.url = folder.settings_at
         else:
@@ -144,6 +152,8 @@ class UploadSettingsValidator(UploadLeg):
             return got, f"the server reads an uploaded {name}, but does not let it set a type: the folder answered {got.status}"
         if not effect:
             return None, f"an uploaded {name} did not change the type of the file beside it"
+        if len(shown) < len(reads):
+            return got, f"an uploaded {name} set the type of the file beside it in some reads only"
         return got, "" if removed else f"an uploaded {name} set the type of the file beside it, but the file or its effect stayed"
 
     async def _harmless(self, folder: _Folder, extension: str, value: str) -> tuple[Any, str]:
@@ -151,11 +161,11 @@ class UploadSettingsValidator(UploadLeg):
         stored = await up.put(f"probe-{secrets.token_hex(6)}.txt", settings_text(folder.server, extension, value)[1].encode(), "text/plain")
         if stored is None or not await up.find(stored, lambda seen: bytes_of(seen) == stored.data):
             return None, "a settings file took effect, but the control file with the same text was not found again"
-        got = await folder.look(value, False)
-        if not folder.serves(got) or folder.shows(got, value):
-            return got, "the same text under a harmless name changed the type too"
+        reads = await folder.look(value, False)
+        if not folder.untouched(reads, value):
+            return reads[-1], "the same text under a harmless name changed the type too"
         await up.remove(stored)
-        return got, ""
+        return reads[-1], ""
 
 
 __all__ = ["UploadSettingsValidator"]

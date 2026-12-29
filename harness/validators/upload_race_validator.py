@@ -131,8 +131,10 @@ class UploadRaceValidator(UploadLeg):
         served = [got for got in looks if not isinstance(got, BaseException) and _serves(got, data)]
         done.caught = served[0] if served else None
         kept = stored if isinstance(stored, Stored) else None
-        if kept is not None and served:
-            kept.url, kept.got = url, served[0]
+        if kept is not None:
+            kept.maybe = url
+            if served:
+                kept.url, kept.got = url, served[0]
         elif stored is None:        # refused: whether it went is for the reads below, or for the clearing, to say
             up.kept.append(kept := Stored(name, data, done.before, url=url, got=done.caught))
             done.refused = True
@@ -142,9 +144,17 @@ class UploadRaceValidator(UploadLeg):
         done.gone = await self._went(up, url, data)
         if done.gone and done.refused:
             up.kept.remove(kept)
-        elif not done.gone:
-            kept.url = url
+        else:
+            kept.url = await self._elsewhere(up, kept, url) if done.gone else url
         return done
+
+    @staticmethod
+    async def _elsewhere(up: Uploads, kept: Stored, url: str) -> str:
+        """The address of an accepted file that is not served under its own name: perhaps under the one the answer gives."""
+        for place in up.places(kept):
+            if place != url and _serves(await up.read(place), kept.data):
+                return place
+        return url
 
     @staticmethod
     async def _went(up: Uploads, url: str, data: bytes) -> bool:

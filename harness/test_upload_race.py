@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from harness.testing_fixtures.fake_store import module_temp_store
-from harness.testing_fixtures.upload_folder_server import FolderWorld, ask, in_process
+from harness.testing_fixtures.upload_folder_server import FolderWorld, ask, in_process, unnamed
 from harness.testing_fixtures.upload_runs import RESETTABLE, writes
 from harness.validators import upload_race_validator
 from harness.validators.upload_race_validator import UploadRaceValidator as Check, _Round
@@ -44,6 +44,26 @@ class TheMoment(unittest.TestCase):
             self.assertEqual(result.status, "not_confirmed")
             self.assertRegex(result.summary, r"\ALEFT CHANGED: http://127\.0\.0\.1:\d+/site/up/probe-\w+\.php\. Lead")
             self.assertEqual((len(world.own_files()), writes(world).count("POST")), (1, 2))
+
+    def test_every_file_that_stays_is_named_when_reads_fail(self):
+        async def at_once(*_):
+            return None
+        with mock.patch.object(upload_race_validator.asyncio, "sleep", at_once):
+            for words in ("stays", "late no_delete", "no_delete", "lying_delete", "moves no_delete"):
+                for busy in (0.3, 0.04):
+                    with self.subTest(words=words, busy=busy):
+                        left, missing = asyncio.run(unnamed(Check, words, 40, busy))
+                        self.assertEqual(missing, [])
+                        if (words, busy) != ("stays", 0.3):      # there it ends before the first forbidden file
+                            self.assertGreater(left, 0)
+
+    def test_an_accepted_file_no_look_caught_is_found_under_the_name_the_answer_gives(self):
+        for words, count in (("moves", 0), ("moves no_delete", 4)):      # the text and three scripts
+            result, world, _ = ask(Check, words)
+            left = world.own_files()
+            self.assertEqual((result.status, len(left)), ("not_confirmed", count), result.summary)
+            for at in left:
+                self.assertIn(world.base + at, result.summary)
 
     def test_nothing_is_sent_elsewhere_or_without_the_gates(self):
         for more in ({"practice": ()}, {"practice": ("example.test",)}, {"captures": []}, {"gate": {"active_enabled": False}},

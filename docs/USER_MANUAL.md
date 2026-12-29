@@ -588,7 +588,7 @@ validators:
 |---|---|---|---|
 | `photo_location` | `upload_photo` | Does a picture still say where it was taken (CWE-1230)? | a visitor without a session reads both made-up coordinates, and none in a picture without them |
 | `two_kinds` | `upload_two_kinds` | Is a picture that is also a page served as a page (CWE-434)? Needs the browser | the script in the picture writes a computed number in the browser, on the application's own origin, and the same bytes named .gif write nothing |
-| `server_settings` (practice, resettable) | `upload_settings` | Does a settings file among the uploads change the server (CWE-434)? | a made-up extension gets the type with a new random parameter, 3 of 3 times, and loses it with the file; the same text under a harmless name does nothing |
+| `server_settings` (practice, resettable) | `upload_settings` | Does a settings file among the uploads change the server (CWE-434)? | a made-up extension gets the type with a new random parameter, 3 of 3 times, and loses it with the file; the same text under a harmless name does nothing; 8 of 8 reads agree each time |
 | `archive_paths` (practice, resettable) | `upload_archive` | Does an entry named `../` leave its folder (CWE-22)? | the entry is served one level up, 3 of 3 times; one without `../` stays in the folder |
 | `upload_race` (practice) | `upload_race` | Is a forbidden file served until it is removed (CWE-367)? | 2 of 3 are read during their upload, and never before or after it |
 

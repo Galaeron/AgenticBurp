@@ -844,11 +844,14 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 
 - A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
   `resettable`. An id or address that the captures name, or that two files of the run share, is never deleted.
-- A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded.
+- A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded. That holds too when the target stops
+  answering in the middle: a file is named unless a read, or an accepted `DELETE` of a file no address served, shows that it is gone.
 
 - `upload_settings` cannot put back a settings file that was there before, and a server can hide that one is there, whatever its address
   answers. So it needs `resettable`, and it never writes over one that can be read. Reset the target afterwards.
-- `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards.
+  Each of its nine states is read 8 times (about 110 requests for a confirmed run); the reads are no writes.
+- `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards. An entry
+  that was sent and not found again is named with the words "if the application unpacked it".
 
 Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
 `harness/test_upload_depth_practice.py`, `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,

@@ -7,9 +7,9 @@ import unittest
 from unittest import mock
 
 from harness.testing_fixtures.fake_store import module_temp_store
-from harness.testing_fixtures.upload_folder_server import FolderWorld, ask as ask_any, in_process
+from harness.testing_fixtures.upload_folder_server import FolderWorld, ask as ask_any, in_process, unnamed
 from harness.testing_fixtures.upload_runs import RESETTABLE, writes
-from harness.validators import random_order
+from harness.validators import random_order, upload_settings_validator
 from harness.validators.upload_settings_validator import UploadSettingsValidator as Check
 
 setUpModule, tearDownModule = module_temp_store()
@@ -33,7 +33,7 @@ class SettingsFiles(unittest.TestCase):
                 self.assertIn("reset the target", result.evidence)
                 self.assertEqual((writes(world).count("POST"), writes(world).count("DELETE"), world.own_files()), (7, 7, []))
                 self.assertEqual(run.gate.mutating_headroom("f-upload_settings", "upload_settings")[1], 14)
-                self.assertLessEqual(len(world.log), 57)
+                self.assertLessEqual(len(world.log), 120)        # nine states, eight reads each
 
     def test_a_delete_by_name_does_it_too(self):
         with mock.patch.object(FolderWorld, "captures", lambda self: [self.upload(), self.capture("DELETE", "/files/old.jpg", status=204)]):
@@ -106,6 +106,36 @@ class SettingsFiles(unittest.TestCase):
         self.assertEqual(len(seen), 7)
         for body in seen:
             self.assertNotRegex(body.lower(), rb"handler|php|cgi|exec|script|<\?")
+
+    def test_every_file_that_stays_is_named_when_reads_fail(self):
+        for words in ("obeys no_delete", "obeys lying_delete", "no_delete", "any_name no_delete", "obeys own_folder no_delete"):
+            for busy in (0.3, 0.04):
+                with self.subTest(words=words, busy=busy):
+                    left, missing = asyncio.run(unnamed(Check, words, 40, busy))
+                    self.assertEqual(missing, [])
+                    self.assertGreater(left, 0)
+
+    def test_settings_that_show_in_some_reads_only_are_a_lead(self):
+        async def go(words: str, seeds: int) -> tuple[int, int, int]:
+            """(confirmed, leads for this reason, runs that left a file)"""
+            count = leads = left = 0
+            for seed in range(seeds):
+                with mock.patch.object(random_order.secrets, "SystemRandom", return_value=random.Random(seed)):
+                    result, world = await in_process(Check, words, seed, practice=RESETTABLE)
+                count += result.status == "confirmed"
+                leads += "in some reads only" in result.summary
+                left += bool(world.own_files()) or "LEFT CHANGED" in result.summary
+            return count, leads, left
+
+        async def at_once(*_):
+            return None
+        for words, seeds in (("any_name half", 300), ("obeys half", 100), ("any_name half iis", 100)):
+            with mock.patch.object(upload_settings_validator.asyncio, "sleep", at_once):
+                confirmed, leads, left = asyncio.run(go(words, seeds))
+            self.assertEqual((confirmed, left), (0, 0), words)
+            self.assertGreater(leads, seeds * 0.9, words)
+        with mock.patch.object(upload_settings_validator, "READ_REPEATS", 1):       # the repeats decide it
+            self.assertGreater(asyncio.run(go("any_name half", 300))[0], 0)
 
     def test_a_server_that_mixes_its_files_up(self):
         """Where any file is served for any other the parameter still follows the settings file only; the control needs its own."""

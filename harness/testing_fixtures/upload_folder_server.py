@@ -10,6 +10,7 @@ Settings files
   guarded      settings files answer 403, there or not hidden     the same with 404
   has_one      the folder has a settings file          no_dots    a settings file is refused
   iis          the server says IIS, reads web.config
+  half         settings count in half of the reads
 Archives
   unzips, untars   an archive's entries land in the folder       own   in a folder of the archive's name
   climbs       `../` in an entry's name is followed    zip_safe    `climbs` for a TAR only
@@ -19,8 +20,10 @@ Archives
 Races (a script or a page is a forbidden file)
   scans        a forbidden file is stored, looked at, removed, refused     late   the same, but answered with a yes
   checks       it is refused before it is stored       once       `scans`, for the first forbidden file only
+  moves        it is kept under another name, which the answer gives
   stays        it is refused and stays                 as_file    files are served as downloads
-Both
+All
+  flaky        a share of the reads (`busy`) answers 503
   one_id       every upload is given the id 100
   own_folder   each upload has a folder of its own     at_root    the folder is the site's root
   keeps, no_delete, lying_delete, renames, refuses, mixed     as in upload_server
@@ -36,12 +39,13 @@ import threading
 import time
 import zipfile
 from typing import Any
+from unittest import mock
 
 from harness.run_context import RunContext
 from harness.validators.base import ValidationResult
 
 from .loopback_app import LoopbackApp
-from .upload_runs import _Bytes, context
+from .upload_runs import RESETTABLE, _Bytes, context
 from .upload_server import TOKEN, World
 
 SCAN_SECONDS = 0.15
@@ -51,6 +55,7 @@ _RULES = (re.compile(rb'AddType "([^"]+)" (\.\w+)'), re.compile(rb'mimeMap fileE
 
 class FolderWorld(World):
     scan_seconds = SCAN_SECONDS
+    busy = 0.3
 
     def __init__(self, words: str = "", **more: Any) -> None:
         super().__init__(words, **more)
@@ -65,6 +70,8 @@ class FolderWorld(World):
     def __call__(self, method: str, path: str, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, str], Any]:
         if method == "GET" and not path.startswith("/files"):
             self.log.append((method, path))
+            if "flaky" in self.words and self.chance.random() < self.busy:
+                return 503, {}, "try again later"
             status, sent, data = self._get(path.split("?")[0])
             return status, {"Server": "Microsoft-IIS/10.0" if "iis" in self.words else "Apache", **sent}, data
         if method == "DELETE" and (known := [n for n, (name, _) in self.files.items() if path == f"/files/{name}"]):
@@ -111,6 +118,9 @@ class FolderWorld(World):
             return answer if "late" in self.words else self._drop(number)
         if "once" in self.words:
             return self._drop(number)
+        if "moves" in self.words:
+            at += ".txt"
+            answer = (answer[0], answer[1], json.dumps({"id": number, "url": at}))
         self.disk[at] = (number, data)
         return answer
 
@@ -166,7 +176,7 @@ class FolderWorld(World):
         name = path.rpartition("/")[2]
         if name in _SETTINGS and self.words & {"guarded", "hidden"}:
             return (403 if "guarded" in self.words else 404), {}, "no"
-        rule = self._rule()
+        rule = None if "half" in self.words and self.chance.random() < 0.5 else self._rule()
         if rule and "denied" in self.words:
             return 500, {}, "Internal Server Error"
         if "mixed" in self.words and path.startswith(f"{self.folder}/probe-") and self.disk:
@@ -222,4 +232,16 @@ async def in_process(check: Any, words: str, seed: int, **more: Any) -> tuple[Va
         return await check(allowed_hosts=["127.0.0.1"], run_context=run).validate(_finding(check), world.upload()), world
 
 
-__all__ = ["SCAN_SECONDS", "TOKEN", "FolderWorld", "ask", "in_process"]
+async def unnamed(check: Any, words: str, seeds: int, busy: float) -> tuple[int, list[str]]:
+    """Runs in which a share of the reads answers 503: (how many left files, the files that their results do not name)."""
+    left, missing = 0, []
+    with mock.patch.object(FolderWorld, "busy", busy):
+        for seed in range(seeds):
+            result, world = await in_process(check, f"{words} flaky", seed, practice=RESETTABLE)
+            own = world.own_files()
+            left += bool(own)
+            missing += [f"seed {seed}: {at}" for at in own if world.base + at not in result.summary]
+    return left, missing
+
+
+__all__ = ["SCAN_SECONDS", "TOKEN", "FolderWorld", "ask", "in_process", "unnamed"]

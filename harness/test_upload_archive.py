@@ -10,10 +10,11 @@ import zipfile
 from unittest import mock
 
 from harness.testing_fixtures.fake_store import module_temp_store
-from harness.testing_fixtures.upload_folder_server import FolderWorld, ask, in_process
+from harness.testing_fixtures.upload_folder_server import FolderWorld, ask, in_process, unnamed
 from harness.testing_fixtures.upload_runs import RESETTABLE, writes
 from harness.validators import random_order
 from harness.validators.upload_archive_validator import UploadArchiveValidator as Check, _Unpacked
+from harness.validators.upload_leg import UploadSettings
 
 setUpModule, tearDownModule = module_temp_store()
 
@@ -58,6 +59,28 @@ class ArchivePaths(unittest.TestCase):
         result, _, _ = _ask("unzips silent tidy")
         self.assertRegex(result.summary, r"\ALEFT CHANGED: probe-\w+\.txt, one level above the folder of probe-\w+\.zip if ")
         self.assertEqual(result.status, "not_confirmed")
+
+    def test_every_file_that_stays_is_named_when_reads_fail(self):
+        for words in ("unzips climbs", "untars climbs", "unzips everywhere", "untars links", "unzips climbs own", "unzips climbs no_delete",
+                      "untars everywhere links"):
+            for busy in (0.3, 0.04):
+                with self.subTest(words=words, busy=busy):
+                    left, missing = asyncio.run(unnamed(Check, words, 40, busy))
+                    self.assertEqual(missing, [])
+                    self.assertGreater(left, 0)
+
+    def test_an_entry_is_named_until_reads_show_what_became_of_it(self):
+        plain = _ask("")[0].summary         # stored, and not unpacked as far as reads can tell
+        self.assertRegex(plain, r"\ALEFT CHANGED: probe-\w+\.txt, from probe-\w+\.zip if the application unpacked it, probe-\w+\.txt, from "
+                                r"probe-\w+\.tar if the application unpacked it\. Not tested")
+        for words in ("refuses", "unzips strict tidy", "untars strict tidy"):        # refused; a link that is not made
+            self.assertNotIn("one level above", _ask(words)[0].summary, words)
+        self.assertNotIn("LEFT CHANGED", _ask("refuses")[0].summary)
+
+    def test_an_archive_that_never_went_out_is_not_named(self):
+        result, world, _ = _ask("unzips untars climbs tidy", options={"settings": UploadSettings(max_files=1)})
+        self.assertEqual((writes(world).count("POST"), result.status), (1, "inconclusive"))
+        self.assertNotIn("LEFT CHANGED", result.summary)
 
     def test_a_link_in_a_tar_is_a_lead(self):
         result, world, _ = _ask("untars links tidy")
