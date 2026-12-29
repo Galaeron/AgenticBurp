@@ -51,6 +51,7 @@ from .readiness import Refusal
 
 STORED, LOGOUT, CACHED = "stored_credential", "credential_kept_after_logout", "cached_account_page"
 POLICY, WORKER = policy_parts.POLICY, policy_parts.WORKER
+ENDED = "sessions_ended"
 MAX_PAGES = 100
 PAGE_SECONDS = 15.0
 LOGOUT_WRITES = 4                       # two logins, two logouts
@@ -72,6 +73,8 @@ class Visits(Attempt):
     sender_: Any = None                 # probe_leg.Sender: the requests that need no browser
     case_ref: str = ""
     last: dict[bool, Any] = field(default_factory=dict)
+    # The operator's captured session: (a page it opens, its headers), None when the run has none that does.
+    captured: "tuple[AccountPage, dict] | None" = field(default=None, repr=False)
 
     async def take(self, load) -> StorageObservation:
         """`load` is the un-awaited visit; it is made only while there are page loads left."""
@@ -101,6 +104,14 @@ class Visits(Attempt):
             return f"the proof takes {needed} page loads and this run has {self.pages.left} left"
         self.left = max(self.left, needed)
         return ""
+
+
+class SessionsEnded(Exception):
+    """A logout of the check ended the operator's session too."""
+
+
+class NotOurs(Exception):
+    """No logout may be used here; the text says why."""
 
 
 @dataclass(frozen=True)
@@ -201,6 +212,8 @@ class BrowserStorageValidator(Validator):
         loads, split = run_pages(run, self.name, self.max_pages), urlsplit(exchange.url)
         key = (part, split.netloc, route_key("GET", exchange.url)[1])
         async with loads.lock:      # one page at a time in the whole run
+            if login is not None and (ended := loads.kept.get((ENDED, split.netloc))):
+                return self._skipped(part, ended)
             if key in loads.tried:
                 return self._skipped(part, "an address of this form was already tested in this run")
             if loads.left < 1:
@@ -225,11 +238,16 @@ class BrowserStorageValidator(Validator):
                         return await policy_parts.service_worker(self, s)
                     if login is None:
                         return await self._stored(s)
+                    s.captured = await self._captured_session(s, login)
                     return await (self._logout(s, login) if part == LOGOUT else self._cached(s, login))
                 except OutOfPages as stop:
                     return self._open(part, f"stopped before a decision: {stop} are used up")
                 except NotLoaded as failed:
                     return self._open(part, f"a page load failed: {failed}")
+                except SessionsEnded as why:
+                    return self._open(part, str(why))
+                except NotOurs as why:
+                    return self._skipped(part, str(why))
                 except Stopped as stop:
                     held = stop.guardrail.to_dict() if stop.guardrail else None
                     return self._open(part, stop.reason, guardrail=held)
@@ -368,11 +386,41 @@ class BrowserStorageValidator(Validator):
         """Sign in, open the page, press its logout, and see what is left."""
         mine = await self._sign_in(s, login)
         context = await s.probe.context(mine.headers, set_cookies=mine.rules)
+        return mine, await self._leave(s, context, look_again=look_again)
+
+    async def _leave(self, s: Visits, context, *, look_again: bool) -> StorageObservation:
+        """The page's own logout in `context`; afterwards the operator's session has to work as before."""
         obs = await s.take(context.after_logout(s.exchange.url, self.name, s.case_ref, look_again=look_again))
+        if obs.only_wide and not obs.signed_out:
+            raise NotOurs("the only logout this page offers ends every session of the account, the operator's too, so it "
+                          "was not used; the session the check made stays signed in")
         if not obs.signed_out:
             raise NotLoaded("the page's own logout did not go through ("
                             + ("; ".join(obs.blocked_requests[-2:]) or "nothing changed") + ")")
-        return mine, obs
+        if s.captured is not None and not await self._still_in(s) and not await self._still_in(s):
+            where = urlsplit(s.exchange.url).netloc
+            why = (f"on {where} an ordinary logout of the check's own session ({obs.signed_out}) also ended the operator's captured "
+                   f"session: it worked before and no longer does. Sign in again; no further logout is made in this run")
+            s.pages.kept[(ENDED, where)] = why
+            raise SessionsEnded(why)
+        return obs
+
+    async def _captured_session(self, s: Visits, login: OwnedLogin) -> tuple[AccountPage, dict] | None:
+        """The operator's session on this site and a page it opens, to look at again after each logout."""
+        own = [dict(x.request_headers or {}) for x in (s.exchange, *captured(s.run))
+               if ScopePolicy.origin_of(x.url) == ScopePolicy.origin_of(s.exchange.url)]
+        for headers in (*own, dict(getattr(login.session, "headers", None) or {})):
+            if any(v and is_identity_credential_header(k) for k, v in headers.items()):
+                headers = {k: v for k, v in headers.items() if k.lower() not in ("host", "content-length")}
+                page = await self._account_page(s, headers)
+                return (page, headers) if page is not None else None
+        return None
+
+    async def _still_in(self, s: Visits) -> bool:
+        assert s.captured is not None
+        page, headers = s.captured
+        out = await s.ask(page.url, headers)
+        return 200 <= out.status < 300 and bool(page.words & reading.words(out.body))
 
     # -- 2. after the logout -----------------------------------------------------------
 
@@ -382,10 +430,7 @@ class BrowserStorageValidator(Validator):
         if page is None:
             return self._open(LOGOUT, "no captured page of this site shows text of the account the check signed in to")
         context = await s.probe.context(first.headers, set_cookies=first.rules)
-        left = await s.take(context.after_logout(s.exchange.url, self.name, s.case_ref, look_again=False))
-        if not left.signed_out:
-            raise NotLoaded("the page's own logout did not go through ("
-                            + ("; ".join(left.blocked_requests[-2:]) or "nothing changed") + ")")
+        left = await self._leave(s, context, look_again=False)
         found = reading.candidates(left.stored)
         if not found:
             return self._nothing(LOGOUT, "after the logout nothing shaped like a credential is left in the browser's stores",

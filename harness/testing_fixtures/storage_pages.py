@@ -18,7 +18,7 @@ PUBLIC_KEY = "pk1_4f9a8b7c6d5e4f3a2b1c0d9e"
 
 FLAWS = {
     "stored": ("local", "nested", "database", "cache"),
-    "logout": ("left", "client_only"),
+    "logout": ("left", "client_only", "both"),
     "cached": ("plain", "max_age"),
     "policy": ("wildcard", "nonce", "base", "jsonp", "loader"),
     "worker": ("link", "import", "jsonp"),
@@ -50,7 +50,7 @@ class Shop:
         self.flawed, self.root = flawed, root
         self.sessions: set[str] = set()
         self.given: set[str] = set()        # every token it ever gave out
-        self.logins = self.logouts = 0
+        self.logins = self.logouts = self.wide = 0      # wide: logouts of every session at once
         self.count = itertools.count(1)
 
     def new_session(self) -> str:
@@ -67,6 +67,10 @@ class Shop:
         token = self._token(headers)
         if split.path == "/login" and method == "POST":
             return self._login(body)
+        if split.path == "/logout-all":
+            self.wide += 1
+            self.sessions.clear()
+            return Answer("", status=303, headers=(("Location", f"{self.root}/bye/now"),))
         if split.path == "/logout":
             return self._logout(token, headers.get("referer", ""))
         if method != "GET":
@@ -98,7 +102,9 @@ class Shop:
 
     def _logout(self, token: str, came_from: str) -> Answer:
         self.logouts += 1
-        if not came_from.endswith(("/signed/left", "/cached/alive")):
+        if came_from.endswith("/signed/ends_all"):
+            self.sessions.clear()
+        if not came_from.endswith(("/signed/left", "/signed/both", "/cached/alive")):
             self.sessions.discard(token)
         more = (("Clear-Site-Data", '"cache"'),) if came_from.endswith("/cached/cleared") else ()
         return Answer("", status=303, headers=(("Location", f"{self.root}/bye/now"), *more))
@@ -141,8 +147,12 @@ class Shop:
                                                      "document.querySelector('p').remove()\">Leave</button>")
         if kind == "tab":               # nothing outlives the tab, and the logout takes it away before that
             put = put.replace("localStorage", "sessionStorage")
+        wide = f"<form method=post action={self.root}/logout-all><button>Log out of all devices</button></form>"
+        if kind == "only_wide":
+            return self._page(token, headers=fresh, out=wide)
         wipe = " onsubmit=\"localStorage.clear();sessionStorage.clear()\"" if kind in ("emptied", "tab") else ""
-        return self._page(token, script=put, headers=fresh, out=f"<form method=post action={self.root}/logout{wipe}><button>Log out</button></form>")
+        return self._page(token, script=put, headers=fresh, out=(wide if kind == "both" else "")
+                          + f"<form method=post action={self.root}/logout{wipe}><button>Log out</button></form>")
 
     def _signed(self, kind: str, query: dict[str, str], token: str, headers: dict[str, str]) -> Answer:
         return self._logout_page(kind, token) if self._knows(token) else self._page(token)

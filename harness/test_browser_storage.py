@@ -78,11 +78,12 @@ def capture(target: Target, path: str, token: str = "") -> HttpExchange:
                         response_status=answer.status, response_headers={"Content-Type": answer.kind}, response_body=answer.body)
 
 
-async def check(target: Target, part: str, kind: str, *, driver=None, more=(), config=None, login=True, headers=None, query=None, **options):
+async def check(target: Target, part: str, kind: str, *, driver=None, more=(), config=None, login=True, headers=None, query=None,
+                path="", then=(), **options):
     options = {"parts": frozenset(CLASSES.values()), "wait_ms": 120, "max_pages": 100, "page_seconds": 15.0} | options
     validator = bs.BrowserStorageValidator(allowed_hosts=["127.0.0.1"], driver=driver or PlaywrightDriver(launch_timeout_ms=60_000),
                                            **options)
-    address = sp.address(part, kind) if query is None else sp.PATHS[part] + kind + query
+    address = path or (sp.address(part, kind) if query is None else sp.PATHS[part] + kind + query)
     exchange = capture(target, address, target.shop.new_session() if part in ("stored", "logout") else "")
     if headers is not None:
         exchange.request_headers = headers
@@ -96,11 +97,17 @@ async def check(target: Target, part: str, kind: str, *, driver=None, more=(), c
             run.sessions.set_login("alice", LOGIN, target.base)
         target.sent.clear()
         validator.run_context = run
-        return await validator.validate(finding(CLASSES[part]), exchange)
+        results = [await validator.validate(finding(CLASSES[one]), exchange) for one in (part, *then)]
+        return results if then else results[0]
 
 
 def run_check(*args, **kw):
     return asyncio.run(check(*args, **kw))
+
+
+def run_parts(target: Target, parts: tuple[str, ...], path: str, **kw) -> list:
+    """Several parts on one page, in one run."""
+    return asyncio.run(check(target, parts[0], "", path=path, then=parts[1:], **kw))
 
 
 class PartCases:
@@ -176,6 +183,25 @@ class PageTests(PartCases, unittest.TestCase):
 
     def test_a_logout_that_works(self):
         self.look_alikes("logout")
+
+    def test_a_logout_of_all_devices_is_never_used(self):
+        """Beside a plain logout the plain one is pressed; alone it is left, and the result says why."""
+        with Target(sp.Shop()) as target:
+            result = run_check(target, "logout", "both")
+            self.assertEqual((result.status, target.shop.wide), ("confirmed", 0), result.summary)
+        for part in ("logout", "cached"):
+            with self.subTest(part=part), Target(sp.Shop()) as target:
+                result = run_check(target, part, "only_wide", path="/signed/only_wide")
+                self.assertEqual((result.status, target.shop.wide, target.shop.logouts), ("skipped", 0, 0), result.summary)
+                self.assertIn("ends every session of the account", result.summary)
+
+    def test_an_application_whose_plain_logout_ends_every_session(self):
+        with Target(sp.Shop()) as target:
+            results = run_parts(target, ("logout", "cached"), "/signed/ends_all")
+        self.assertEqual([r.status for r in results], ["inconclusive", "skipped"], [r.summary for r in results])
+        for result in results:
+            self.assertIn("also ended the operator's captured session", result.summary)
+        self.assertEqual(target.shop.logouts, 1)
 
     def test_the_operators_session_is_never_signed_out(self):
         with Target(sp.Shop()) as target:

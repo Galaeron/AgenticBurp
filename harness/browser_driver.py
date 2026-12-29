@@ -690,12 +690,7 @@ class PlaywrightDriver:
                         timeout_s=page_seconds, label="browser_driver.storage_probe", run_context=run_context)
         keys, env = TunnelKeys(), without_model_keys()
         async with async_playwright() as p:
-            plain = await p.chromium.launch(headless=True, env=env)
-            try:
-                agent = await (await plain.new_page()).evaluate("navigator.userAgent")
-            finally:
-                await _quietly(plain.close())
-            options = {**launch_options(keys, agent), "env": env, "timeout": self.launch_timeout_ms}
+            options = {**launch_options(keys), "env": env, "timeout": self.launch_timeout_ms}
             browser = await p.chromium.launch(**options)
             probe = StorageProbe(
                 url, new_context=browser.new_context, make_router=make_router, keys=keys, page_seconds=page_seconds,

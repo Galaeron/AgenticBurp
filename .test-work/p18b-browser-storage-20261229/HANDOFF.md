@@ -23,7 +23,10 @@ Branch `claude/r7c-storage-and-uploads`, from `cb6badb8`. All five parts are bui
   `test_browser_storage_tunnel` runs a worker that reads, writes, imports, asks another host, an excluded path and an address that acts:
   its reads arrive, its write is held, the others are refused, the budget counts each and stops them.
 - `page_probe` and the other browser checks still block workers.
-- The browser is started with a random word in its User-Agent; the port refuses a request without it and takes it out before sending.
+- The port asks for a random name and password, one pair a context. The browser is given them once on an address answered at the port, and
+  then sends them with everything. Measured over HTTP and HTTPS, in a context and in a profile: page, prefetch, worker script, its
+  imports and fetches, CONNECT. Playwright's own way (`proxy.username`) carries them as far but switches the cache off, so `prime` uses
+  a DevTools session of its own. A 407 is never a page load and never an answer the check sees.
 - A connected browser (CDP) is not used: "not tested". The back/forward cache is off, because Playwright starts Chromium without it.
 
 ## Requests per case
@@ -31,8 +34,8 @@ Branch `claude/r7c-storage-and-uploads`, from `cb6badb8`. All five parts are bui
 |---|---|---|---|
 | off, or a part off | 0 | 0 | 0 |
 | storage: nothing like a credential / none works / proven | 1 | 0 / 3 to 13, and 1 to 2 for each text / 21 more or less | 0 |
-| logout: nothing left / proven | 1 / 2 | 3 / about 22 | 1+1 / 2+2 |
-| cache: asked again or no account text / proven | 2 / 18 | 0 | 1+1 / 9+9 |
+| logout: nothing left / proven | 1 / 2 | 7 / about 28 | 1+1 / 2+2 |
+| cache: asked again or no account text / proven | 2 / 18 | 4 / 12 | 1+1 / 9+9 |
 | policy: none / holds / observation / proven | 1 / 3 to 12 / 3 to 9 / 16 more | 0 | 0 |
 | worker: none / fixed / proven | 1 / 2 to 12 / 16 more | 0 | 0 |
 
@@ -50,7 +53,12 @@ a coin, 300 that take turns and 300 that show the sign always after a while, for
 - **Worker.** An upload in scope as a worker is not tried: that would store a file. P27 may give it a place.
 - **Storage** reads what a page load of the run identity leaves. An application that stores its token only when somebody fills in the login form
   shows nothing here: see the questions.
-- **Logout.** A click that signs out without a request counts when the account's text leaves the page. A page that offers no logout is "not decided".
+- **Logout.** Only one that ends its own session: a control, an address or a body that says all, everywhere, every, other, devices or sessions
+  (or the German words) is not used, and is held if a page sends it. With only such a control the part is "not tested". `revoke` counts as a logout
+  only with token, session or oauth in the path.
+- After each logout the operator's captured session is looked at again (4 reads to learn a page of it, one after each logout). If it no longer
+  works, the result says so and no further logout is made in this run on that site.
+- A click that signs out without a request counts when the account's text leaves the page. A page that offers no logout is "not decided".
 - A credential in sessionStorage is an observation even when it works; after a logout it counts, because the tab is still open.
 - `cached_pages` reports low, `logout`, storage and policy medium, the worker low (medium when a link is enough).
 - The golden files gained entries only. Compared decoded: 24,087 recorded decisions, none changed, 1,085 rows added; no route changed;

@@ -84,9 +84,13 @@ class WorkerRequestTests(unittest.TestCase):
         self.assertIn(("GET", "/worker-read"), sent)
         self.assertNotIn(("GET", "/private/worker"), sent)
 
-    def test_the_browsers_mark_is_never_sent(self):
-        *_, raw = self.visit()
-        self.assertFalse([h for _, _, h in raw if re.search(r"agb[0-9a-f]{8}", str(h))])
+    def test_the_ports_password_is_never_sent_and_the_browser_keeps_its_name(self):
+        obs, sent, _, raw = self.visit()
+        self.assertFalse([h for _, _, h in raw if "proxy-authorization" in h or re.search(r"agb[0-9a-f]{8}", str(h))])
+        self.assertTrue(all("Chrome" in h["user-agent"] for _, _, h in raw))
+        self.assertFalse([p for _, p in sent if "agb" in p], "the address that asks for the password was sent")
+        self.assertFalse([b for b in obs.blocked_requests if "not this browser's" in b], "a request came without it")
+        self.assertEqual(obs.navigation_status, 200)
 
     def test_https_with_a_worker_and_the_cache(self):
         """A name that exists nowhere, answered by the test in place of the router's own client."""
@@ -131,7 +135,7 @@ class WorkerRequestTests(unittest.TestCase):
                         status = await asyncio.to_thread(ask)
                 return status, target.sent
         status, sent = asyncio.run(go())
-        self.assertEqual((status, sent), (403, []))
+        self.assertEqual((status, sent), (407, []))
 
     def test_a_context_without_the_port_reaches_nothing(self):
         async def go():

@@ -10,7 +10,7 @@ from unittest.mock import patch
 import yaml
 
 import harness
-from harness.browser_driver_storage import StorageObservation, Stored, _name, insert_at
+from harness.browser_driver_storage import _LOGOUT, StorageObservation, Stored, _name, ends_every_session, insert_at
 from harness.models import HttpExchange
 from harness.test_browser_storage import CLASSES, LOGIN, Target, finding
 from harness.testing_fixtures import storage_pages as sp
@@ -174,7 +174,7 @@ class ChanceTests(unittest.TestCase):
 
 
 class LogoutGateTests(unittest.TestCase):
-    def logout(self, *, replay=True, ceiling=1, before=0) -> tuple[list, StorageObservation]:
+    def logout(self, *, replay=True, ceiling=1, before=0, address="http://shop.example/logout", body=b"") -> tuple[list, StorageObservation]:
         from harness.browser_driver_storage import TunnelSeat
         from harness.browser_driver_tunnel import TunnelRequest
         from harness.safety_gate import SafetyGate, SafetyGateConfig
@@ -205,7 +205,7 @@ class LogoutGateTests(unittest.TestCase):
         obs = StorageObservation(URL)
         seat = TunnelSeat(obs, router, SimpleNamespace(answer=lambda u: None, owns=lambda u: False))
         seat.logout = ("browser_storage", "f1")
-        asyncio.run(seat.intercept(Route(), TunnelRequest("POST", "http://shop.example/logout", {}, b"")))
+        asyncio.run(seat.intercept(Route(), TunnelRequest("POST", address, {}, body)))
         return sent, obs
 
     def test_a_logout_passes_the_gate_as_a_write_of_the_check(self):
@@ -216,6 +216,38 @@ class LogoutGateTests(unittest.TestCase):
                 sent, obs = self.logout(**refused)
                 self.assertEqual((sent, obs.signed_out), ([], ""))
                 self.assertIn("the logout was not sent", obs.blocked_requests[0])
+
+    def test_a_wide_logout_or_another_revocation_is_held_while_a_logout_is_armed(self):
+        for wide, more in ((True, {"address": "http://shop.example/logout-all"}), (True, {"body": b"all=true"}),
+                           (False, {"address": "http://shop.example/api/keys/revoke"})):
+            with self.subTest(**more):
+                sent, obs = self.logout(**more)
+                self.assertEqual((sent, obs.signed_out, obs.only_wide), ([], "", wide))
+                self.assertEqual(len(obs.held), 1)
+
+
+class WhichLogoutTests(unittest.TestCase):
+    def test_what_ends_more_than_one_session(self):
+        for address, said, body in (
+                ("/logout-all", "", None), ("/logoutAll", "", None), ("/logoutall", "", None), ("/sessions/revoke-all", "", None),
+                ("/sessions/end", "", None), ("/logout?everywhere=1", "", None), ("/logout", "Log out of all devices", None),
+                ("/logout", "Sign out everywhere", None), ("/logout", "Sign out other sessions", None),
+                ("/logout", "Von allen Geräten abmelden", None), ("/logout", "Überall abmelden", None),
+                ("/logout", "", b"all=true"), ("/logout", "", b'{"scope": "global"}'), ("/logout", "", b'{"everywhere": true}'),
+                ("/logout", "", b"csrf=x1&mode=everywhere")):
+            with self.subTest(address=address, said=said, body=body):
+                self.assertTrue(ends_every_session(URL.split("/account")[0] + address, said, body))
+        for address, said, body in (
+                ("/logout", "Log out", None), ("/auth/sign-out", "Sign out", b"csrf=a1b2c3"), ("/logout", "Abmelden", b""),
+                ("/session/end", "", None), ("/logout", "", b"all=false"), ("/logout", "", b'{"everywhere": false}'),
+                ("/logout", "", b"csrf=" + b"q8Zr/all/" * 9), ("/wallet/logout", "Small shop: log out", None)):
+            with self.subTest(address=address, said=said, body=body):
+                self.assertFalse(ends_every_session(URL.split("/account")[0] + address, said, body))
+
+    def test_revoke_is_a_logout_only_of_a_session_or_a_token(self):
+        for path, is_logout in (("/oauth/revoke", True), ("/token/revoke", True), ("/revoke/session", True),
+                                ("/api/keys/revoke", False), ("/invites/7/revoke", False)):
+            self.assertEqual(bool(_LOGOUT.search(path)), is_logout, path)
 
 
 class SwitchTests(unittest.TestCase):

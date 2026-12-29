@@ -11,8 +11,10 @@ the cookies and keeps its cache; every hop is a request of its own here.
 
 - An `https` address is served with a certificate made for this browser only: its key lives in
   memory, and the browser is told that one key and no other.
-- A WebSocket, a tunnel to anything but TLS, and a request without the browser's own mark (a
-  random word in its User-Agent, taken out before anything is sent) are refused.
+- The port asks for a random name and password (407), which the browser is given once, by `prime`, and
+  then sends with everything, a worker's requests included. Playwright's own way of giving them would
+  switch the cache off. They stand in no command line and are taken out before anything is sent.
+- A WebSocket and a tunnel to anything but TLS are refused.
 - One request a connection, so a request that is dropped is not tried again by the browser.
 
 No Playwright import; never imports the browser_driver facade.
@@ -23,6 +25,7 @@ import asyncio
 import base64
 import datetime
 import hashlib
+import hmac
 import ipaddress
 import os
 import secrets
@@ -43,8 +46,7 @@ _KINDS = {"document": "document", "iframe": "document", "frame": "document", "st
 
 
 class TunnelKeys:
-    """What one browser is known by: the key of its certificates and its mark; and a TLS context
-    for each host it asks for."""
+    """The key of one browser's certificates, and a TLS context for each host it asks for."""
 
     def __init__(self) -> None:
         from cryptography.hazmat.primitives import serialization
@@ -53,7 +55,6 @@ class TunnelKeys:
         spki = self._key.public_key().public_bytes(
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
         self.pin = base64.b64encode(hashlib.sha256(spki).digest()).decode()
-        self.mark = "agb" + secrets.token_hex(16)       # in the User-Agent of every request of this browser
         self._contexts: dict[str, ssl.SSLContext] = {}
 
     def context_for(self, host: str) -> ssl.SSLContext:
@@ -150,7 +151,9 @@ class BrowserTunnel:
 
     def __init__(self, handle: Callable[[Any, Any], Awaitable[None]], keys: TunnelKeys) -> None:
         self._handle, self._keys = handle, keys
-        self.mark = keys.mark
+        self.user, self._password = secrets.token_hex(8), secrets.token_hex(24)
+        self._word = "Basic " + base64.b64encode(f"{self.user}:{self._password}".encode()).decode()
+        self._first = ""                 # the address `prime` opens, answered here
         self.refused: list[str] = []
         self.working = 0                 # requests that are being answered now
         self.workers_seen = 0            # requests for a service worker's own script
@@ -165,6 +168,29 @@ class BrowserTunnel:
     def address(self) -> str:
         assert self._server is not None
         return f"http://127.0.0.1:{self._server.sockets[0].getsockname()[1]}"
+
+    async def prime(self, context, origin: str) -> None:
+        """Open an address of `origin` that is answered here, and give the browser the name and password when
+        it is asked for them. From then on it keeps them for this context by itself."""
+        page = await context.new_page()
+        line = await context.new_cdp_session(page)
+        answers: set[asyncio.Future] = set()
+
+        def answer(method: str, event: dict, **more) -> None:
+            answers.add(asyncio.ensure_future(_quietly(line.send(method, {"requestId": event["requestId"], **more}))))
+        line.on("Fetch.authRequired", lambda e: answer("Fetch.continueWithAuth", e, authChallengeResponse={
+            "response": "ProvideCredentials", "username": self.user, "password": self._password}))
+        line.on("Fetch.requestPaused", lambda e: answer("Fetch.continueRequest", e))
+        self._first = f"{origin}/agb{secrets.token_hex(12)}"
+        try:
+            await line.send("Fetch.enable", {"handleAuthRequests": True})
+            await page.goto(self._first, timeout=_READ_SECONDS * 1000)
+            await line.send("Fetch.disable")
+        finally:
+            self._first = ""
+            await asyncio.gather(*answers)
+            await _quietly(line.detach())
+            await page.close()
 
     async def aclose(self) -> None:
         server, self._server = self._server, None
@@ -195,6 +221,13 @@ class BrowserTunnel:
 
     async def _one(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         method, target, headers = await self._head(reader)
+        if not hmac.compare_digest(headers.pop("proxy-authorization", "").encode(), self._word.encode()):
+            if not self._first:
+                self.refused.append("a request that is not this browser's")
+            writer.write(b'HTTP/1.1 407 Name and password\r\nProxy-Authenticate: Basic realm="harness"\r\n'
+                         b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            return
         base = ""
         if method == "CONNECT":
             host, _, port = target.rpartition(":")
@@ -213,10 +246,6 @@ class BrowserTunnel:
             method, target, headers = await self._head(reader)
         elif not target.lower().startswith("http://"):
             raise _Refused("an address that is no web address")
-        agent = headers.get("user-agent", "")
-        if self.mark not in agent:
-            raise _Refused("a request that is not this browser's")
-        headers["user-agent"] = agent.replace(self.mark, "").strip()
         if "upgrade" in headers:
             raise _Refused("a WebSocket")
         for name in ("proxy-connection", "proxy-authorization"):
@@ -224,6 +253,9 @@ class BrowserTunnel:
         request = TunnelRequest(method, base + target, headers, await self._body(reader, headers))
         self.workers_seen += request.for_worker
         route = TunnelRoute(writer, method == "HEAD")
+        if self._first and base + target == self._first:
+            await route.fulfill(status=200, headers={"content-type": "text/html", "cache-control": "no-store"})
+            return
         self.working += 1
         try:
             await self._handle(route, request)
@@ -285,13 +317,11 @@ class TunnelRouter(_IdentityRouter):
         await route.fulfill(status=response.status_code, headers=headers, body=body)
 
 
-def launch_options(keys: TunnelKeys, agent: str) -> dict[str, Any]:
+def launch_options(keys: TunnelKeys) -> dict[str, Any]:
     """How the browser is started: no name resolves, only this machine's port is reachable, no
-    WebRTC past the proxy, and only the tunnel's own key is trusted. The mark is given here, not to
-    a context: a service worker's requests do not carry a context's User-Agent."""
+    WebRTC past the proxy, and only the tunnel's own key is trusted."""
     return {"headless": True, "args": [
         "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-        f"--user-agent={agent} {keys.mark}",
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         f"--ignore-certificate-errors-spki-list={keys.pin}"],
         "proxy": {"server": "http://127.0.0.1:9"}}      # a context without a tunnel reaches nothing

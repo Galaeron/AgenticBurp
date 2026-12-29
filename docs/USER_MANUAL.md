@@ -502,7 +502,8 @@ the gate and the budget there, and what does not pass is not sent.
   is thrown away. Low where somebody has to run a script on the page first, medium where a link is enough.
 
 `logout` and `cached_pages` use the login an identity of the run declares (`role.login`) and end only that session, never a
-captured one. A login and a logout are writes: `allow_mutating_replay` and `mutating_ceiling_by_check: {browser_storage: 18}`
+captured one. A logout of all devices is not used. Where an application ends every session on any logout, the result says that the
+captured session no longer works, and no further logout is made there in this run. A login and a logout are writes: `allow_mutating_replay` and `mutating_ceiling_by_check: {browser_storage: 18}`
 (4 for `logout` alone) are needed. A stored value is used for that one question; results, evidence and logs name the store, the key
 and a digest. `max_pages` (60, at most 100) counts the page loads of a run, apart from the other browser checks.
 

@@ -7,7 +7,8 @@ browser's own, so its cache, its stores and its service workers work as they do 
 every request of a page or a worker is decided by the identity router.
 
 `TunnelSeat` stands in front of the router and only ever says no, with one exception a caller has
-to arm: the logout of a login the check made itself. It answers two kinds of address here, in the
+to arm: the logout of a login the check made itself, and only one
+that ends that session alone. It answers two kinds of address here, in the
 browser, and never sends them: our own scripts, at a random name nobody has, and an empty page at a
 random path of the target's origin, from which the origin's stores can be read.
 
@@ -25,7 +26,7 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from harness import destructive_urls
 from harness.browser_driver_isolation import _STATE_JS, CookieRule, visitor_cookies
@@ -42,7 +43,12 @@ _LOGOUT_SECONDS = 5.0
 _ANSWER_SECONDS = 5.0
 _PLAIN_NAME = re.compile(r"[A-Za-z_/][\w.:/-]{0,60}|\[\]")
 _LONG_WORD = re.compile(r"[A-Za-z0-9]{17,}|\d{5,}")
-_LOGOUT = re.compile(r"log[-_ ]?(?:out|off)|sign[-_ ]?out|abmelden|revoke|sessions?/(?:end|destroy)", re.I)
+_LOGOUT = re.compile(r"log[-_ ]?(?:out|off)|sign[-_ ]?out|abmelden|ausloggen|session/(?:end|destroy)|"
+                     r"(?=.*(?:token|session|oauth)).*revoke", re.I)
+# Words of a logout that ends more than the session it is sent with: the operator's would go too.
+_WIDE = frozenset("all every everywhere everything other others devices sessions global globally "
+                  "alle allen alles überall ueberall andere anderen geräte geräten geraete geraeten sitzungen".split())
+_WIDE_JOINED = re.compile(r"(?:log|sign)[-_ ]?(?:out|off)[-_ ]?(?:of)?(?:all|every|other|global)", re.I)
 
 # Before any script of a page: the function our markers call, and which workers the page asks for.
 _WATCH_JS = """(() => {
@@ -109,19 +115,19 @@ _STORES_JS = """async max => {
   return out;
 }"""
 
-# The controls that read as a logout: by the address they lead to, else by their text.
-_LOGOUT_JS = """() => {
-  const word = /log[-_ ]?(out|off)|sign[-_ ]?out|abmelden/i, found = [];
+# The controls that read as a logout, by the address they lead to first, else by their text. Which one
+# is pressed is decided in Python (`ends_every_session`).
+_LOGOUT_JS = """key => {
+  const word = /log[-_ ]?(out|off)|sign[-_ ]?out|abmelden|ausloggen/i, first = [], second = [];
   for (const el of document.querySelectorAll('a[href], button, input[type=submit], input[type=button], [role=button]')) {
     const form = el.form, r = el.getBoundingClientRect();
     if (el.disabled || r.width < 4 || r.height < 4) continue;
-    const to = el.href || (form && form.getAttribute('action')) || '';
-    const said = (el.innerText || el.value || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.id || '');
-    if (word.test(to)) found.unshift(el); else if (word.test(said)) found.push(el);
+    const to = el.href || el.getAttribute('formaction') || (form && form.getAttribute('action')) || '';
+    const said = [el.innerText || el.value || '', el.getAttribute('aria-label') || '', el.title || '', el.id || '', el.name || ''].join(' ');
+    if (word.test(to)) first.push([el, to, said]); else if (word.test(said)) second.push([el, to, said]);
   }
-  if (!found.length) return false;
-  found[0].click();
-  return true;
+  window[key].outs = first.concat(second);
+  return window[key].outs.map(([el, to, said]) => [to, said]);
 }"""
 
 # Asks every worker this origin has here for our mark.
@@ -185,6 +191,7 @@ class StorageObservation(PageObservation):
     workers: list[dict] = field(default_factory=list)       # {script, scope}: what the page registers
     answers: list[dict] = field(default_factory=list)       # type: ignore[assignment]  # what each worker said
     signed_out: str = ""                                    # how the logout went, or "" when it did not
+    only_wide: bool = False                                 # the logout there is ends every session of the account
     way: str = ""                                           # how the page was opened again
     asked_again: bool = False                               # the target was asked for it then
     placed: bool = False                                    # an element of our name stands in the page
@@ -224,10 +231,13 @@ class TunnelSeat:
                 "content-type": kind, "cache-control": "no-store", "access-control-allow-origin": "*"})
             return True
         self.obs.asked.append(url)
-        if self.logout is not None and self._ends_session(method, url):
+        ends = self._ends_session(method, url)
+        if ends and self.logout is not None and not ends_every_session(url, body=request.post_data_buffer):
             await self._log_out(route, request)
             return True
-        acts = method not in _HELD_READS or (
+        if ends and self.logout is not None:
+            self.obs.only_wide = True
+        acts = method not in _HELD_READS or (ends and url != self.obs.url.split("#", 1)[0]) or (
             url != self.obs.url.split("#", 1)[0] and request.resource_type in ("document", "fetch", "xhr")
             and destructive_urls.state_change(url) is not None)
         if acts:
@@ -242,7 +252,7 @@ class TunnelSeat:
     def _ends_session(self, method: str, url: str) -> bool:
         path = urlsplit(url).path
         return (ScopePolicy.origin_of(url) == self.router.run_origin and bool(_LOGOUT.search(path))
-                and method in ("GET", "POST", "DELETE"))
+                and method in ("GET", "HEAD", "POST", "PUT", "DELETE"))
 
     async def _log_out(self, route, request) -> None:
         """The one act: the logout the page itself offers, of a session the check made. It passes scope,
@@ -278,6 +288,34 @@ class TunnelSeat:
         await route.fulfill(status=response.status_code, body=response.content,
                             headers=self.router._response_headers(response, request.url))
         self.logged_out.set()
+
+
+def _wide(text: str) -> bool:
+    spread = re.sub(r"([a-zäöü])([A-ZÄÖÜ])", r"\1 \2", unquote(text))
+    return bool(_WIDE & set(re.split(r"[^a-zäöüß]+", spread.lower())) or _WIDE_JOINED.search(spread))
+
+
+def ends_every_session(address: str, said: str = "", body: bytes | str | None = None) -> bool:
+    """Whether a logout names more than its own session: in its address, its text or its body."""
+    split = urlsplit(address)
+    if _wide(f"{split.path} {split.query}") or _wide(said):
+        return True
+    text = body.decode("utf-8", "replace") if isinstance(body, bytes) else body or ""
+    try:
+        fields = _pairs(json.loads(text))
+    except ValueError:
+        fields = parse_qsl(text, keep_blank_values=True) or [("", text)]
+    # A long value is a token, not a word; and `all=false` asks for the opposite.
+    return any((_wide(name) and value.strip().lower() not in ("false", "0", "no", "off", "none", "null"))
+               or (len(value) <= 40 and _wide(value)) for name, value in fields)
+
+
+def _pairs(value: Any, name: str = "") -> list[tuple[str, str]]:
+    if isinstance(value, dict):
+        return [x for k, v in value.items() for x in _pairs(v, str(k))]
+    if isinstance(value, list):
+        return [x for v in value for x in _pairs(v, name)]
+    return [(name, str(value))]
 
 
 def _name(text: str) -> str:
@@ -371,9 +409,13 @@ class TunnelContext:
         async def steps(page, obs: StorageObservation, seat: TunnelSeat) -> None:
             seat.logout = (capability, case_ref)
             before = obs.account = set(obs.lines)
-            if not await page.evaluate(_LOGOUT_JS):
-                obs.blocked_requests.append("the page offers no logout")
+            offered = await page.evaluate(_LOGOUT_JS, self.probe.key)
+            own = next((i for i, (to, said) in enumerate(offered) if not ends_every_session(to, said)), None)
+            if own is None:
+                obs.only_wide = bool(offered)
+                obs.blocked_requests.append("the page offers no logout of one session only")
                 return
+            await page.evaluate("([key, i]) => { window[key].outs[i][0].click(); }", [self.probe.key, own])
             try:
                 await asyncio.wait_for(seat.logged_out.wait(), _LOGOUT_SECONDS)
             except TimeoutError:
@@ -485,6 +527,7 @@ class StorageProbe:
     async def _made(self, context, router: TunnelRouter, tunnel: BrowserTunnel) -> TunnelContext:
         self._open.append((context, router, tunnel))
         await router.install(context)
+        await tunnel.prime(context, self.origin)
         await context.add_init_script(_WATCH_JS % {"key": json.dumps(self.key), "mark": json.dumps(self.mark)})
         return TunnelContext(self, context, router, tunnel)
 
