@@ -14,6 +14,7 @@ from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 
 from .loopback_app import LoopbackApp
+from .oauth_runs import InProcess
 
 PASSWORDS = {"alice": "al1ce-Pass-7731", "bob": "b0b-Pass-9152"}
 FORM = "application/x-www-form-urlencoded"
@@ -32,6 +33,7 @@ class SessionApp:
         self.log: list[tuple[str, str]] = []
         self.notes: dict[str, tuple[str, str]] = {}         # id -> (owner, text)
         self.number = 1000
+        self.decided = 0            # writes that were let through or not, see `lucky`
         self.used_captchas: set[str] = set()
         self.keys: dict[str, dict[str, Any]] = {}           # passkeys by credential id
 
@@ -40,6 +42,14 @@ class SessionApp:
 
     def token(self) -> str:
         return f"s3ss-{self.rng.getrandbits(96):024x}"
+
+    def lucky(self, kind: str) -> bool:
+        """`<kind>_chance`, `<kind>_send_2`, `<kind>_request_3` ...: whether this write is let through, whatever it holds."""
+        self.decided += 1
+        if self.has(f"{kind}_chance"):
+            return self.rng.random() < 0.5
+        return any(self.has(f"{kind}_{by}_{n}") and count % n == 0
+                   for by, count in (("send", self.decided), ("request", len(self.log))) for n in (2, 3))
 
     def __call__(self, method: str, target: str, headers: dict[str, str], body: str) -> Answer:
         parts = urlsplit(target)
@@ -82,6 +92,8 @@ class SessionApp:
             session["reset_for"] = data.get("username", "")
             if self.has("shared_variable"):
                 session["user"] = data.get("username", "")
+            if self.lucky("step"):
+                session["user"] = "alice"
             if self.has("locks_out"):
                 return 200, {}, "Your account has been locked"
             return 200, {}, "we sent a mail"
@@ -126,8 +138,8 @@ class SessionApp:
         if not self.has(f"captcha_{where}"):
             return False
         answer = data.get("captcha")
-        if self.has("captcha_by_chance"):
-            return self.rng.random() < 0.5
+        if any(w.startswith("luck_") for w in self.words):
+            return not self.lucky("luck")
         if self.has("captcha_after_failures"):
             return False
         if self.has("captcha_any_answer"):
@@ -191,7 +203,7 @@ def finding(label: str, ref: str = "f-1") -> Finding:
 
 def run_leg(app: Any, leg: Any, held: Callable[[Any], list[HttpExchange]], *, gate: dict[str, Any] | None = None,
             logins: Iterable[str] = ("alice", "bob"), extra: dict[str, Any] | None = None, prepare: Any = None,
-            settings: Any = None) -> Any:
+            settings: Any = None, in_process: bool = False) -> Any:
     """The result of `leg` on the first capture of `held`, in a real run against `app` on 127.0.0.1."""
     async def go() -> Any:
         exchanges = held(app)
@@ -208,9 +220,15 @@ def run_leg(app: Any, leg: Any, held: Callable[[Any], list[HttpExchange]], *, ga
         async with run:
             if prepare:
                 prepare(run)
+            if in_process:
+                stand_in: Any = InProcess(app, run)
+                run.target_transport = lambda: stand_in     # type: ignore[method-assign]
             check = leg(allowed_hosts=["127.0.0.1"], run_context=run, **({"settings": settings} if settings else {}))
             result = await check.validate(finding(leg.finding_class), exchanges[0])
         return result
+    if in_process:
+        app.base = "http://127.0.0.1:9"
+        return asyncio.run(go())
     with LoopbackApp(app) as server:
         app.base = server.base
         return asyncio.run(go())

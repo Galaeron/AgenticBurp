@@ -132,7 +132,7 @@ RANDOM = "Xk29fQ7bLm31Tz8Wc5Rd"
 TABLE = (
     ("ticket=483920117", False), ("key=user:1001:profile", False), ("key=invoices/2026/12/INV-20412.pdf", False),
     ("code=..%2F..%2Fetc%2Fpasswd", False), ("code=..%2F..%2Fetc%2Fpasswd&state=ab", False), ("product_code=AB-12345-XY9921", False),
-    ("code=SAVE20", False), ("code=FR", False), ("state=active", False), ("code=1' OR '1'='1", False),
+    ("code=SAVE20", False), ("code=FR", False), ("key=INV-2026-12-20412", False), ("ticket=order_2026_000123", False), ("state=active", False), ("code=1' OR '1'='1", False),
     ("code=1+UNION+SELECT+NULL,NULL,version", False), ("code={{7*7}}aaaaaaaaaaaaaaaa1", False), ("hash=48392011748392011748", False),
     (f"code={RANDOM}", True), (f"ticket={RANDOM}", True), (f"key={RANDOM}", True), (f"state={RANDOM}", True), (f"hash={RANDOM}", True),
     ("code=4%2F0AY0e-g7Xk29fQ7bLm31Tz8Wc5Rd", True), ("code=a1b2c3&state=x", True), ("code=a1b2c3&iss=https://idp.test", True),
@@ -155,7 +155,11 @@ class AddressRedactionTests(unittest.TestCase):
             shown = security.redact_secrets_in_url(f"https://a.test/{word}/{RANDOM}/x")
             self.assertEqual(shown, f"https://a.test/{word}/{security.SECRET_VALUE_PLACEHOLDER}/x")
             self.assertNotIn(RANDOM, Keeper().url(f"/{word}/{RANDOM}"))
-        for path in (f"/orders/{RANDOM}", "/reset/password", "/verify/483920117", "/confirm/order-of-monday.html"):
+        token = "c8x2ab-1f0e9d8c7b6a5f4e3d2c1b0a99887766"
+        for path in ("/accounts/reset/MTI", "/reset/confirm/MTI", "/verify/7"):
+            shown = security.redact_secrets_in_url(f"https://a.test{path}/{token}/")
+            self.assertEqual(shown, f"https://a.test{path}/{security.SECRET_VALUE_PLACEHOLDER}/")
+        for path in ("/confirm/order-2026-000123", f"/reset/a/b/{RANDOM}", f"/orders/{RANDOM}", "/reset/password", "/verify/483920117", "/confirm/order-of-monday.html"):
             self.assertEqual(security.redact_secrets_in_url("https://a.test" + path), "https://a.test" + path)
 
     def test_the_code_of_a_token_request_only(self):

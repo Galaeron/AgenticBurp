@@ -16,9 +16,12 @@ P22 is not started; it goes to a fresh session.
 ## Requests and odds
 Writes: the table in `docs/WRITE_CHECKS.md`. Reads that judge are not in the write ceiling: 16 closing reads, and 2 to 60 before.
 Closing reads: 8 a side in a secret random order, 1 in 12,870 for a page that answers by chance or by turns.
-Decided at the write itself, three a side, so weaker, for an application that lets writes through by chance:
-session puzzling 1 in 64, one passkey point 1 in 64 (five to six points are tried), captcha about 1 in 42.
-Those three are therefore above 1 in 1000 for such a server. Owner: keep them as confirmed, or make them leads?
+Decided at the write itself (`run_visitor.decide`): six a side for puzzling and a captcha login, five for a captcha on a create, in an
+order that never strictly alternates, each side at different places (mod 6) among all requests. By chance at most 1 in 4,096 (puzzling),
+about 1 in 4,000 (login) and 1 in 1,000 (create); by turns of 2 or 3, by send or by request, never. Shown in process with fixed seeds:
+300 for each of five kinds of luck and three checks in the suite, and once 1,500 more by chance for each check: 0 confirmed.
+Passkeys: three to six a side, as the 20 writes leave room; the result says how often ("4 of 4 times"). At three a side a server that takes
+a wrong login now and then may be confirmed, which the orchestrating session decided is right.
 
 ## CWE choices
 Puzzling 841 (the order of the steps is not checked); parallel sessions 613; ids 340; names 1007; prefixes under the existing
@@ -26,21 +29,21 @@ crypto class (614, a missing Secure or its scope; 1275 is SameSite, which no pre
 
 ## Deviations
 - One commit for all seven, not one each: they share the visitor, the catalog module and the recorded goldens.
-- The passkey check has two write budgets (examination, proof), as `oauth_flow` does: 17 and 15, each under the gate's 20.
+- The passkey check has two write budgets (examination, proof), as `oauth_flow` does: at most 19 and 20.
 - UUID 7 and ULID are computed only where one is the last plus a little; otherwise what lies between is random: observation.
 - Another letter case is not tried as a look-alike (a reader sees it), except a capital I for a small l.
+- "The account's name with a key nobody registered" is a passkey way of its own; its control is a made-up name. It needs a name in the
+  options request, else it stays a lead.
 - The second passkey account is tried only when no other point was open. The counter is an observation, as asked.
 - `made_objects` finds an object at `<create address>/<id>` or at the Location it was given; other layouts end as "not tested".
 - All specifications are from memory.
 - Goldens: capability (216,783 decisions unchanged, 11,718 new) and routing (0 moved, 117 new) hold additions only.
 
 ## Results (Linux, Python 3.14.6, one process a module)
-- 26 touched or pinned modules: 24 passed at once; `test_safety_gate` and `test_clean_twin` failed (a helper missing in a list; no
-  vulnerable form for parallel_sessions), were repaired, and pass. The new modules: 21 tests, 19 tests, 3 and 3.
-- `python -m harness.suite smoke`: 302 tests OK, before those last two repairs, which touch fixtures and tests only.
-  `harness.test_orchestrator_precondition`: OK.
+- Final corrections: 27 touched and pinned modules, the clean twin's among them: all pass. Before them, on `d8503897`, 131 modules
+  that use the redactors or `mutate` passed. `python -m harness.suite smoke`: 302 tests OK. `harness.test_orchestrator_precondition`: OK.
 - ruff, mypy, settings stub, import rules, error policy, history references, API contract: exit 0.
-- Conditions removed on purpose, nine: each is noticed. Four were not at first; tests were added.
+- Conditions removed on purpose, fourteen: each is noticed. "decide" alone is also covered by the closing reads, so it has a direct test.
 
 ## Not tested
 A live target, a real browser or authenticator, a real captcha service, a real registration that sends mail, Windows.
@@ -63,6 +66,6 @@ becomes a leg. The tries of P22 are counted in the store before the send, which 
 `code`, `*_code`, `state`, `*_state`, `ticket`, `key` and `hash` are withheld only when the value looks random (16 characters or more,
 letters and digits, no path, no ":" and no payload), or from 6 characters up beside each other in an authorization answer or in a token
 request. Names that are never ordinary keep the stricter rule. A random segment after reset, verify, confirm, activate, invite, magic or
-unsubscribe is withheld. A value `injection_targets.mutate` put in is not withheld from its own result; a check that builds its request
+unsubscribe is withheld, the first or the second after it (`/reset/<user>/<token>/`). A word followed by groups of digits is no random value. A value `injection_targets.mutate` put in is not withheld from its own result; a check that builds its request
 another way is not covered by that. A request next to a captured authorization request is not recognised as an answer by that alone:
 the rule sees one address at a time. A `Location` that is stored still keeps no values.

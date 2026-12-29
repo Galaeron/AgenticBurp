@@ -1720,14 +1720,14 @@ validators:
   # allow_mutating_replay and an entry in mutating_ceiling_by_check (the least is in brackets). See
   # docs/WRITE_CHECKS.md.
   session_identity:
-    puzzling: false                # a first step that signs in (session_puzzling: 7), WSTG-SESS-08
+    puzzling: false                # a first step that signs in (session_puzzling: 15), WSTG-SESS-08
     parallel_sessions: false       # two sessions at once (parallel_sessions: 2), WSTG-SESS-11; a finding only with
                                    # engagement_terms.one_session_per_account: true
     computable_ids: false          # ids that can be computed (computable_ids: 6), CWE-340
     lookalike_names: false         # a second account that looks the same (lookalike_name: 7), WSTG-IDNT-05
     cookie_prefixes: false         # __Host- and __Secure- cookies that break their rules; reads captures only
-    captcha: false                 # a captcha that is not checked (captcha_bypass: 14); nothing is solved
-    passkeys: false                # a passkey login that is not checked (passkey: 17)
+    captcha: false                 # a captcha that is not checked (captcha_bypass: 19); nothing is solved
+    passkeys: false                # a passkey login that is not checked (passkey: 19)
     max_requests: 60               # writes and first reads of one check; closing reads are not counted
     max_candidates: 50             # computed ids that are read; 50 is also the most
 

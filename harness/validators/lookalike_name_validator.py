@@ -34,8 +34,8 @@ from .auth_sequence_support import _encode, _PASS_KEYS, _find_key
 from .base import ValidationResult, artifact_id_of
 from .owned_login import OwnedLogin
 from .probe_inputs import captured
-from .probe_leg import Sender, Stopped
-from .run_visitor import IdentityLeg, Visitor, end_sign, logins_at, plain_headers, reads_follow
+from .probe_leg import Stopped
+from .run_visitor import IdentityLeg, PlacedSender, Visitor, end_sign, logins_at, plain_headers, reads_follow
 from .session_owner import MISSING, SessionOwner
 
 _REGISTRATION = re.compile(r"regist|sign[-_]?up|create[-_]?account|/join\b|enrol", re.I)
@@ -136,7 +136,7 @@ class LookalikeNameValidator(IdentityLeg):
             raise Stopped(why)
         return out
 
-    async def _try(self, sender: Sender, keeper: private_sends.Keeper, exchange: HttpExchange, login: OwnedLogin, password: str,
+    async def _try(self, sender: PlacedSender, keeper: private_sends.Keeper, exchange: HttpExchange, login: OwnedLogin, password: str,
                    second: Visitor, taken: list[str]) -> ValidationResult:
         name, first = str(login.fields[login.user_key]), Visitor(sender, keeper)
         baseline = await first.sign_in(login)

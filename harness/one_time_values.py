@@ -20,7 +20,8 @@ _ANSWER_NAMES = frozenset({"state", "iss", "session_state"})
 _WORD = re.compile(r"[a-z]+(?:[-_ ][a-z]+)*|[A-Z][a-z]+")            # state=in_progress
 _PAYLOAD = re.compile(r"[\s'\"<>(){}\[\]|\\;]")                       # code=1' OR '1'='1
 _PATH = re.compile(r"\.\./|(?:^|/)[a-z][a-z_-]{2,}(?:/|$)|\.[a-z][a-z0-9]{1,4}$")
-_SEGMENT = re.compile(r"(/[^/]*(?:reset|verif|confirm|activat|invit|magic|unsubscribe)[^/]*/)([^/]+)", re.I)
+_NUMBERED = re.compile(r"[A-Za-z]+(?:[-_]\d+)+")                      # INV-2026-12-20412
+_ASKS_TICKET = re.compile(r"reset|verif|confirm|activat|invit|magic|unsubscribe", re.I)
 SHORTEST, RANDOM_LENGTH = 6, 16
 _MOST_PROBES = 5000
 _probes: OrderedDict[str, None] = OrderedDict()
@@ -40,9 +41,10 @@ def sent_as_probe(value: str, captured: Iterable[str] = ()) -> None:
 
 
 def looks_random(value: str) -> bool:
-    """Letters and digits mixed, long, and no path, no row of ids and no payload."""
+    """Letters and digits mixed, long, and no path, no row of ids, no numbered word and no payload."""
     return (len(value) >= RANDOM_LENGTH and any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
-            and ":" not in value and _PATH.search(value) is None and _PAYLOAD.search(value) is None)
+            and ":" not in value and _PATH.search(value) is None and _PAYLOAD.search(value) is None
+            and _NUMBERED.fullmatch(value) is None)
 
 
 def plain_name(name: str) -> str:
@@ -67,11 +69,15 @@ def is_one_time(name: str, value: str, *, answer: bool = False) -> bool:
 
 
 def without_path_ticket(path: str, shown: str) -> str:
-    """A path with the random segment after `reset`, `verify`, `confirm` ... replaced by `shown`."""
-    def one(m: re.Match[str]) -> str:
-        value = unquote(m[2])
-        return m[1] + shown if looks_random(value) and value not in _probes else m[0]
-    return _SEGMENT.sub(one, path)
+    """A path with each random segment that is the first or second after `reset`, `verify`, `confirm` ...
+    replaced by `shown` (`/reset/<user>/<token>/` is a common form)."""
+    parts = path.split("/")
+    out = list(parts)
+    for i, part in enumerate(parts):
+        value = unquote(part)
+        if any(_ASKS_TICKET.search(before) for before in parts[max(i - 2, 0):i]) and looks_random(value) and value not in _probes:
+            out[i] = shown
+    return "/".join(out)
 
 
 __all__ = ["is_answer", "is_one_time", "looks_random", "plain_name", "sent_as_probe", "without_path_ticket"]

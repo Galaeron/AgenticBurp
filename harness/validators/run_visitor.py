@@ -24,11 +24,13 @@ from .base import ValidationResult
 from .oauth_walk import _CAPTCHA, _LOCKED, _SECOND_FACTOR, Note
 from .owned_login import OwnedLogin, owned_logins
 from .probe_leg import ProbeLeg, Sender, Stopped
-from .random_order import READ_REPEATS, follows, shuffled
+from .random_order import READ_REPEATS, follows, random_order, shuffled
 
 SECTION = "session_identity"
 # Sessions a side in a closing proof. Each costs a write or two; the reads that judge them do not.
 SESSIONS = 3
+# Deciding writes a side, where the application may let one through by chance: by luck once in 1,024 at five a side.
+FEWEST_DECISIONS, MOST_DECISIONS = 5, 6
 _NOT_REPLAYED = frozenset({"host", "content-length", "connection", "accept-encoding"})
 
 
@@ -65,10 +67,46 @@ def end_sign(out: Any, *, captcha_expected: bool = False) -> str:
     return ""
 
 
+class PlacedSender(Sender):
+    """probe_leg's sender, which can put a deciding request at a chosen place among all requests."""
+    place: int | None = None
+
+    async def take_place(self) -> None:
+        """Harmless reads of the start page until the next request stands at `place` (mod 6)."""
+        while self.place is not None and (self.sent + self.reads) % 6 != self.place:
+            await self.request(TypedRequest("GET", ScopePolicy.origin_of(self.exchange.url) + "/", answer_note=Note()), counted=False)
+        self.place = None
+
+
+def fair_order(repeats: int) -> list[bool]:
+    """A secret random order of attacks and controls that never alternates strictly: a server that lets
+    every second write through cannot fit it."""
+    while True:
+        order = random_order(repeats)
+        if any(a == b for a, b in zip(order, order[1:])):
+            return order
+
+
+async def decide(sender: PlacedSender, attack: Callable[[], Awaitable[bool]], control: Callable[[], Awaitable[bool]],
+                 repeats: int) -> str:
+    """The deciding writes, `repeats` a side: "" when every attack worked and no control did, else the side
+    that did not fit. Each says whether it worked, and calls `sender.take_place()` right before its write. The
+    writes of a side stand at different places (mod 6) among all requests, so that servers which take turns
+    by two or three requests cannot give one side one server."""
+    places = {True: shuffled(6), False: shuffled(6)}
+    for attacking in fair_order(repeats):
+        sender.place = places[attacking].pop()
+        worked = await (attack if attacking else control)()
+        sender.place = None
+        if worked is not attacking:
+            return "attack" if attacking else "control"
+    return ""
+
+
 class Visitor:
     """One browser of the run, signed in as nobody."""
 
-    def __init__(self, sender: Sender, keeper: private_sends.Keeper):
+    def __init__(self, sender: PlacedSender, keeper: private_sends.Keeper):
         self.sender, self.keeper = sender, keeper
         self.jar = httpx.Cookies()
         self.token: dict[str, str] = {}         # a header a declared login handed out
@@ -104,6 +142,7 @@ class Visitor:
             k: v for k, v in {**login.fields, **(fields or {})}.items() if v is not None}})
         self.keeper.keep(login.password)
         request = changed.request()
+        await self.sender.take_place()
         out = await self.send(request.method, request.url, headers=dict(request.headers), body=request.body)
         if why := end_sign(out, captcha_expected=captcha_expected):
             raise Stopped(why)
@@ -167,8 +206,8 @@ class IdentityLeg(ProbeLeg):
         asked.add(key)
         return new
 
-    def _open(self, finding: Finding, exchange: HttpExchange) -> Sender:
-        return Sender(self.run_context, self.name, exchange, finding.finding_id or f"{self.name}-{secrets.token_hex(6)}",
+    def _open(self, finding: Finding, exchange: HttpExchange) -> PlacedSender:
+        return PlacedSender(self.run_context, self.name, exchange, finding.finding_id or f"{self.name}-{secrets.token_hex(6)}",
                       self.settings.max_requests)
 
     def _not_tested(self, why: str, guardrail: Any = None) -> ValidationResult:
@@ -195,5 +234,5 @@ def where(exchange: HttpExchange) -> str:
     return f"{(exchange.method or 'GET').upper()} {urlsplit(exchange.url).path or '/'}"
 
 
-__all__ = ["SECTION", "SESSIONS", "IdentityLeg", "Settings", "Visitor", "end_sign", "logins_at",
-           "plain_headers", "reads_follow", "where"]
+__all__ = ["FEWEST_DECISIONS", "MOST_DECISIONS", "SECTION", "SESSIONS", "IdentityLeg", "PlacedSender", "Settings", "Visitor", "end_sign", "decide",
+           "fair_order", "logins_at", "plain_headers", "reads_follow", "where"]

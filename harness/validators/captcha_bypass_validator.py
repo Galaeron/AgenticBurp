@@ -10,9 +10,10 @@ can be satisfied by a machine without a guess. CWE-837 would fit the repeated an
 Confirmed when the protected action happens with the made-up or the repeated answer (a login whose session
 is the account's, an object that exists) and does not happen without an answer. That control is needed:
 an application that asks for a captcha only after failures lets every form through at this moment, which is
-a lead at most. A side is SESSIONS sends in a random order; the logins and objects they made are then
-read READ_REPEATS times a side. An application that takes or refuses each send by chance, whatever the
-answer, passes about once in 42; one whose pages answer by chance or by turns, once in 12,870.
+a lead at most. The deciding sends are five or six a side, in a secret random order that never strictly
+alternates and at spread places among all requests (run_visitor.decide): an application that takes or refuses
+each send by chance passes at most about once in 1,000 (creates) or 4,000 (logins), one that does so by turns of
+two or three never. The logins and objects they made are then read READ_REPEATS times a side (once in 12,870).
 """
 from __future__ import annotations
 
@@ -29,9 +30,9 @@ from . import effects as fx
 from .base import ValidationResult, artifact_id_of
 from .made_objects import Made, Maker, fields_of, makes_objects
 from .owned_login import OwnedLogin
-from .probe_leg import Sender, Stopped
-from .random_order import random_order
-from .run_visitor import SESSIONS, IdentityLeg, Visitor, logins_at, reads_follow, where
+from .probe_leg import Stopped
+from .run_visitor import (
+    FEWEST_DECISIONS, MOST_DECISIONS, IdentityLeg, PlacedSender, Visitor, decide, logins_at, reads_follow, where)
 from .session_owner import MISSING, SessionOwner
 
 CAPTCHA_FIELD = re.compile(r"captcha|turnstile", re.I)
@@ -47,7 +48,7 @@ class Done:
 
 
 class _Login:
-    def __init__(self, leg: "CaptchaBypassValidator", sender: Sender, keeper: private_sends.Keeper, login: OwnedLogin, field: str):
+    def __init__(self, leg: "CaptchaBypassValidator", sender: PlacedSender, keeper: private_sends.Keeper, login: OwnedLogin, field: str):
         self.sender, self.keeper, self.login, self.field = sender, keeper, login, field
         self.owner = SessionOwner(sender, login)
 
@@ -67,13 +68,15 @@ class _Login:
 
 
 class _Create:
-    def __init__(self, leg: "CaptchaBypassValidator", sender: Sender, keeper: private_sends.Keeper, create: HttpExchange, field: str):
+    def __init__(self, leg: "CaptchaBypassValidator", sender: PlacedSender, keeper: private_sends.Keeper, create: HttpExchange, field: str):
+        self.sender = sender
         self.maker, self.field, self.made = Maker(sender, create), field, list[Made]()
         run = sender.run
         principal = run.sessions.identity_principal(create.request_headers)
         self.ref = next((s.session_id for s in run.sessions.identities() if s.principal_id == principal and principal), None)
 
     async def send(self, answer: str | None) -> Done:
+        await self.sender.take_place()
         made = await self.maker.make(self.ref, {self.field: answer})
         if made is not None:
             self.made.append(made)
@@ -106,8 +109,9 @@ class CaptchaBypassValidator(IdentityLeg):
     cwe = "CWE-804"
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
-    # Four ways once and the rest of both sides; up to six objects are removed again.
-    least_writes = 4 + 2 * (SESSIONS - 1) + 6
+    # A login: four ways to look, and the deciding ones. A create: the way that works and the one without an
+    # answer to look, up to one more that made nothing, the deciding ones, and the removal of every object.
+    least_writes = max(4 + 2 * MOST_DECISIONS, 3 + 1 + 3 * FEWEST_DECISIONS)
 
     @classmethod
     def readiness(cls, q):
@@ -144,7 +148,12 @@ class CaptchaBypassValidator(IdentityLeg):
     async def _judge(self, action: Any, exchange: HttpExchange, field: str, captured_answer: str) -> ValidationResult:
         def answer(way: str) -> str | None:
             return {_LEFT_OUT: None, _EMPTY: "", _REPEATED: captured_answer}.get(way, f"made-up-{secrets.token_hex(12)}")
-        tried = {way: await action.send(answer(way)) for way in (_MADE_UP, _REPEATED, _LEFT_OUT, _EMPTY)}
+        logs_in = isinstance(action, _Login)
+        tried: dict[str, Done] = {}
+        for way in (_MADE_UP, _REPEATED, _LEFT_OUT, _EMPTY):
+            # An object costs its removal too, so a create stops looking when it knows enough.
+            if logs_in or way == _LEFT_OUT or not any(done.happened for done in tried.values()):
+                tried[way] = await action.send(answer(way))
         took = [way for way, done in tried.items() if done.happened]
         if isinstance(action, _Login) and took and action.owner.read is None and not action.owner.subject:
             return self._not_tested(MISSING)
@@ -157,12 +166,17 @@ class CaptchaBypassValidator(IdentityLeg):
         way = next((w for w in (_MADE_UP, _REPEATED) if w in took), "")
         if not way:
             return self._lead(f"{at} takes an empty captcha answer, though not a missing one")
-        attacks, controls = [tried[way]], [tried[_LEFT_OUT]]
-        for attacking in random_order(SESSIONS - 1):
-            done = await action.send(answer(way if attacking else _LEFT_OUT))
-            if done.happened is not attacking:
-                return self._lead(f"{at} worked with {way} once, not every time")
-            (attacks if attacking else controls).append(done)
+        attacks: list[Done] = []
+        controls: list[Done] = []
+
+        async def send(which: str, into: list[Done]) -> bool:
+            into.append(await action.send(answer(which)))
+            return into[-1].happened
+        repeats = MOST_DECISIONS if logs_in else FEWEST_DECISIONS
+        wrong = await decide(action.sender, lambda: send(way, attacks), lambda: send(_LEFT_OUT, controls), repeats)
+        if wrong:
+            return self._lead(f"{at} worked with {way}, but not every time" if wrong == "attack" else
+                              f"{at} worked without any answer as well when it was repeated")
 
         def refused(done: Done) -> Callable[[], Awaitable[bool]]:
             async def ask() -> bool:
@@ -175,7 +189,7 @@ class CaptchaBypassValidator(IdentityLeg):
         return self._result(
             "confirmed", f"Captcha not checked: {at} works with {way} ({self.cwe})", confidence=0.9,
             raw={"field": field, "took": took},
-            evidence=f"{at} was sent {SESSIONS} times with {way} in {field!r}, and each time {what}. Sent as often without the field, "
+            evidence=f"{at} was sent {repeats} times with {way} in {field!r}, and each time {what}. Sent as often without the field, "
                      "it did nothing. 8 reads a side, in a random order, agreed."
         ).with_artifacts(baseline=artifact_id_of(attacks[-1].out), attack=artifact_id_of(attacks[0].out),
                          controls=(artifact_id_of(control),))

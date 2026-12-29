@@ -89,8 +89,8 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "optimistic_lock": (3, True), "identity_drift": (2, True),
     "prototype_pollution": (5, False), "saml_signature": (4, False),
     "password_change_session": (2, False), "prompt_canary": (3, False),
-    "oauth_flow": (16, True), "session_puzzling": (7, True), "parallel_sessions": (2, True),
-    "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (14, True), "passkey": (17, True)}
+    "oauth_flow": (16, True), "session_puzzling": (15, True), "parallel_sessions": (2, True),
+    "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (19, True), "passkey": (19, True)}
 # Legs that race a burst of copies (validators.max_burst_size >= 2).
 BURST_LEGS = frozenset({"race_condition", "toctou", "rate_limit", "uniqueness_race",
                         "one_time_credential"})

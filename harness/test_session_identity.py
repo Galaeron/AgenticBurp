@@ -18,7 +18,7 @@ from harness.validators import random_order
 from harness.validators.cookie_prefixes import broken_prefixes, exposed_to_siblings
 from harness.validators.factory import SESSION_IDENTITY, ValidatorFactory, validator_class
 from harness.validators.parallel_sessions_validator import ParallelSessionsValidator
-from harness.validators.run_visitor import reads_follow
+from harness.validators.run_visitor import PlacedSender, decide, fair_order, reads_follow
 from harness.validators.session_puzzling_validator import SessionPuzzlingValidator
 
 setUpModule, tearDownModule = module_temp_store()
@@ -38,6 +38,12 @@ def stored() -> str:
         tables = [r[0] for r in conn.execute("select name from sqlite_master where type='table'")]
         return "\n".join(str([bytes(c).decode("utf-8", "replace") if isinstance(c, bytes) else c for c in row])
                          for t in tables for row in conn.execute(f'select * from "{t}"'))
+
+
+def seeded(seed: int):
+    """The checks' secret order, drawn from a fixed seed."""
+    rng = random.Random(seed)
+    return mock.patch.object(random_order.secrets, "SystemRandom", lambda: rng)
 
 
 class Base(_Case):
@@ -101,13 +107,77 @@ class PuzzlingTests(Base, unittest.TestCase):
 
     def test_without_permission_nothing_is_sent(self):
         for gate in ({"active_enabled": False}, {"allow_mutating_replay": False}, {"mutating_ceiling_by_check": {}},
-                     {"mutating_ceiling_by_check": {"session_puzzling": 6}}):
+                     {"mutating_ceiling_by_check": {"session_puzzling": 14}}):
             result, app = self.ask("shared_variable", gate=gate)
             self.assertEqual((result.status, app.log), ("skipped", []), gate)
 
     def test_an_account_the_run_does_not_own(self):
         result, app = self.ask("shared_variable", logins=("bob",))
         self.assertEqual((result.status, app.log), ("skipped", []))
+
+
+LUCK = ("chance", "send_2", "send_3", "request_2", "request_3")
+
+
+class LuckTests(Base, unittest.TestCase):
+    """An application that signs a session in at the step by luck, whatever name the step holds."""
+
+    def test_by_chance_and_by_turns(self):
+        held = PuzzlingTests.held
+        for word in LUCK:
+            confirmed = 0
+            for seed in range(300):
+                app = SessionApp(f"step_{word}", seed=seed)
+                with seeded(seed):
+                    confirmed += run_leg(app, SessionPuzzlingValidator, lambda a: held(PuzzlingTests(), a), in_process=True).confirmed
+            self.assertEqual(confirmed, 0, word)
+
+    def test_the_real_flaw_is_found_each_time(self):
+        for seed in range(20):
+            with seeded(seed):
+                self.assertTrue(run_leg(SessionApp("shared_variable", seed=seed), SessionPuzzlingValidator,
+                                        lambda a: PuzzlingTests.held(PuzzlingTests(), a), in_process=True).confirmed)
+
+
+class DecideTests(unittest.TestCase):
+    def test_the_order_never_strictly_alternates(self):
+        with seeded(20261229):
+            for order in (fair_order(2) for _ in range(2000)):
+                self.assertTrue(any(a == b for a, b in zip(order, order[1:])), order)
+
+    def test_one_turn_that_does_not_fit_ends_it(self):
+        async def always(worked):
+            return worked
+        for attack, control, said in ((True, False, ""), (False, False, "attack"), (True, True, "control")):
+            self.assertEqual(asyncio.run(decide(_Counting(), lambda a=attack: always(a), lambda c=control: always(c), 5)), said)
+
+    def test_the_writes_of_a_side_stand_at_different_places(self):
+        """Whatever else a turn sends, the residues by 2 and by 3 of each side's places cover every server."""
+        for seed in range(200):
+            rng, places = random.Random(seed), {True: [], False: []}
+            sender = _Counting()
+
+            async def turn(side, rng=rng, places=places, sender=sender):
+                await sender.take_place()
+                places[side].append((sender.sent + sender.reads) % 6)
+                sender.sent += 1
+                sender.reads += rng.randrange(4)
+                return side
+            with seeded(seed):
+                self.assertEqual(asyncio.run(decide(sender, lambda: turn(True), lambda: turn(False), 5)), "")
+            for side in places.values():
+                self.assertEqual(len(set(side)), 5)
+                self.assertEqual(({n % 2 for n in side}, {n % 3 for n in side}), ({0, 1}, {0, 1, 2}))
+
+
+class _Counting(PlacedSender):
+    """A sender that only counts."""
+    def __init__(self):
+        self.sent = self.reads = 0
+        self.exchange = HttpExchange(url="http://127.0.0.1/", method="GET")
+
+    async def request(self, request, session_ref=None, *, counted=True):
+        self.reads += 1
 
 
 class ClosingReadsTests(unittest.TestCase):

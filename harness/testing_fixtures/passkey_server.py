@@ -30,6 +30,7 @@ def passkeys(app: "SessionApp", method: str, path: str, data: dict[str, Any], se
         found = app.keys.pop(path.rpartition("/")[2], None)
         return (204, {}, "") if found else (404, JSON, "{}")
     if path in ("/passkeys/register/options", "/passkeys/login/options"):
+        session["login_for"] = str(data.get("username", ""))
         session["challenge"] = b64(app.rng.randbytes(32))
         if path == "/passkeys/register/options":
             return 200, JSON, json.dumps({"publicKey": {
@@ -54,7 +55,14 @@ def passkeys(app: "SessionApp", method: str, path: str, data: dict[str, Any], se
         return 201, JSON, '{"ok": true}'
     key, auth = app.keys.get(data.get("id", "")), unb64(sent["authenticatorData"])
     if key is None:
-        return _refused("unknown key")
+        # `trusts_name`: an unknown key signs in whoever was named; `trusts_anybody`: whoever asks is alice.
+        who = "alice" if app.has("trusts_anybody") else session.get("login_for") if app.has("trusts_name") else ""
+        if who not in app.passwords:
+            return _refused("unknown key")
+        sid = app.token()
+        app.sessions[sid] = {"user": who}
+        out["Set-Cookie"] = f"sid={sid}; Path=/; HttpOnly"
+        return 200, JSON, '{"ok": true}'
     challenge = session.pop("challenge", None)
     if client["challenge"] != challenge and not app.has("ignores_challenge"):
         return _refused("challenge")

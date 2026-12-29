@@ -9,10 +9,14 @@ specification leaves the answer to the server, and a counter that is always zero
 CWE-287 (Improper Authentication); the used challenge is CWE-294 (Authentication Bypass by Capture-replay).
 Without a captured registration and login by passkey nothing is sent.
 
-Confirmed when such a login gives the session of the account (session_owner.py), SESSIONS times, and the
-same request with a wrong signature gives none as often, in a secret random order. The sessions are then
-read READ_REPEATS times a side. A server that lets logins through by chance passes at most once in 64 a
-point; one whose pages answer by chance or by turns, once in 12,870.
+The worst case has a way of its own: the account's name with a key nobody registered, where the same with a
+made-up name gives no session. That needs an options request that carries a name; without one it is a lead.
+
+Confirmed when such a login gives the session of the account (session_owner.py) each time and its control (the
+same with a wrong signature) never, three to six times a side as the write ceiling allows, in a secret random
+order that never strictly alternates and at spread places among all requests (run_visitor.decide). The result
+says how often. At three a side a server that takes a wrong login now and then can be confirmed too, and is
+broken all the same. The sessions are then read READ_REPEATS times a side (by chance once in 12,870).
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from harness import private_sends
+from harness.access_shown import refusal
 from harness.models import Finding, HttpExchange
 from harness.run_context_scope import ScopePolicy
 from . import effects as fx
@@ -31,17 +36,19 @@ from .base import ValidationResult, artifact_id_of
 from .owned_login import OwnedLogin
 from .passkey_key import Passkey, b64, unb64
 from .probe_inputs import captured, json_object
-from .probe_leg import Sender, Stopped
-from .random_order import random_order
-from .run_visitor import SESSIONS, IdentityLeg, Visitor, end_sign, logins_at, plain_headers, reads_follow, where
-from .session_owner import MISSING, SessionOwner
+from .probe_leg import Stopped
+from .run_visitor import (
+    MOST_DECISIONS, IdentityLeg, PlacedSender, Visitor, decide, end_sign, logins_at, plain_headers, reads_follow, where)
+from .session_owner import MISSING, SessionOwner, subject
 
 _ELSEWHERE = "elsewhere.invalid"
 _OURS = frozenset({"id", "rawId", "clientDataJSON", "attestationObject", "authenticatorData", "signature"})
-_USER_FIELD = ("username", "user", "email", "login", "userName")
-SIGNATURE, CHALLENGE, ORIGIN, RP, VERIFICATION, FOREIGN, COUNTER, RIGHT = (
+USER_FIELDS = ("username", "user", "email", "login", "userName")
+SIGNATURE, CHALLENGE, ORIGIN, RP, VERIFICATION, FOREIGN, COUNTER, RIGHT, UNKNOWN, NOBODY = (
     "a wrong signature", "a challenge that was used before", "another origin", "another RP ID",
-    "no user verification, which the server asked for", "the credential id of another account", "a counter that goes back", "the right one")
+    "no user verification, which the server asked for", "the credential id of another account", "a counter that goes back", "the right one",
+    "the name of the account and a key nobody registered", "a made-up name and a key nobody registered")
+LEAST_PASSKEY = 3
 
 
 def _dicts(value: Any, depth: int = 0) -> Iterator[dict]:
@@ -126,9 +133,9 @@ class PasskeyValidator(IdentityLeg):
     cwe = "CWE-287"
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
-    # The examination: one account signs in and registers (3), seven logins of 2 requests. The proof, counted
-    # on its own as oauth_flow's is: the second account's 3, five logins, 2 removals. So at most 32 in a run.
-    least_writes = 3 + 2 * 7
+    # The examination: one account signs in and registers (3), eight logins of 2 requests. The proof, counted on
+    # its own as oauth_flow's is, has the ceiling's room: the second account's 5, the deciding logins, 2 removals.
+    least_writes = 3 + 2 * 8
 
     @classmethod
     def readiness(cls, q):
@@ -161,7 +168,7 @@ class PasskeyValidator(IdentityLeg):
 
 
 class _Check:
-    def __init__(self, leg: PasskeyValidator, flow: Flow, sender: Sender, keeper: private_sends.Keeper):
+    def __init__(self, leg: PasskeyValidator, flow: Flow, sender: PlacedSender, keeper: private_sends.Keeper):
         self.leg, self.flow, self.sender, self.keeper = leg, flow, sender, keeper
         self.people: list[Person] = []
         self.asks_verification = False
@@ -171,7 +178,7 @@ class _Check:
         """(the options object, every plain value of the answer) of one options request."""
         body, doc = options.request_body or None, json_object(options.request_body)
         if name and doc:
-            body = json.dumps({k: name if k in _USER_FIELD else v for k, v in doc.items()})
+            body = json.dumps({k: name if k in USER_FIELDS else v for k, v in doc.items()})
         method = (options.method or "GET").upper()
         out = await visitor.send(method, options.url, headers=plain_headers(options), body=body, counted=method != "GET")
         if why := end_sign(out):
@@ -212,18 +219,35 @@ class _Check:
     def _name(login: OwnedLogin) -> str:
         return str(login.fields.get(login.user_key) or "")
 
+    def _carries_name(self) -> bool:
+        """Whether the options request of a login says who wants to sign in."""
+        return any(k in USER_FIELDS for k in json_object(self.flow.login_options.request_body) or {})
+
+    async def _any_session(self, owner: SessionOwner, credential: dict[str, str]) -> bool:
+        """Whether this credential opens the account page for anybody at all."""
+        if owner.read is None:
+            return bool(subject(credential))
+        out = await owner._ask(owner.read, credential)
+        return not refusal(out.status, out.body or "")
+
     async def _login(self, way: str, me: Person, other: Person | None = None) -> Try:
         """One login by passkey in a new session that departs from the right one in `way`."""
         key, visitor = me.key, Visitor(self.sender, self.keeper)
         assert key is not None
         wanted = other if way == FOREIGN and other else me
-        found, fresh = await self._ask(visitor, self.flow.login_options, self._name(wanted.login))
+        if way in (UNKNOWN, NOBODY):
+            key = Passkey(key.rp_id, key.origin)
+        name = f"nobody-{secrets.token_hex(5)}" if way == NOBODY else self._name(wanted.login)
+        if "@" in self._name(wanted.login) and way == NOBODY:
+            name += "@example.invalid"
+        found, fresh = await self._ask(visitor, self.flow.login_options, name)
         self.asks_verification = self.asks_verification or found.get("userVerification") == "required"
         points: dict[str, dict[str, Any]] = {
             SIGNATURE: {"spoil": True}, ORIGIN: {"origin": f"https://{_ELSEWHERE}"}, RP: {"rp_id": _ELSEWHERE},
             VERIFICATION: {"verified": False}, COUNTER: {"counter": 1},
             FOREIGN: {"credential": other.key.id if other and other.key else b""}}
         challenge = self.used if way == CHALLENGE else found["challenge"]
+        await self.sender.take_place()
         out = await self._post(visitor, self.flow.login, self.flow.login_options, key.sign(challenge, **points.get(way, {})), fresh)
         if way == RIGHT:
             self.used = challenge
@@ -233,6 +257,8 @@ class _Check:
         credential = visitor.credential(self.flow.login.url)
 
         async def works() -> bool:
+            if way == NOBODY:           # whoever it is: nobody has that name
+                return bool(credential) and await self._any_session(wanted.owner, credential)
             return bool(credential) and await wanted.owner.same(credential) is True
         return Try(way, await works(), out, works)
 
@@ -243,7 +269,7 @@ class _Check:
         right = await self._login(RIGHT, me)
         if not right.worked:
             return leg._not_tested("the login with the key the test registered gave no session of the account")
-        ways = [SIGNATURE, CHALLENGE, ORIGIN, RP, *([VERIFICATION] if self.asks_verification else [])]
+        ways = [UNKNOWN, SIGNATURE, CHALLENGE, ORIGIN, RP, *([VERIFICATION] if self.asks_verification else [])]
         tries = {way: await self._login(way, me) for way in ways}
         back = await self._login(COUNTER, me)
         note = " OBSERVATION: a signature counter that goes back is accepted." if back.worked else ""
@@ -257,18 +283,22 @@ class _Check:
             result.summary += note
             return result
         way = took[0]
-        # What a server that takes any signature still has to refuse is a key nobody registered.
-        stranger = Person(me.login, me.owner, me.visitor, Passkey(me.key.rp_id, me.key.origin)) if me.key else me
-        refused = await self._login(RIGHT, stranger) if way == SIGNATURE else tries[SIGNATURE]
-        if refused.worked:
-            return leg._lead(f"{at} gives a session for a key nobody registered: it may sign in without any passkey")
-        attacks, controls = [tries[way]], [refused]
-        for attacking in random_order(SESSIONS - 1):
-            one = (await self._login(way, me, other) if attacking else await self._login(RIGHT, stranger) if way == SIGNATURE
-                   else await self._login(SIGNATURE, me))
-            if one.worked is not attacking:
-                return leg._lead(f"{at} took {way} once, not every time")
-            (attacks if attacking else controls).append(one)
+        if way == UNKNOWN and not self._carries_name():
+            return leg._lead(f"{at} gives a session for a key nobody registered; the options request carries no name, so it cannot "
+                             "be told whose session it hands out, or whether it signs in without any passkey")
+        control = NOBODY if way == UNKNOWN else UNKNOWN if way == SIGNATURE else SIGNATURE
+        attacks: list[Try] = []
+        controls: list[Try] = []
+
+        async def send(which: str, into: list[Try]) -> bool:
+            into.append(await self._login(which, me, other))
+            return into[-1].worked
+        room = leg.run_context.gate.mutating_headroom(key, leg.name)[0] - len(self.people)      # each key is removed again
+        repeats = min(MOST_DECISIONS, room // 4)
+        if repeats < LEAST_PASSKEY:
+            return leg._lead(f"{at} took {way} once; the write ceiling leaves no room to repeat it")
+        if wrong := await decide(self.sender, lambda: send(way, attacks), lambda: send(control, controls), repeats):
+            return leg._lead(f"{at} took {way}, but not every time" if wrong == "attack" else f"{at} gives a session for {control} as well")
 
         def not_in(one: Try) -> Callable[[], Awaitable[bool]]:
             async def ask() -> bool:
@@ -278,12 +308,11 @@ class _Check:
             return leg._lead(f"the sessions {at} gave for {way} did not answer as the account every time")
         cwe = "CWE-294" if way == CHALLENGE else leg.cwe
         more = f" It also took: {'; '.join(took[1:])}." if took[1:] else ""
-        control = "a key nobody registered" if way == SIGNATURE else "a wrong signature"
         return leg._result(
             "confirmed", f"Passkey not checked: {at} signs in with {way} ({cwe})", confidence=0.9,
-            raw={"cwe": cwe, "took": took, "counter_goes_back": back.worked},
-            evidence=f"A key the test made was registered by {me.login.label}. {SESSIONS} logins with {way} each gave the account's "
-                     f"session; as many with {control} gave none (8 reads a side, in a random order).{more}{note}"
+            raw={"cwe": cwe, "repeats": repeats, "took": took, "counter_goes_back": back.worked},
+            evidence=f"A key the test made was registered by {me.login.label}. Logins with {way} gave the "
+                     f"account's session {repeats} of {repeats} times, logins with {control} 0 of {repeats} (then 8 reads a side, in a random order).{more}{note}"
         ).with_artifacts(baseline=artifact_id_of(right.out), attack=artifact_id_of(attacks[0].out),
                          controls=(artifact_id_of(controls[0].out),))
 

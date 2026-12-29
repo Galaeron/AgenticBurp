@@ -5,7 +5,7 @@ import random
 import unittest
 import uuid
 
-from harness.test_session_identity import Base, stored
+from harness.test_session_identity import LUCK, Base, seeded, stored
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.session_app import SessionApp, capture, run_leg
 from harness.validators import id_kinds
@@ -165,9 +165,15 @@ class CaptchaTests(Base, unittest.TestCase):
             self.assertIn("Nothing observed", self.ask(held, where)[0].summary)
             self.assertIn("at this moment", self.ask(held, where, "captcha_after_failures")[0].summary)
 
-    def test_an_application_that_decides_by_chance(self):
-        got = [self.ask(self.login, "captcha_login", "captcha_by_chance", seed=n)[0].confirmed for n in range(20)]
-        self.assertLessEqual(sum(got), 2)      # once in 42 a case: more than two in twenty is once in 700
+    def test_an_application_that_lets_a_write_through_by_luck(self):
+        for held, where in ((self.login, "captcha_login"), (self.note, "captcha_note")):
+            for word in LUCK:
+                confirmed = 0
+                for seed in range(300):
+                    app = SessionApp(where, f"luck_{word}", seed=seed)
+                    with seeded(seed):
+                        confirmed += run_leg(app, CaptchaBypassValidator, held, extra={"captcha": "real-1"}, in_process=True).confirmed
+                self.assertLessEqual(confirmed, 1 if word == "chance" else 0, (where, word))
 
 
 class PasskeyTests(Base, unittest.TestCase):
@@ -202,7 +208,26 @@ class PasskeyTests(Base, unittest.TestCase):
                 self.assertIn("CWE-294" if word == "ignores_challenge" else "CWE-287", result.summary)
                 self.assertEqual(app.keys, {}, "a key of the test is still registered")
                 self.assertNoSecret(app, result)
-                self.assertLessEqual(sum(m != "GET" for m, _ in app.log), 32)
+                self.assertLessEqual(sum(m != "GET" for m, _ in app.log), 40)
+                self.assertRegex(result.evidence, r"([3-6]) of \1 times.* 0 of \1 ")
+
+    def test_a_key_nobody_registered(self):
+        result, app = self.ask("trusts_name")
+        self.assertConfirmed(result)
+        self.assertIn("a key nobody registered", result.summary)
+        self.assertNoSecret(app, result)
+        self.assertEqual(app.keys, {})
+        result, _ = self.ask("trusts_anybody")          # the made-up name gives a session as well
+        self.assertEqual((result.status, "a made-up name" in result.summary), ("not_confirmed", True), result.summary)
+
+    def test_a_key_nobody_registered_without_a_name_is_a_lead(self):
+        def nameless(app):
+            found = self.held(app)
+            found[1].request_body = "{}"
+            return found
+        result, _ = self.ask("trusts_anybody", held=nameless)
+        self.assertEqual(result.status, "not_confirmed")
+        self.assertIn("carries no name", result.summary)
 
     def test_a_server_that_checks_everything(self):
         self.assertIn("Nothing observed", self.ask()[0].summary)

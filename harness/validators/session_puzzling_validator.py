@@ -10,9 +10,10 @@ check that the steps between them, the login among them, were done. CWE-287 name
 Confirmed when that session is shown what the account's own login is shown (session_owner.py) while two
 controls are not: a new session without the step, and one whose step named nobody. The second one tells a
 page that repeats the typed name from the account's page: with both names cut out they look the same.
-Three sessions a side, READ_REPEATS reads a side in a secret random order: an application that answers by
-chance or by turns when it is read passes at most once in 12,870. One that signs a session in by chance when the step
-is sent, whatever name it holds, passes at most once in 64: writes are held to three a side.
+MOST_DECISIONS new sessions a side send the step, with the account's name and with nobody's, in a secret random order that
+never strictly alternates and at spread places among all requests (run_visitor.decide): an application that signs
+a session in by chance, whatever name the step holds, passes at most once in 4,096, and one that does so by turns of
+two or three never. Those sessions are then read READ_REPEATS times a side: by chance or by turns once in 12,870.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass
+from functools import partial
 from urllib.parse import urlencode, urlsplit
 
 from harness import private_sends
@@ -32,9 +34,9 @@ from .base import ValidationResult, artifact_id_of
 from .oauth_walk import forms_of
 from .owned_login import OwnedLogin, _fields
 from .probe_inputs import captured
-from .probe_leg import Sender, Stopped
+from .probe_leg import Stopped
 from .run_visitor import (
-    SESSIONS, IdentityLeg, Visitor, end_sign, logins_at, plain_headers, reads_follow, where)
+    MOST_DECISIONS, IdentityLeg, PlacedSender, Visitor, decide, end_sign, logins_at, plain_headers, reads_follow, where)
 from .session_owner import MISSING, SessionOwner, _Read, _view
 
 _FIRST_STEP = re.compile(r"forgot|reset|recover|lost|regist|sign[-_]?up|join|enrol|step|wizard|begin|start|check", re.I)
@@ -88,8 +90,8 @@ class SessionPuzzlingValidator(IdentityLeg):
     cwe = "CWE-841"
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
-    # The account's own login, the step SESSIONS times with its name and as often with nobody's.
-    least_writes = 1 + 2 * SESSIONS
+    # The account's own login, one step of each kind to look, and the deciding ones.
+    least_writes = 1 + 2 + 2 * MOST_DECISIONS
 
     @classmethod
     def readiness(cls, q):
@@ -118,7 +120,7 @@ class SessionPuzzlingValidator(IdentityLeg):
 
 
 class _Walk:
-    def __init__(self, leg: SessionPuzzlingValidator, sender: Sender, keeper: private_sends.Keeper, step: Step):
+    def __init__(self, leg: SessionPuzzlingValidator, sender: PlacedSender, keeper: private_sends.Keeper, step: Step):
         self.leg, self.sender, self.keeper, self.step = leg, sender, keeper, step
         self.owner = SessionOwner(sender, step.login)
         self.names: tuple[str, ...] = ()
@@ -131,6 +133,7 @@ class _Walk:
             return visitor
         fresh = {n: v for form in forms_of(page.body or "") for n, v, _, _ in form.fields
                  if _TOKEN_FIELD.search(n) and n in self.step.fields}
+        await self.sender.take_place()
         out = await visitor.send("POST", exchange.url, headers=plain_headers(exchange), body=self.step.body(name, fresh))
         if why := end_sign(out):
             raise Stopped(why)
@@ -183,8 +186,16 @@ class _Walk:
             if await self._same(other, page, right):
                 return leg._lead(f"{urlsplit(page.url).path} shows whatever name the step typed, and nothing else of the account")
             control = self.last
-            attacks = [named] + [await self._new(name) for _ in range(SESSIONS - 1)]
-            others = [other] + [await self._new(nobody) for _ in range(SESSIONS - 1)]
+            attacks: list[Visitor] = []
+            others: list[Visitor] = []
+
+            async def step_with(who: str, into: list[Visitor], page=page, right=right) -> bool:
+                into.append(await self._new(who))
+                return await self._same(into[-1], page, right)
+            wrong = await decide(self.sender, partial(step_with, name, attacks), partial(step_with, nobody, others), MOST_DECISIONS)
+            if wrong:
+                return leg._lead("a session that sent the step was shown the account's page, but not every time" if wrong == "attack"
+                                 else "a session whose step named nobody was shown the account's page as well")
             controls = [*others, plain, await self._new()]
 
             def one(visitor: Visitor, wanted: bool, page=page, right=right):
@@ -198,7 +209,7 @@ class _Walk:
                 "confirmed", f"Session puzzling: after {where(step.exchange)} with an account's name, a session that never "
                 f"logged in is shown that account's {path} ({leg.cwe})", confidence=0.9,
                 raw={"step": where(step.exchange), "page": path, "field": step.key, "requests": self.sender.sent + self.sender.reads},
-                evidence=(f"{SESSIONS} new sessions sent {where(step.exchange)} with the name of {step.login.label} in {step.key!r} and "
+                evidence=(f"{MOST_DECISIONS} new sessions sent {where(step.exchange)} with the name of {step.login.label} in {step.key!r} and "
                           f"no password; GET {path} then answered as after that account's login, each of 8 times. Sessions without "
                           f"the step, and sessions whose step named nobody, never got that answer (8 reads, in a random order).")
             ).with_artifacts(baseline=artifact_id_of(baseline), attack=artifact_id_of(attack), controls=(artifact_id_of(control),))
