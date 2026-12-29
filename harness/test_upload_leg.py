@@ -131,6 +131,18 @@ class TheWayBack(unittest.TestCase):
         self.assertEqual(_deletes(world), [])
         self.assertTrue(result.summary.startswith("LEFT CHANGED: http://127.0.0.1:9/site/up/there. "), result.summary)
 
+    def test_a_file_whose_search_was_cut_short_is_judged_by_its_own_address(self):
+        """The address of the DELETE answers 404 whether the file is there or not."""
+        async def steps(up: Any) -> None:
+            stored = await up.put("probe-a.txt", b"text", "text/plain")
+            if searched:
+                assert not await up.find(stored, lambda got: False)
+        for searched in (False, True):
+            for words, there in (("", False), ("no_delete", True)):
+                result, world = _go(steps, words)
+                self.assertEqual((bool(world.own_files()), "http://127.0.0.1:9/site/up/probe-a.txt" in result.summary),
+                                 (there, there), result.summary)
+
     def test_a_check_may_say_itself_how_a_removal_shows(self):
         async def steps(up: Any) -> None:
             async def gone() -> bool:

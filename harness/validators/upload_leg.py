@@ -104,6 +104,8 @@ class Stored:
     got: Any = None         # the read that found it
     gone: Callable[[], Awaitable[bool]] | None = None       # shows that it is gone, where a read of its address cannot
     shared: bool = False    # its id or address is also another object's, so no DELETE may name it
+    maybe: str = ""         # an address the check itself expects it at
+    sought: bool = False    # every place it may be served from was read, and none served it
 
     @property
     def mark(self) -> str:
@@ -202,6 +204,7 @@ class Uploads:
         """Where the file may be served, on this run's hosts; the kind of place that held the last one first."""
         url, body = self.exchange.url, (stored.out.body or "").replace("\\/", "/")
         named = [urljoin(url, word) for word in _NAMED.findall(body) if stored.mark in word and "/" in word]
+        named += [stored.maybe] if stored.maybe else []
         named += _serving_candidates(stored.out.to_httpx_response("POST", url), url, stored.name)
         if location := header(stored.out, "location"):
             named.append(urljoin(url, location))
@@ -228,7 +231,25 @@ class Uploads:
                 if url != places[0]:
                     self._place = places.index(url)
                 return True
+        stored.sought = True
         return False
+
+    async def _seek(self, stored: Stored) -> None:
+        """A file nobody looked for, or whose search was cut short, is looked for before its removal is judged."""
+        if stored.url or stored.sought or stored.gone is not None:
+            return
+        try:
+            await self.find(stored, lambda got: bytes_of(got) == stored.data or stored.mark in unquote(got.final_url or ""))
+        except Stopped:
+            pass
+
+    def _told(self, stored: Stored) -> str:
+        """How a file that stayed is named."""
+        if stored.url:
+            return stored.url
+        maybe = next(iter(self.places(stored)), "")
+        return (f"{stored.name} (uploaded to {_path(self.exchange.url)}, its address is not known"
+                f"{maybe and f'; perhaps {maybe}'})")
 
     def _address(self, stored: Stored) -> str:
         """What the captured DELETE is asked for this file; "" when it cannot be said for certain."""
@@ -257,22 +278,26 @@ class Uploads:
 
     async def remove(self, stored: Stored) -> bool:
         """Take one file away and read that it is gone; else its address is noted. A file no DELETE reaches may have gone with
-        another one, or the application took it away itself: a read of the address that served it says so."""
+        another one, or the application took it away itself: a read of the address that served it says so. One that no place
+        served is gone when its DELETE was accepted and the address of the DELETE answers no more."""
         self.kept = [s for s in self.kept if s is not stored]
+        await self._seek(stored)
         twins = [s for s in self.kept if s.id and s.id == stored.id or s.url and s.url == stored.url]
         for s in (stored, *twins):
             s.shared = s.shared or bool(twins) or bool(s.url) and _place(s.url) in self._taken
+        judged = bool(stored.url) or stored.gone is not None
         try:
             if url := self._address(stored):
                 assert self.shape is not None
-                await self.sender.request(TypedRequest("DELETE", url, headers=plain_headers(self.shape), restore_ref=stored.name),
-                                          self.sender.session_ref, counted=False, cleanup=True)
-            if (url or stored.url) and await self._is_gone(stored, stored.url or url):
+                out = await self.sender.request(TypedRequest("DELETE", url, headers=plain_headers(self.shape), restore_ref=stored.name),
+                                                self.sender.session_ref, counted=False, cleanup=True)
+                judged = judged or stored.sought and out.status < 400
+            if judged and (url or stored.url) and await self._is_gone(stored, stored.url or url):
                 self._given.discard(unquote(url.rpartition("/")[2]))     # free again: an application may give it to the next file
                 return True
         except Stopped:
             pass
-        self.left.append(stored.url or f"{stored.name} (uploaded to {_path(self.exchange.url)}, its address is not known)")
+        self.left.append(self._told(stored))
         return False
 
     async def clear(self) -> None:
