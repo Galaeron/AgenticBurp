@@ -267,7 +267,7 @@ class RateLimitImpactTests(unittest.TestCase):
         login = SimpleNamespace(method="POST", url="http://127.0.0.1/login", label="eval-user-1",
                                 credential_headers=lambda *_a: {"Authorization": "Bearer t"})
 
-        async def send(_login, password):
+        async def send(_login, password, _case_ref=""):
             return (_answer(200, '{"token":"t"}') if password is None else wrong_answer), ""
         with patch.object(leg, "_send_login", AsyncMock(side_effect=send)):
             return asyncio.run(leg._failed_login_burst(login))

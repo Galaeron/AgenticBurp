@@ -562,7 +562,7 @@ class SendTests(Served):
             seen.append(origin_quiet._in_flight[origin])
         prepared = [SimpleNamespace(prepared=(TypedRequest("POST", url), None))]
         race = SimpleNamespace(exchange=SimpleNamespace(url=url), n=2, method="POST", headers={}, content="",
-                               unanswered=[], refusals=[])
+                               unanswered=[], refusals=[], case_ref="")
         factory = ValidatorFactory(None)
 
         async def go():

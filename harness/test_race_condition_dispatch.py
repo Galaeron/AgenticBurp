@@ -60,7 +60,7 @@ class _RecordingExecutor:
         self.all_in = asyncio.Event()
         self.calls = 0
 
-    async def execute(self, req, capability, session_ref=None):
+    async def execute(self, req, capability, session_ref=None, case_ref=""):
         self.log.append("execute")
         self.calls += 1
         self.in_flight += 1

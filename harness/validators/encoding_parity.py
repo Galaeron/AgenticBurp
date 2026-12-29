@@ -426,8 +426,8 @@ async def retry_state(v, client, run) -> Retry:
     per_kind = (1 + len(cand.tampers)) * (1 if on_item else 2)
     used = sum(1 + (1 if o.created else 0) for o in [ctl] + tries) + (1 if on_item else 0)
     captured_sig = signature(fields, ctl.obj, _same)
-    # No explicit ceiling entry -> the built-in retry default on top of the captured writes.
-    explicit = v.name in (getattr(getattr(gate, "config", None), "mutating_ceiling_by_check", None) or {})
+    # No ceiling entry of the operator's own -> the built-in retry default on top of the captured writes.
+    explicit = gate.config.own_ceiling(v.name)
     default_ceiling = used + PARITY_RETRY_DEFAULT_WRITES
     for k in kinds:
         ceiling, short = _left_for(retry, v, run, k, used, per_kind)
