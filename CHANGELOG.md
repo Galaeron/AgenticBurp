@@ -49,6 +49,11 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   that gets what the right type is refused, and for a login only when the session is shown to be that account's.
 - `validators.repeated_parameters` (off): a value that is refused alone and given beside an allowed one of the same name.
 - Two speed tests counted seconds and failed on a slow build machine with unchanged code; they now measure that machine first.
+- `validators.client_injection` (off): opens captured pages in the headless browser and looks for templates the page's own library
+  computes, a prototype polluted from the address, an element that takes the place of a script's variable, and forms, frames or
+  styles let through where scripts are not. Page loads only; nothing is submitted. A proof takes 16 loads, so the default of 20 covers
+  about one finding in a run (`max_pages`, at most 100). New classes `client_template_injection`, `client_prototype_pollution`,
+  `dom_clobbering`, `html_injection`.
 
 ### Excluded paths and the time window hold for every sender
 

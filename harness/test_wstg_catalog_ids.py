@@ -131,6 +131,10 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
     # browser-messages-20261228: messages from another window, proven in the browser (CWE-346).
     "WSTG-CLNT-11": ("Web Messaging", "web_messaging", "browser_messages"),
+    # client-injection-20261228: injection without script of ours, proven in the browser.
+    "WSTG-CLNT-03": ("HTML Injection", "html_injection", "client_injection"),
+    "WSTG-CLNT-15": ("Client-side Template Injection", "client_template_injection", "client_injection"),
+    "WSTG-CLNT-16": ("DOM Clobbering", "dom_clobbering", "client_injection"),
     # P15: a value that is refused alone and gets through beside an allowed one (CWE-235).
     "WSTG-INJT-04": ("HTTP Parameter Pollution", "repeated_parameter", "repeated_parameters"),
 }
@@ -194,6 +198,7 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-BUSL-LOCK-01": ("lost_update", "optimistic_lock"),
     "AV-CLNT-PATH-01": ("client_request_path", "browser_messages"),
     "AV-CLNT-REDIRECT-01": ("open_redirect", "browser_messages"),
+    "AV-CLNT-PROTO-01": ("client_prototype_pollution", "client_injection"),
 }
 
 
@@ -437,7 +442,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 104)
+        self.assertEqual(rep["totals"]["requirements"], 108)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

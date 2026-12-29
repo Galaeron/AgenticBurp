@@ -162,6 +162,16 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # that a link makes send a write the user never asked for, with the user's credentials.
     "web_messaging": CweRef(346, "Origin Validation Error", _A07),
     "client_request_path": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
+    # client_injection. Clobbering has no number of its own: 79 is what published advisories for it
+    # carry, and what is wrong is the same (markup of a stranger is put into the page).
+    "client_template_injection": CweRef(1336, "Improper Neutralization of Special Elements Used in a "
+                                              "Template Engine", _A03),
+    "client_prototype_pollution": CweRef(1321, "Improperly Controlled Modification of Object Prototype "
+                                               "Attributes ('Prototype Pollution')", _A08),
+    "dom_clobbering": CweRef(79, "Improper Neutralization of Input During Web Page Generation "
+                                 "('Cross-site Scripting')", _A03),
+    "html_injection": CweRef(80, "Improper Neutralization of Script-Related HTML Tags in a Web Page "
+                                 "(Basic XSS)", _A03),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

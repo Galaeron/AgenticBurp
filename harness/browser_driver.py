@@ -647,7 +647,7 @@ class PlaywrightDriver:
                          cancel=None, gate: "SafetyGate | None" = None,
                          budget: "RequestBudget | None" = None, run_context=None,
                          page_seconds: float = 15.0, wait_ms: int = 1200):
-        """A browser for validators.browser_messages: yields a PageProbe, whose contexts load one
+        """A browser for browser_messages and client_injection: yields a PageProbe, whose contexts load one
         page at a time behind the SAME identity router as `visit`, with the probe's own refusals in
         front of it (browser_driver_probe). `headers` decides the launch only; each context names
         its identity. Raises ImportError without Playwright, BrowserNotUsed as `visit` reports it."""

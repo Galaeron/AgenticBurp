@@ -24,15 +24,13 @@ page at a time, 15 s each, 12 messages per load. What was left out is said in th
 """
 from __future__ import annotations
 
-import asyncio
 import re
 import secrets
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from harness import destructive_urls, global_throttle, guardrails, scope_lock
+from harness import destructive_urls, global_throttle, guardrails, scope_lock  # noqa: F401
 from harness.categories import finding_class
 from harness.models import Finding, HttpExchange
 from harness.security import is_identity_credential_header
@@ -43,13 +41,15 @@ from . import message_shapes as ms
 from .base import ValidationResult, Validator, class_key
 from .browser_proof import name_page_proof
 from .dom_xss_validator import _challenge, _dialog_messages
+from .page_loads import (  # noqa: F401
+    LOADS_PER_PART, Attempt as _Attempt, NotLoaded as _NotLoaded, OutOfPages as _OutOfPages,
+    RunPages as _RunPages, origin_text as _origin_text, run_pages as _run_pages)
 from .random_order import follows
 from .readiness import Refusal
 from .route_candidates import renders_script
 
 MESSAGING, REQUEST_PATH, REDIRECT, DOM_XSS = (
     "web_messaging", "client_request_path", "open_redirect", "dom_xss")
-LOADS_PER_PART = 6
 # Loads with and as many without the login behind "this is the user's data": a value that does not
 # depend on the login passes at most once in C(12, 6) = 924 tries.
 ANSWER_REPEATS = 6
@@ -58,25 +58,6 @@ PAGE_SECONDS = 15.0
 _READS = frozenset({"GET", "HEAD", "OPTIONS"})
 _WHAT = {MESSAGING: "message handlers", REQUEST_PATH: "address parts in the page's own requests",
          REDIRECT: "navigation by the page's script"}
-
-
-class _OutOfPages(Exception):
-    """A limit on page loads is reached."""
-
-
-@dataclass
-class _RunPages:
-    """The page loads of one run, shared by every dispatch in it."""
-    left: int
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    tried: set[tuple] = field(default_factory=set)
-
-
-def _run_pages(run, limit: int) -> _RunPages:
-    pages = getattr(run, "_browser_messages_pages", None)
-    if pages is None:
-        pages = run._browser_messages_pages = _RunPages(limit)
-    return pages
 
 
 def _script(a: int, b: int) -> str:
@@ -108,50 +89,6 @@ class _Marker:
 
 def _word() -> str:
     return "agb" + secrets.token_hex(6)
-
-
-@dataclass
-class _Attempt:
-    """One part on one page: the browser, the loads left, and what was seen."""
-    probe: Any
-    exchange: HttpExchange
-    pages: _RunPages
-    run: Any
-    origin: str
-    left: int = LOADS_PER_PART
-    sender: str = ""        # the address our page sends from; "" is the loopback port's
-    notes: list[str] = field(default_factory=list)
-
-    @property
-    def headers(self) -> dict:
-        return dict(self.exchange.request_headers or {})
-
-    async def _take(self) -> None:
-        if self.left < 1:
-            raise _OutOfPages(f"{LOADS_PER_PART} page loads per part")
-        if self.pages.left < 1:
-            raise _OutOfPages("the page loads of this run")
-        self.left -= 1
-        self.pages.left -= 1
-        await global_throttle.acquire(self.run)
-
-    async def load(self, context, url: str, **kw):
-        await self._take()
-        return _checked(await context.load(url, **kw))
-
-    async def message(self, context, messages: list):
-        await self._take()
-        return _checked(await context.message(self.exchange.url, messages, sender=self.sender))
-
-
-class _NotLoaded(Exception):
-    """The page did not load, so this step shows nothing either way."""
-
-
-def _checked(obs):
-    if not obs.loaded:
-        raise _NotLoaded(obs.load_error or "; ".join(obs.blocked_requests[:2]) or "the page was not requested")
-    return obs
 
 
 class BrowserMessagesValidator(Validator):
@@ -214,7 +151,7 @@ class BrowserMessagesValidator(Validator):
         if driver is None or not hasattr(driver, "page_probe"):
             return self._skipped(part, "no headless browser: " + browser_driver.available(self.cdp_endpoint)[1])
         run = self.run_context
-        pages = _run_pages(run, self.max_pages)
+        pages = _run_pages(run, self.name, self.max_pages)
         split = urlsplit(exchange.url)
         names = tuple((p.kind, p.name) for p in ap.parts_of(exchange.url) if p.kind != ap.SEGMENT)
         key = (part, split.netloc, split.path, names)
@@ -528,15 +465,6 @@ def _senders(s: _Attempt, origin_check: str) -> list[str]:
 def browser_driver_not_used() -> type[Exception]:
     from harness import browser_driver
     return browser_driver.BrowserNotUsed
-
-
-def _origin_text(split) -> str:
-    """The origin as a page's `self.origin` spells it: no default port."""
-    port = split.port
-    default = {"http": 80, "https": 443}.get(split.scheme)
-    host = (split.hostname or "").lower()
-    host = f"[{host}]" if ":" in host else host
-    return f"{split.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
 def _own(obs, s: _Attempt) -> list:

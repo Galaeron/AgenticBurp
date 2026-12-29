@@ -87,7 +87,7 @@ The validators are registered in `ValidatorRegistry.__init__()`, each togglable.
 - **Multi-request:** sequence, auth_sequence, stored_xss, file_upload, reset_token
 - **Finished flows:** oauth_flow (OAuth codes redeemed the wrong way, with accounts the run owns; switched on by `validators.oauth.complete_flows`, default OFF)
 - **One input read two ways:** type_confusion (a JSON value of another type), repeated_parameters (one name sent twice); both default OFF
-- **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint), browser_messages (messages from other windows, moved requests, redirects by script; default OFF)
+- **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint), browser_messages (messages from other windows, moved requests, redirects by script; default OFF), client_injection (templates, prototypes, clobbered names, markup without script; default OFF)
 - **Cross-identity:** cross_identity (Autorize-style, default OFF, opt-in)
 
 Mutating validators are gated by `safety_gate.py` -- hard ceilings on burst size and allowed methods that config cannot raise.
