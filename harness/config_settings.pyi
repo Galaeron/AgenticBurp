@@ -457,6 +457,12 @@ class SessionProbe(BaseModel):
     expect_status: int | list[int] | None
 
 
+class StatedCookie(BaseModel):
+    same_site: str
+    secure: bool
+    partitioned: bool
+
+
 class StoreSettings(BaseModel):
     evidence_retention_days: int | float
     engagement_retention_days: int | float
@@ -601,6 +607,7 @@ class ValidatorsBrowserIsolationSettings(BaseModel):
     max_pages: int
     page_timeout: int | float
     wait_ms: int
+    stated_cookies: dict[str, dict[str, StatedCookie]]
 
 
 class ValidatorsBrowserMessagesSettings(BaseModel):

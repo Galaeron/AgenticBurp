@@ -475,6 +475,22 @@ signed in; a frame or a script tag is signed in with `SameSite=None; Secure` alo
 seen a `Set-Cookie` for the login: in the capture, in an answer of this run (a declared login gives one) or in the
 page's own answer. Without one, and for a login in a header, the result is "not tested" with that reason.
 
+For a site whose `Set-Cookie` no run sees (a single sign-on, a login by hand), you can state how the login cookie is set; the
+browser's developer tools show it. Only names and attributes, never a value:
+
+```yaml
+validators:
+  browser_isolation:
+    enabled: true
+    stated_cookies:
+      "https://shop.example":                 # scheme, host and port, no path
+        session: {same_site: "None", secure: true}      # "Strict", "Lax", "None", or "" when the site does not say it
+```
+
+`secure` and `partitioned` are false unless stated; a combination no browser keeps is refused when the configuration is read. What a
+run saw always wins: where it differs, the statement is not used and the result says so. What rests on the statement is a lead, never
+confirmed, and a page that shows nothing is then "not decided", not a pass.
+
 Each proof takes 8 loads with and 8 without the login, in random order, each in a fresh browser context, and the
 address must answer on its own site as it did when it was captured. At most 6 loads to examine an address and 18
 for a proof; `max_pages` (40, at most 100) counts them for the run and covers about two findings. It counts

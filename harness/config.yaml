@@ -1679,11 +1679,17 @@ validators:
   # browser. At most 6 loads to examine an address and 18 more to prove a hit. max_pages: the loads
   # of a run (at most 100), counted apart from the other browser checks. page_timeout: 15 s is also the most it
   # accepts. wait_ms: how long a page may work. Off by default.
+  # stated_cookies: how a site sets its login cookie, for a site whose Set-Cookie no run sees (a single sign-on). Per
+  # origin and cookie name, never a value: {"https://shop.example": {session: {same_site: "None", secure: true}}}.
+  # same_site ("Strict", "Lax", "None", or "" when the site does not say it) is needed; secure and partitioned are false
+  # unless stated. What a run saw always wins. A result that rests on a statement is a lead or "not decided", never
+  # confirmed and never a pass.
   browser_isolation:
     enabled: false
     max_pages: 40
     page_timeout: 15.0
     wait_ms: 800
+    stated_cookies: {}
   # What a page keeps in the browser, and whether its script policy holds, shown in a real browser whose
   # only way out is a port of the harness: its cache, its stores and its service workers work, and every request
   # they make still passes scope, gate and budget. Needs active_enabled and a local browser (not one over CDP).

@@ -49,6 +49,7 @@ from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Str
                       ValidationError, create_model)
 
 from harness import config_names, config_yaml
+from harness.stated_cookies import StatedCookies
 
 log = logging.getLogger("harness.config_model")
 
@@ -142,6 +143,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.execution_proof.repeats": Annotated[StrictInt, Field(ge=3, le=8)],
     "validators.execution_proof.wait_seconds": Annotated[StrictInt | StrictFloat, Field(ge=1, le=30)],
     "validators.write_integrity.restore_routes": list[StrictStr],
+    "validators.browser_isolation.stated_cookies": StatedCookies,
     "validators.business_flow.read_backs": list[StrictStr],
     "validators.business_flow.mfa_status_reads": list[StrictStr],
 }
