@@ -110,9 +110,14 @@ class BrowserTargetPolicyTests(unittest.TestCase):
 
     def test_control_without_the_exclusion_every_one_of_them_arrives(self):
         paths = self._load("visit", "/")
-        self.assertLessEqual({"/private/image", "/private/frame", "/private/hop",
-                              "/private/fetch", "/private/prefetch"}, set(paths))
+        self.assertLessEqual({"/private/image", "/private/frame", "/private/hop", "/private/fetch"}, set(paths))
         self.assertIn("/private/navigation", self._load("visit", "/navigate"))
+
+    def test_control_only_a_browser_with_a_network_sends_the_prefetch(self):
+        """No route sees a prefetch: the browser sends it itself, or, without a network of its own, nobody does."""
+        self.assertNotIn("/private/prefetch", self._load("visit", "/"))
+        with patch("harness.browser_driver.routed_context_options", return_value={"service_workers": "block"}):
+            self.assertIn("/private/prefetch", self._load("visit", "/"))
 
     def test_an_excluded_host_a_closed_window_and_captured_only_send_nothing(self):
         for name, config in REFUSING.items():
