@@ -16,7 +16,8 @@
 
 ## Next (exact)
 1. Verify P17, P18 and P19 per CONTRACT.md. The owner approved round 6 (these three) for `main` once its own Windows run passes.
-   As slots get free (3 sessions at most): R7 (small repairs, briefed by message), P20, P21 (briefs in `.test-work`), then P18b. P23 waits for D6.
+   The rest is grouped (PLAN.md, "From 2026-12-29"): 36 batches in 13 groups, rounds 7 to 11, 3 sessions at most. Round 7: small repairs with
+   P20 and P14; P21 with P22; P18b with P27. P22, P23, P27, P34, P37, P40 and P41 to P44 wait for the owner's decisions D1 and D3 to D8.
 2. Owner, to upgrade: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.

@@ -168,20 +168,30 @@ At most three implementers at once. `R2` to `R5` are the remaining groups of the
 | 6 | P12 |
 | 7 | P13, P15, P16 |
 | 8 | P17, P18 (framing, XSSI, XS-Leaks), P19; then P18b (storage secrets, CSP bypass, service worker, browser cache) |
-| 9 | P20, P21, P23 |
-| 10 | P14, P22, P24 |
-| 11 | P25, P26, P27 |
-| 12 | P28, P31, P33 |
-| 13 | P29, P30, P34 |
-| 14 | P35, P38, P45 |
-| 15 | P32, P36, P37 |
-| 16 | P39, P40, P41 |
-| 17 | P42, P43, P44 |
-| 18 | P46, P47, P48 |
-| 19 | P49, P50, P51 |
-| 20 | P52, P53 |
 
-Checkpoint 1 follows wave 6; checkpoint 2 follows wave 11.
+From 2026-12-29 the owner asked for larger steps. One session now builds a group of related batches, part by part; one full suite,
+one verification, one Windows run and one merge per round.
+
+| Round | Group | Batches |
+|---|---|---|
+| 7 | Mail and exports (small repairs first) | P20, P14 |
+| 7 | Sessions and passwords | P21, P22 (D1) |
+| 7 | Browser storage and uploads | P18b, P27 (D5) |
+| 8 | Request parsing | P23 (D6), P26 |
+| 8 | Server-side reach and other protocols | P24, P25 |
+| 8 | Platforms | P28, P29, P30 |
+| 9 | Outside tools and discovery | P35, P36, P37 (D7), P34 (D3) |
+| 9 | How the agents work | P46, P47, P48, P49 |
+| 9 | Files read offline | P33, P45 |
+| 10 | AI apps | P31, P32 |
+| 10 | Source code | P38, P39, P40 (D8) |
+| 10 | Beyond web apps | P41, P42, P43, P44 (D4) |
+| 11 | Reports and connections | P50, P51, P52, P53 |
+
+Rules for a group: each batch is pushed when it is finished, in commits of its own and behind its own switch, so that one can be left out
+or stopped without the others. A batch whose decision is open is built last or left out. The proof rules of CONTRACT.md stay the same.
+
+Checkpoint 1 follows wave 6; checkpoint 2 follows round 8.
 
 ## Every listed technique and its batch
 
