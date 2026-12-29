@@ -12,8 +12,7 @@ the cookies and keeps its cache; every hop is a request of its own here.
 - An `https` address is served with a certificate made for this browser only: its key lives in
   memory, and the browser is told that one key and no other.
 - A WebSocket, a tunnel to anything but TLS, and a request without the browser's own mark (a
-  random word in its User-Agent, taken out before anything is sent) are refused: another program
-  on this machine cannot use the port.
+  random word in its User-Agent, taken out before anything is sent) are refused.
 - One request a connection, so a request that is dropped is not tried again by the browser.
 
 No Playwright import; never imports the browser_driver facade.

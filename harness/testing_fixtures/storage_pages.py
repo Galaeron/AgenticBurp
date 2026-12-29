@@ -26,7 +26,7 @@ FLAWS = {
 SAFE = {
     "stored": ("nothing", "public_key", "csrf", "refused", "encrypted", "bound", "cleared", "echo"),
     "logout": ("emptied", "ended", "tab"),
-    "cached": ("no_store", "cleared", "no_account_text", "clock"),
+    "cached": ("no_store", "alive", "cleared", "no_account_text", "clock"),
     "policy": ("strict", "nonce", "base", "jsonp", "loader", "unsafe_inline", "none"),
     "worker": ("fixed", "fixed_value", "checked", "jsonp", "none"),
 }
@@ -98,7 +98,7 @@ class Shop:
 
     def _logout(self, token: str, came_from: str) -> Answer:
         self.logouts += 1
-        if "/signed/left" not in came_from:
+        if not came_from.endswith(("/signed/left", "/cached/alive")):
             self.sessions.discard(token)
         more = (("Clear-Site-Data", '"cache"'),) if came_from.endswith("/cached/cleared") else ()
         return Answer("", status=303, headers=(("Location", f"{self.root}/bye/now"), *more))
@@ -115,9 +115,9 @@ class Shop:
     # -- the parts ---------------------------------------------------------------------
 
     def _stored(self, kind: str, query: dict[str, str], token: str, headers: dict[str, str]) -> Answer:
-        if not self._knows(token):
-            return self._page(token)
-        return self._page(token, headers.get("authorization", "") if kind == "echo" else "", {
+        if not self._knows(token):      # one page prints what it was sent, login or not
+            return Answer(f"<!doctype html><title>Shop</title><body><p>Not known: {token}") if kind == "echo" else self._page(token)
+        return self._page(token, "", {
             "local": _put("access_token", token),
             "nested": _put("state", json.dumps({"user": {"name": NAME, "auth": json.dumps({"jwt": token})}})),
             "database": "const r = indexedDB.open('app', 1); r.onupgradeneeded = () => r.result.createObjectStore('session');"
@@ -130,24 +130,25 @@ class Shop:
             "encrypted": _put("session", secrets.token_urlsafe(180) + "0a"),
             "bound": _put("refresh_token", "rt1." + secrets.token_hex(24)),
             "cleared": _put("access_token", token) + "addEventListener('pagehide', () => localStorage.clear());",
-            "echo": _put("note_token", "zz11" + secrets.token_hex(12)),
+            "echo": _put("note_token", "zz11a2b3c4d5e6f708192a3b"),
         }.get(kind, ""))
 
     def _logout_page(self, kind: str, token: str) -> Answer:
+        fresh = (("Cache-Control", "no-store"),)
         put = f"localStorage.setItem('access_token', '{token}');"
         if kind == "client_only":       # the page forgets who it shows, and asks the server for nothing
-            return self._page(token, script=put, out="<button id=logout onclick=\"document.querySelector('h1').remove();"
+            return self._page(token, script=put, headers=fresh, out="<button id=logout onclick=\"document.querySelector('h1').remove();"
                                                      "document.querySelector('p').remove()\">Leave</button>")
         if kind == "tab":               # nothing outlives the tab, and the logout takes it away before that
             put = put.replace("localStorage", "sessionStorage")
         wipe = " onsubmit=\"localStorage.clear();sessionStorage.clear()\"" if kind in ("emptied", "tab") else ""
-        return self._page(token, script=put, out=f"<form method=post action={self.root}/logout{wipe}><button>Log out</button></form>")
+        return self._page(token, script=put, headers=fresh, out=f"<form method=post action={self.root}/logout{wipe}><button>Log out</button></form>")
 
     def _signed(self, kind: str, query: dict[str, str], token: str, headers: dict[str, str]) -> Answer:
         return self._logout_page(kind, token) if self._knows(token) else self._page(token)
 
     def _cached(self, kind: str, query: dict[str, str], token: str, headers: dict[str, str]) -> Answer:
-        rule = {"max_age": "private, max-age=600", "no_store": "no-store", "clock": "max-age=600", "cleared": "max-age=600"}.get(kind)
+        rule = {"max_age": "private, max-age=600", "no_store": "no-store", "alive": "no-store", "clock": "max-age=600", "cleared": "max-age=600"}.get(kind)
         said = (("Cache-Control", rule),) if rule else ()
         if kind in ("no_account_text", "clock"):
             text = f"It is tick {next(self.count)}" if kind == "clock" else "Our offers"

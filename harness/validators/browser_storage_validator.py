@@ -21,7 +21,7 @@ one question and kept nowhere: results name the store, the key and a digest.
 from __future__ import annotations
 
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -61,6 +61,11 @@ _WHAT = {STORED: "credentials in the browser's stores", LOGOUT: "what a logout l
          CACHED: "account pages in the browser's cache", POLICY: "the script policy", WORKER: "the service worker"}
 
 
+def _note(status: int, body: str) -> str:
+    """What evidence keeps of an answer that may print the credential in question."""
+    return f"HTTP {status}, {len(body or '')} characters, compared by the words that came with the login only"
+
+
 @dataclass
 class Visits(Attempt):
     """One part on one address."""
@@ -85,7 +90,7 @@ class Visits(Attempt):
         if ref:
             self.run.sessions.register(ref, ref, headers=credential, allowed_origins=[url], ephemeral=True)
         try:
-            return await self.sender_.request(TypedRequest("GET", url, headers=plain), ref, counted=False)
+            return await self.sender_.request(TypedRequest("GET", url, headers=plain, answer_note=_note), ref, counted=False)
         finally:
             if ref:
                 await self.run.sessions.unregister(ref)
@@ -347,7 +352,7 @@ class BrowserStorageValidator(Validator):
     # -- a session of our own ----------------------------------------------------------
 
     async def _sign_in(self, s: Visits, login: OwnedLogin) -> SignedIn:
-        out = await s.sender_.request(login.request(), None)
+        out = await s.sender_.request(replace(login.request(), answer_note=_note), None)
         given = login.credential_headers(out.status, out.body, out.headers) or {}
         lines = [x for k, v in (out.headers or {}).items() if k.lower() == "set-cookie"
                  for part in str(v).split("\n") for x in split_set_cookie(part)]

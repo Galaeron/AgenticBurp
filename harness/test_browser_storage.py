@@ -2,11 +2,15 @@
 look-alike is not, nothing but the check's own login and logout is written, and a value never shows."""
 import asyncio
 import json
+import logging
+import sqlite3
 import threading
 import unittest
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from harness import security, store, store_writer
 from harness.browser_driver import PlaywrightDriver
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
@@ -65,7 +69,7 @@ class Target:
 
 def finding(cls: str) -> Finding:
     return Finding(vulnerability_class=cls, confidence=0.9, severity="high", summary="s", evidence="e",
-                   suggested_test="t", basis="inferred")
+                   suggested_test="t", basis="inferred", finding_id="f-storage")
 
 
 def capture(target: Target, path: str, token: str = "") -> HttpExchange:
@@ -140,6 +144,32 @@ class PageTests(PartCases, unittest.TestCase):
             result = run_check(target, "stored", "session")
         self.assertEqual(result.status, "supported", result.summary)
         self.assertIn("until the tab is closed", result.summary)
+
+    def test_a_value_is_kept_nowhere(self):
+        """The page prints the token into its own script; no file of the harness holds it afterwards."""
+        records = []
+
+        class Collect(logging.Handler):
+            def emit(self, record):
+                records.append(self.format(record))
+        handler, root, level = Collect(level=logging.DEBUG), logging.getLogger(), logging.getLogger().level
+        root.addHandler(handler)
+        root.setLevel(logging.DEBUG)
+        security.install_privacy_log_filters()      # as the server does for its handlers
+        self.addCleanup(root.removeHandler, handler)
+        self.addCleanup(root.setLevel, level)
+        with Target(sp.Shop()) as target:
+            for part, kind in (("stored", "local"), ("logout", "left")):
+                self.assertEqual(run_check(target, part, kind).status, "confirmed")
+        store_writer.drain_deferred_writes()
+        with closing(sqlite3.connect(store._DB_PATH)) as conn:
+            tables = [r[0] for r in conn.execute("select name from sqlite_master where type='table'")]
+            rows = [str([bytes(c).decode("utf-8", "replace") if isinstance(c, bytes) else c for c in row])
+                    for t in tables for row in conn.execute(f'select * from "{t}"')]
+        self.assertTrue(records)
+        self.assertTrue(any("compared by the words" in row for row in rows), "the reads are not in the evidence at all")
+        for place, texts in (("log", records), ("store", rows)):
+            self.assertEqual([t for t in target.shop.given if t in "\n".join(texts)], [], place)
 
     def test_what_a_logout_leaves(self):
         self.flaws("logout")

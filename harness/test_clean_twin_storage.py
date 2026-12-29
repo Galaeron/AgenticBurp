@@ -12,7 +12,9 @@ class CleanTwinStorageTests(GroupCases, unittest.TestCase):
         self.check_safe_pages_at_the_shipped_defaults()
 
     def test_safe_pages_with_every_active_check(self):
-        self.check_safe_pages_with_every_active_check()
+        # They send no content policy, or a weak one that has to be there for the page's own script to
+        # run: csp reports that, correctly.
+        self.check_safe_pages_with_every_active_check(without="csp")
 
     @unittest.skipUnless(chromium_available(), NOT_INSTALLED)
     def test_each_vulnerable_form_confirms_and_no_other_page_does(self):

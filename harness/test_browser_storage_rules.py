@@ -154,10 +154,68 @@ class ChanceTests(unittest.TestCase):
             with self.subTest(part=part):
                 self.assertEqual(self.confirmed(part, turns)[0], 0)
 
+    def test_a_site_that_shows_it_always_after_a_while(self):
+        """Only the control tells such a site from a flaw: it shows the sign whatever is asked."""
+        def later(rng):
+            quiet = [rng.randrange(0, 7)]
+
+            def says():
+                quiet[0] -= 1
+                return quiet[0] < 0
+            return says
+        for part in CLASSES:
+            with self.subTest(part=part):
+                self.assertEqual(self.confirmed(part, later)[0], 0)
+
     def test_the_odds_of_the_closing_proof(self):
         """An order of 8 and 8 that is guessed whole: 1 in 12,870, well under the 1 in 1,000 allowed."""
         import math
         self.assertLess(1 / math.comb(2 * bs.READ_REPEATS, bs.READ_REPEATS), 1 / 1000)
+
+
+class LogoutGateTests(unittest.TestCase):
+    def logout(self, *, replay=True, ceiling=1, before=0) -> tuple[list, StorageObservation]:
+        from harness.browser_driver_storage import TunnelSeat
+        from harness.browser_driver_tunnel import TunnelRequest
+        from harness.safety_gate import SafetyGate, SafetyGateConfig
+        sent, answers = [], []
+        gate = SafetyGate(SafetyGateConfig.from_dict({
+            "active_enabled": True, "allow_mutating_replay": replay, "allowed_hosts": ["shop.example"],
+            "mutating_ceiling_by_check": {"browser_storage": ceiling}}))
+        for _ in range(before):
+            gate.authorize(validator_name="browser_storage", method="POST", url=URL, finding_id="f1")
+
+        async def decide(*a):
+            return SimpleNamespace(allow=True, reason="")
+
+        async def send(url, method, *a):
+            sent.append((method, url))
+            return SimpleNamespace(status_code=303, content=b"")
+
+        class Route:
+            async def fulfill(self, **kw):
+                answers.append(kw["status"])
+
+            async def abort(self):
+                answers.append("aborted")
+        router = SimpleNamespace(gate=gate, run_origin=("http", "shop.example", 80), _decide_send=decide, _send=send,
+                                 _response_headers=lambda *a: {})
+        from harness.run_context_scope import ScopePolicy
+        router.run_origin = ScopePolicy.origin_of(URL)
+        obs = StorageObservation(URL)
+        seat = TunnelSeat(obs, router, SimpleNamespace(answer=lambda u: None, owns=lambda u: False))
+        seat.logout = ("browser_storage", "f1")
+        asyncio.run(seat.intercept(Route(), TunnelRequest("POST", "http://shop.example/logout", {}, b"")))
+        return sent, obs
+
+    def test_a_logout_passes_the_gate_as_a_write_of_the_check(self):
+        sent, obs = self.logout()
+        self.assertEqual((sent, obs.signed_out), ([("POST", "http://shop.example/logout")], "POST /logout answered 303"))
+        for refused in ({"replay": False}, {"ceiling": 1, "before": 1}):
+            with self.subTest(**refused):
+                sent, obs = self.logout(**refused)
+                self.assertEqual((sent, obs.signed_out), ([], ""))
+                self.assertIn("the logout was not sent", obs.blocked_requests[0])
 
 
 class SwitchTests(unittest.TestCase):

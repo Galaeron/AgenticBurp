@@ -672,3 +672,18 @@ and revocation are POSTs.
 
 Tests: `harness/test_oauth_flow.py`, `harness/test_oauth_flow_chance.py`, `harness/test_oauth_flow_drive.py`,
 `harness/test_private_sends.py`, `harness/test_clean_twin_oauth.py` (and `_codes`, `_rights`).
+
+## browser_storage (`logout`, `cached_pages`)
+
+| Part | Logins | Logouts |
+|---|---|---|
+| `logout`, nothing left / proven | 1 / 2 | 1 / 2 |
+| `cached_pages`, nothing kept / proven | 1 / 9 | 1 / 9 |
+
+- Only with the login an identity of the run declares, on the captured page's own origin. The session that is ended is the one the check
+  just made; a captured session is never signed out. Nothing has to be restored.
+- The logout is the page's own: its control is pressed in the browser, and the one request that names a logout passes the gate as a
+  write of the check, whatever its method. Every other write of the page is held.
+- Under `allow_mutating_replay` and `mutating_ceiling_by_check.browser_storage` (4 or 18); below that the part does not start.
+
+Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_cache.py`, `harness/test_browser_storage_rules.py`.

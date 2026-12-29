@@ -5,9 +5,14 @@ import asyncio
 import http.client
 import re
 import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+import httpx
 
 from harness import browser_driver
 from harness.browser_driver import PlaywrightDriver
+from harness.browser_driver_tunnel import TunnelRouter
 from harness.run_context import RequestBudget, RunContext
 from harness.test_browser_storage import _CHROMIUM, Target
 from harness.testing_fixtures.chromium import NOT_INSTALLED
@@ -82,6 +87,32 @@ class WorkerRequestTests(unittest.TestCase):
     def test_the_browsers_mark_is_never_sent(self):
         *_, raw = self.visit()
         self.assertFalse([h for _, _, h in raw if re.search(r"agb[0-9a-f]{8}", str(h))])
+
+    def test_https_with_a_worker_and_the_cache(self):
+        """A name that exists nowhere, answered by the test in place of the router's own client."""
+        site, sent = WorkerSite(), []
+        site.other = "https://elsewhere.example"
+
+        async def answer(router, url, method, headers, body, hop_cookies):
+            sent.append((method, url.removeprefix("https://shop.example")))
+            found = site.answer(method, urlsplit(url).path, headers)
+            return httpx.Response(200, headers={"content-type": found.kind, "cache-control": "max-age=600"}, text=found.body)
+
+        async def go():
+            async with RunContext.create(allowed_hosts=["shop.example"], gate_config={"active_enabled": True}) as run:
+                async with PlaywrightDriver(launch_timeout_ms=60_000).storage_probe(
+                        "https://shop.example/", scope=run.scope, gate=run.gate, budget=run.budget, run_context=run,
+                        wait_ms=900) as probe:
+                    first = await (await probe.context(None)).visit("https://shop.example/")
+                    again = await (await probe.context(None)).look_again("https://shop.example/account")
+                    return first, again
+        with patch.object(TunnelRouter, "_send", answer):
+            first, again = asyncio.run(go())
+        self.assertEqual((first.load_error, again.load_error), ("", ""))
+        self.assertIn(("GET", "/worker-read"), sent)
+        self.assertIn("POST /worker-write", first.held)
+        self.assertFalse([p for _, p in sent if "other-host" in p])
+        self.assertEqual((again.way, again.asked_again), ("back button", False))
 
     def test_another_program_cannot_use_the_port(self):
         async def go():
