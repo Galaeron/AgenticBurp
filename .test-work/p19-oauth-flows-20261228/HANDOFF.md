@@ -84,15 +84,29 @@ One sign-in an account and run. The first dispatch of a client examines it; the 
 
 ## Checks
 Linux, Python 3.14.6, `harness/requirements.lock`, a clean worktree.
-- Smoke and the full suite are running on `c4694497`; results follow in the next commit.
+- **Full suite: by the verifier on the combined commit** (`1864ff21`, which holds this branch's `19a4bc30`). This session has no complete
+  run of its own, neither of smoke nor of full:
+  - Smoke on `19a4bc30`: exit 1, 302 tests, 10 failed. The full run after it was stopped with 4 modules failed. Cause: this session's
+    environment had Playwright 1.66.1, which looks for another Chromium than the installed one; CI pins 1.63.0.
+  - With 1.63.0 the modules that failed were repeated, each alone, and pass: `test_leg_live_verification` 53 tests,
+    `test_browser_experiments` 28, `test_browser_credential_isolation_callers` 25, `test_chain_coverage_rvm` 14, `test_clean_twin_browser` 3.
+  - Smoke and full were started again and stopped, because the verifier's run covers the same code.
+- On `19a4bc30`, each alone: `test_oauth_flow`, `test_oauth_flow_drive`, `test_private_sends`, `test_oauth_probe_evidence`,
+  `test_wire_log_privacy`, the three golden modules and the catalog, factory, gate and guardrail modules: OK. `test_clean_twin_oauth`: 3, OK;
+  its test with every active check takes 276 s. `test_oauth_flow_chance`: 3, OK, before the merge.
 - `ruff check .`, `mypy`, `tools/import_rules.py`, `tools/error_policy.py`, `tools/history_refs.py`, `harness.config_settings_gen --check`: no findings.
 - `python -m unittest harness.test_orchestrator_precondition`: 74, OK. Each touched test module ran in its own process, OK.
 - 32 deliberate breaks, one at a time. In the first round 5 survived; tests were added for them, one led to a stricter rule (no
   proof of a wider scope without a read the ordinary token opens). Then all were caught. They ran before the write total was added.
 - Off: a whole engagement against the test server sends the same requests as the base commit's.
 
+## Tried by the verifier
+Against a real server (oidc-provider 8.8.1 for node, own sign-in and consent pages): as shipped, with a native client and with the
+challenge optional, nothing is reported; with `plain` allowed, a lead; with any redirect address, an address matched by its beginning and
+a code usable twice, each is confirmed under its own class.
+
 ## Not tested
-Windows; a live target; a real authorization server or library; a server on another host than its client; https; a login page that needs
+Windows; a live target; a real authorization server or library by this session (see above); a server on another host than its client; https; a login page that needs
 script; a server that asks for consent in another language than English.
 
 ## Proposed changelog lines
@@ -104,6 +118,6 @@ script; a server that asks for consent in another language than English.
 - The OAuth redirect_uri probe's evidence names the address and which values it carried, no longer the values.
 - Log records of the HTTP and WebSocket clients are cleaned for every logger and handler, also ones added later.
 
-## Questions for the owner
-- May the check use the server's user-info address (from its document) as a read, when no captured read tells a working token from none?
-  Built: no, captured reads only, as the brief says.
+## Follow-up
+The server's user-info address (from its document) as a read, when no captured read tells a working token from none. Decided: captured reads
+only for now.
