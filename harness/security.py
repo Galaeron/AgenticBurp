@@ -19,6 +19,7 @@ from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, unquote_plus, quote
 
+from harness import one_time_values
 from harness.model_key_env import without_model_keys
 from harness.placeholder_values import is_placeholder
 
@@ -268,22 +269,6 @@ def is_identity_credential_header(name) -> bool:
 
 # Headers whose value is an address.
 _ADDRESS_HEADERS = frozenset({"location", "content-location", "referer", "refresh"})
-# Parameters that carry a one-time value in an address, under names that mean something harmless in a
-# body or a form (a product `code`, an order's `state`).
-_ONE_TIME_NAME = re.compile(
-    r"(?:^|_)(?:code|state)$|^(?:ticket|nonce|otp|key|hash|sig|signature|assertion|samlresponse|samlart)$"
-    r"|token|secret|passw|verifier")
-_ORDINARY_WORD = re.compile(r"[a-z]+(?:[-_ ][a-z]+)*|[A-Z][a-z]+")     # state=in_progress
-_NOT_IN_A_TICKET = re.compile(r"[\s'\"<>(){}\[\]|\\;]")                  # code=1' OR '1'='1
-
-
-def _is_one_time_value(name: str, value: str) -> bool:
-    """Whether an address parameter holds a one-time value: by its name, and by a value that is
-    neither an ordinary word, nor short, nor an injection payload."""
-    name = re.sub(r"[\s-]|(?<=[a-z])(?=[A-Z])", "_", name.strip()).lower()      # resetCode
-    return (len(value) >= 6 and _ONE_TIME_NAME.search(name) is not None
-            and _NOT_IN_A_TICKET.search(value) is None and _ORDINARY_WORD.fullmatch(value) is None)
-
 
 def redact_secrets_in_url(url: str) -> str:
     """Redact the VALUES of secret-named query params in a URL.
@@ -311,13 +296,13 @@ def redact_secrets_in_url(url: str) -> str:
         return url
     def redact_pairs(query):
         result = []
+        answer = one_time_values.is_answer(unquote_plus(p.partition("=")[0]) for p in query.split("&"))
         for pair in query.split("&"):
             key, separator, value = pair.partition("=")
             if separator and value and _is_secret_field_name(unquote_plus(key)) and unquote_plus(value) not in {
                     SECRET_VALUE_PLACEHOLDER, "<REDACTED>"}:
                 pair = f"{key}={SECRET_VALUE_PLACEHOLDER}"
-            elif separator and unquote_plus(value) != "<REDACTED>" and _is_one_time_value(
-                    unquote_plus(key), unquote_plus(value)):
+            elif separator and one_time_values.is_one_time(unquote_plus(key), unquote_plus(value), answer=answer):
                 pair = f"{key}={SECRET_VALUE_PLACEHOLDER}"
             elif separator and value:
                 # Report API query parameters can contain an encoded captured
@@ -334,9 +319,10 @@ def redact_secrets_in_url(url: str) -> str:
     if "@" in netloc:
         netloc = SECRET_VALUE_PLACEHOLDER + "@" + netloc.rsplit("@", 1)[1]
     query, fragment = redact_pairs(parsed.query), redact_pairs(parsed.fragment)
-    if (netloc, query, fragment) == (parsed.netloc, parsed.query, parsed.fragment):
+    path = one_time_values.without_path_ticket(parsed.path, SECRET_VALUE_PLACEHOLDER)
+    if (netloc, path, query, fragment) == (parsed.netloc, parsed.path, parsed.query, parsed.fragment):
         return url
-    return urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment))
+    return urlunsplit((parsed.scheme, netloc, path, query, fragment))
 
 
 # The session-id URL parameter names (fixation-20261201): the session-shaped names of
@@ -374,8 +360,11 @@ def _redact_json_value(value):
     replaced; the key name itself is always kept, so the model still
     sees the field existed."""
     if isinstance(value, dict):
+        exchange = "grant_type" in value        # a token request
         return {
-            k: (withheld_value(str(k), v) if _is_secret_field_name(str(k)) else _redact_json_value(v))
+            k: (withheld_value(str(k), v) if _is_secret_field_name(str(k))
+                or exchange and isinstance(v, str) and one_time_values.is_one_time(str(k), v, answer=True)
+                else _redact_json_value(v))
             for k, v in value.items()
         }
     if isinstance(value, list):
@@ -509,7 +498,16 @@ def redact_secrets_in_body(body):
             if redacted == parsed:
                 return body
             return json.dumps(redacted)
-    return "\n".join(_redact_kv_line(line) for line in _redact_multipart(body).split("\n"))
+    return "\n".join(_redact_kv_line(_redact_token_request(line)) for line in _redact_multipart(body).split("\n"))
+
+
+def _redact_token_request(line: str) -> str:
+    """The code of a token request in a form; every other form keeps its `code`."""
+    pairs = line.split("&")
+    if not any(p.startswith("grant_type=") for p in pairs):
+        return line
+    return "&".join(f"{k}={SECRET_VALUE_PLACEHOLDER}" if eq and one_time_values.is_one_time(
+        unquote_plus(k), unquote_plus(v), answer=True) else p for p in pairs for k, eq, v in [p.partition("=")])
 
 
 _TEXT_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)

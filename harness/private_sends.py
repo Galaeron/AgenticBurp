@@ -19,6 +19,8 @@ import re
 from collections.abc import Iterator
 from urllib.parse import quote, quote_plus, unquote_plus, urlsplit, urlunsplit
 
+from harness import one_time_values
+
 HIDDEN = "[withheld]"
 # Parameters of an OAuth message that say what was asked, not who may have it.
 SHOWN = frozenset({
@@ -73,7 +75,8 @@ class Keeper:
         netloc = parts.netloc
         if "@" in netloc:
             netloc = HIDDEN + "@" + netloc.rsplit("@", 1)[1]
-        return urlunsplit((parts.scheme, netloc, self._cut(_PATH_PARAMETER.sub(rf"\1={HIDDEN}", parts.path)),
+        return urlunsplit((parts.scheme, netloc, self._cut(
+            one_time_values.without_path_ticket(_PATH_PARAMETER.sub(rf"\1={HIDDEN}", parts.path), HIDDEN)),
                            self._pairs(parts.query), self._pairs(parts.fragment)))
 
     def text(self, text: str) -> str:

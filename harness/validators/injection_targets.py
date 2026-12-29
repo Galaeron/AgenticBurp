@@ -11,9 +11,11 @@ the low-level primitives; this wraps them with enumeration and a body/URL rebuil
 """
 from __future__ import annotations
 
+import json
 import re
 from urllib.parse import parse_qsl, urlsplit
 
+from harness import one_time_values
 from harness.models import HttpExchange
 from harness.validators.request_inputs import (
     body_inputs, body_value, is_pointer, leaf_name, mutate_body, untested_inputs,
@@ -245,11 +247,29 @@ def current_value(exchange: HttpExchange, loc: str, param: str) -> str:
     return next((v for k, v in pairs if k == param), "")
 
 
+def _captured_values(url: str, body: str) -> list[str]:
+    """Every value the captured query, form or JSON body holds."""
+    try:
+        doc = json.loads(body)
+    except (ValueError, RecursionError):
+        doc = None
+    out = [v for _, v in parse_qsl(urlsplit(url).query) + ([] if doc is not None else parse_qsl(body))]
+    rows = [doc]
+    while rows:
+        item = rows.pop()
+        if isinstance(item, (dict, list)):
+            rows += item.values() if isinstance(item, dict) else item
+        elif item is not None:
+            out.append(str(item))
+    return out
+
+
 def mutate(exchange: HttpExchange, loc: str, param: str, value: str) -> tuple[str, str]:
     """(url, body) with `param` at `loc` replaced by `value`; the other of the
     pair is returned unchanged. Falls back to the original on a mutator miss so a
     caller always gets a sendable pair."""
     url, body = exchange.url, (exchange.request_body or "")
+    one_time_values.sent_as_probe(str(value), _captured_values(url, body))
     if loc == QUERY:
         url = _mutate_query_param(url, param, value) or url
     else:

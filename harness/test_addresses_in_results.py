@@ -3,21 +3,26 @@ parameter names; a one-time value in it (an authorization code, a state, a reset
 import asyncio
 import json
 import unittest
+from unittest import mock
 
-from harness import plane_observations, run_changes, security
+from harness import plane_observations, run_changes, security, withheld_values
 from harness.answer_difference import describe
 from harness.models import Finding, HttpExchange
 from harness.private_sends import HIDDEN, Keeper
 from harness.run_context_requests import TypedRequest
+from harness.test_access_shown_callers import _CallerCase
+from harness.test_cross_identity_ownership_gate import _CannedModel
 from harness.testing_fixtures.fake_run import bind_run, make_run
 from harness.testing_fixtures.fake_store import temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.validators.auth_sequence_support import _anonymous_denial
+from harness.validators.base import ValidationResult
 from harness.validators.idor_read_validator import _denial
+from harness.validators.injection_targets import mutate
 from harness.validators.open_redirect_validator import OpenRedirectValidator, _shown_payload
 from harness.validators.verb_tamper_validator import _created
 
-CODE, STATE, RESET = "c0de-81726354", "st4te-99887766", "r3set-55443322"
+CODE, STATE, RESET = "c0de-81726354-ab9f2", "st4te-99887766-cd31e", "r3set-55443322-ef70b"
 QUERY = f"?code={CODE}&state={STATE}&rk={RESET}#k={RESET}"
 SECRETS = (CODE, STATE, RESET)
 
@@ -121,7 +126,57 @@ class StoredEvidenceTests(_NoSecret):
             conn.close()
 
 
+RANDOM = "Xk29fQ7bLm31Tz8Wc5Rd"
+
+# (parameters of an address, whether their first value is withheld)
+TABLE = (
+    ("ticket=483920117", False), ("key=user:1001:profile", False), ("key=invoices/2026/12/INV-20412.pdf", False),
+    ("code=..%2F..%2Fetc%2Fpasswd", False), ("code=..%2F..%2Fetc%2Fpasswd&state=ab", False), ("product_code=AB-12345-XY9921", False),
+    ("code=SAVE20", False), ("code=FR", False), ("state=active", False), ("code=1' OR '1'='1", False),
+    ("code=1+UNION+SELECT+NULL,NULL,version", False), ("code={{7*7}}aaaaaaaaaaaaaaaa1", False), ("hash=48392011748392011748", False),
+    (f"code={RANDOM}", True), (f"ticket={RANDOM}", True), (f"key={RANDOM}", True), (f"state={RANDOM}", True), (f"hash={RANDOM}", True),
+    ("code=4%2F0AY0e-g7Xk29fQ7bLm31Tz8Wc5Rd", True), ("code=a1b2c3&state=x", True), ("code=a1b2c3&iss=https://idp.test", True),
+    ("code=a1b2c3&session_state=q", True), ("otp=483920", True), ("nonce=a1b2c3", True), ("sig=a1b2c3", True), ("SAMLart=a1b2c3", True),
+    ("reset_token=a1b2c3", True))
+
+
 class AddressRedactionTests(unittest.TestCase):
+    def test_the_table(self):
+        for query, withheld in TABLE:
+            shown = security.redact_secrets_in_url("https://a.test/x?" + query)
+            with self.subTest(query):
+                if withheld:        # the text says that a value was there
+                    self.assertIn("=" + security.SECRET_VALUE_PLACEHOLDER, shown.partition("&")[0])
+                else:
+                    self.assertEqual(shown, "https://a.test/x?" + query)
+
+    def test_a_random_segment_after_a_reset(self):
+        for word in ("reset", "password-reset", "verify", "confirm", "activate", "invite", "magic", "unsubscribe"):
+            shown = security.redact_secrets_in_url(f"https://a.test/{word}/{RANDOM}/x")
+            self.assertEqual(shown, f"https://a.test/{word}/{security.SECRET_VALUE_PLACEHOLDER}/x")
+            self.assertNotIn(RANDOM, Keeper().url(f"/{word}/{RANDOM}"))
+        for path in (f"/orders/{RANDOM}", "/reset/password", "/verify/483920117", "/confirm/order-of-monday.html"):
+            self.assertEqual(security.redact_secrets_in_url("https://a.test" + path), "https://a.test" + path)
+
+    def test_the_code_of_a_token_request_only(self):
+        for body in ("grant_type=authorization_code&code=a1b2c3d4&client_id=web",
+                     '{"grant_type": "authorization_code", "code": "a1b2c3d4"}'):
+            shown = security.redact_secrets_in_body(body)
+            self.assertNotIn("a1b2c3d4", shown)
+            self.assertIn("authorization_code", shown)
+            self.assertEqual(security.redact_secrets_in_body(shown), shown)
+        for body in ("code=a1b2c3d4&qty=1", f'{{"code": "{RANDOM}"}}'):
+            self.assertEqual(security.redact_secrets_in_body(body), body)
+
+    def test_a_probe_of_the_harness_stays_in_its_own_result(self):
+        exchange = HttpExchange(url=f"https://a.test/x?code={RANDOM}", method="GET")
+        probe = "zq81probe77ab42cd90ef"
+        self.assertNotIn(probe, security.redact_secrets_in_url(f"https://a.test/x?code={probe}"))
+        url, _ = mutate(exchange, "query", "code", probe)
+        self.assertIn(probe, security.redact_secrets_in_url(url))
+        url, _ = mutate(exchange, "query", "code", RANDOM + "zz")       # it carries the captured value on
+        self.assertNotIn(RANDOM, security.redact_secrets_in_url(url))
+
     def test_what_is_no_one_time_value_stays(self):
         for url in ("https://a.test/?code=EN&state=pending", "https://a.test/?state=in_progress",
                     "https://a.test/?code=1' OR '1'='1", "https://a.test/?q=c0de-81726354&page=2",
@@ -143,15 +198,45 @@ class AddressRedactionTests(unittest.TestCase):
         self.assertIn(CODE, headers["X-Note"])
 
     def test_two_objects_named_by_a_code_stay_two(self):
-        a, b = (run_changes.foreign_object_id(f"https://a.test/v?code=GIFT-{n}") for n in (111, 222))
+        a, b = (run_changes.foreign_object_id(f"https://a.test/v?code=GIFT-Xk29fQ7bLm31-{n}") for n in (111, 222))
         self.assertNotEqual(a, b)
-        self.assertNotIn("GIFT-111", a)
-        self.assertEqual(a, run_changes.foreign_object_id("https://a.test/v?code=GIFT-111"))
+        self.assertNotIn("GIFT-Xk29", a)
+        self.assertEqual(a, run_changes.foreign_object_id("https://a.test/v?code=GIFT-Xk29fQ7bLm31-111"))
         self.assertEqual(run_changes.foreign_object_id("https://a.test/v?id=1"), "/v?id=1")
 
     def test_a_path_parameter_is_withheld(self):
         self.assertEqual(Keeper().url("https://a.test/login;jsessionid=ABC123/x"),
                          f"https://a.test/login;jsessionid={HIDDEN}/x")
+
+
+class StillFoundTests(_CallerCase):
+    """An ordinary value under such a name reaches the model, the check and a retest."""
+
+    def test_an_object_id_and_a_file_path(self):
+        from harness.store_observations import _observation_evidence
+        from harness.validators.inband_injection_validator import InbandInjectionValidator
+        from harness.validators.path_traversal_validator import PathTraversalValidator
+        for query, label, leg in (("ticket=483920117", "sqli", InbandInjectionValidator),
+                                  ("key=invoices/2026/12/INV-20412.pdf", "path_traversal", PathTraversalValidator)):
+            prompts, handed = [], []
+
+            async def validate(leg, finding, exchange, handed=handed):
+                handed.append(exchange.url)
+                return ValidationResult(leg.name, "not_confirmed", finding.vulnerability_class, summary="seen")
+            reply = _CannedModel._reply
+
+            def seen(model, prompt, prompts=prompts):
+                prompts.append(prompt)
+                return reply(model, prompt)
+            with self.subTest(query), LoopbackApp(lambda *a: (200, {}, "a document")) as app, \
+                    mock.patch.object(_CannedModel, "_reply", seen), mock.patch.object(leg, "validate", validate):
+                self.analyze(app, "/download?" + query, label, keep=(leg.name,))
+                address = f"{app.base}/download?{query}"
+                self.assertTrue(any(f"URL: {address}" in p for p in prompts))
+                self.assertIn(address, handed)
+                kept = json.loads(_observation_evidence(HttpExchange(url=address, method="GET", response_status=200))[0])
+                self.assertEqual(kept["url"], address)
+                self.assertEqual(withheld_values.withheld_reason(kept["url"]), "")
 
 
 if __name__ == "__main__":

@@ -58,3 +58,11 @@ The full suite was not run on this commit: the orchestrating session runs it on 
 ## For P22
 `run_visitor.py` has the visitor, `end_sign` (lockout signs) and the write gates; `factory.SESSION_IDENTITY` shows how a switch
 becomes a leg. The tries of P22 are counted in the store before the send, which nothing here does.
+
+## The address repair, as corrected (`harness/one_time_values.py`)
+`code`, `*_code`, `state`, `*_state`, `ticket`, `key` and `hash` are withheld only when the value looks random (16 characters or more,
+letters and digits, no path, no ":" and no payload), or from 6 characters up beside each other in an authorization answer or in a token
+request. Names that are never ordinary keep the stricter rule. A random segment after reset, verify, confirm, activate, invite, magic or
+unsubscribe is withheld. A value `injection_targets.mutate` put in is not withheld from its own result; a check that builds its request
+another way is not covered by that. A request next to a captured authorization request is not recognised as an answer by that alone:
+the rule sees one address at a time. A `Location` that is stored still keeps no values.
