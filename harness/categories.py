@@ -438,9 +438,10 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "markup injection": "html_injection", "style injection": "html_injection",
     "form injection": "html_injection",
     "client side redirect": "open_redirect", "dom based open redirect": "open_redirect",
-    # browser_isolation_validator's classes. "clickjacking" stays the header finding (csp).
-    "framed_action": "framed_action", "framed action": "framed_action", "ui redress": "framed_action",
-    "ui redressing": "framed_action", "clickjacked action": "framed_action",
+    # browser_isolation_validator's classes. "clickjacking" and "ui redressing" stay the
+    # header finding (csp).
+    "framed_action": "framed_action", "framed action": "framed_action",
+    "clickjacked action": "framed_action",
     "script_inclusion": "script_inclusion", "script inclusion": "script_inclusion",
     "cross site script inclusion": "script_inclusion", "xssi": "script_inclusion",
     "json hijacking": "script_inclusion", "jsonp data leak": "script_inclusion",
