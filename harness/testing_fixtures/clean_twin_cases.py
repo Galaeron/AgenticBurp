@@ -50,9 +50,9 @@ class GroupCases(_Base):
         self.assertEqual(out.sent, 0, "the passive defaults sent a request")
 
     def check_safe_pages_with_every_active_check(self, without: str = "") -> None:
-        """`without`: a leg whose flaw these pages do have; the caller says why."""
+        """`without`: the legs whose flaw these pages do have; the caller says why."""
         names = pages(self.group)
-        legs = [leg for leg in SPECS if leg != without] if without else None
+        legs = [leg for leg in SPECS if leg not in without.split()] if without else None
         out = run_twin(self, names, legs=legs, real_browser=self.group in REAL_BROWSER)
         self.assert_quiet(out, names)
         self.assertGreater(out.sent, 10 * len(names))

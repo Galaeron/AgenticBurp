@@ -680,6 +680,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "oauth_known.py",
             # reset_known.py and reset_flow_validator.py: method names in guards and texts; reset_flow.py sends.
             "reset_known.py", "reset_flow_validator.py",
+            # The checks of validators.session_identity: guards that tell which captured request is a create, a
+            # registration, a first step or a passkey login; made_objects.py and run_visitor.py do the sends,
+            # through probe_leg's sender with a method of their own.
+            "made_objects.py", "run_visitor.py", "session_puzzling_validator.py", "computable_ids_validator.py",
+            "lookalike_name_validator.py", "captcha_bypass_validator.py", "passkey_validator.py",
         }
 
         violations = []

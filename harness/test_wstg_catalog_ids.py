@@ -96,6 +96,9 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
                      "auth_sequence"),
     "WSTG-ATHN-11": ("Multi-Factor Authentication (MFA)", "auth", "auth_sequence"),
     "WSTG-SESS-02": ("Cookies Attributes", "crypto", "crypto"),
+    "WSTG-SESS-08": ("Session Puzzling", "session_puzzling", "session_puzzling"),
+    "WSTG-SESS-11": ("Concurrent Sessions", "parallel_sessions", "parallel_sessions"),
+    "WSTG-IDNT-05": ("Weak or Unenforced Username Policy", "lookalike_account", "lookalike_name"),
     "WSTG-ATHZ-05": ("OAuth Weaknesses", "oauth", "oauth"),
     "WSTG-CLNT-10": ("WebSockets", "websocket", "websocket"),
     "WSTG-INJT-03": ("HTTP Verb Tampering", "misconfig", "verb_tamper"),
@@ -178,6 +181,10 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-RESET-SWAP-01": ("reset_account_swap", "reset_flow"),
     "AV-RESET-BOUND-01": ("reset_without_token", "reset_flow"),
     "AV-RESET-CHANGE-01": ("reset_token_outlives_change", "reset_flow"),
+    # P21: ids that can be computed, a captcha and a passkey that are not checked; WSTG has no sub-test for them.
+    "AV-ID-ORDER-01": ("computable_identifier", "computable_ids"),
+    "AV-CAPTCHA-01": ("captcha_bypass", "captcha_bypass"),
+    "AV-PASSKEY-01": ("passkey_bypass", "passkey"),
     # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
     "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
     "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
@@ -452,7 +459,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 116)
+        self.assertEqual(rep["totals"]["requirements"], 122)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

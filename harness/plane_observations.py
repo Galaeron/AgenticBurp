@@ -35,6 +35,7 @@ from harness.plane_arms import (CollaboratorObservation, DeserializationObservat
                                 judge_sql_injection, judge_subdomain_takeover, judge_workflow_replay)
 from harness.plane_verdict import PlaneVerdict as PlaneVerdict
 from harness.plane_verdict import from_result as _from_result
+from harness.private_sends import Keeper
 
 
 class CspClickjackingObservation(BaseModel):
@@ -444,7 +445,7 @@ def _judge_open_redirect(obs: OpenRedirectObservation, plan: dict, can_confirm: 
     if not obs.response_received or obs.status_code is None:
         return PlaneVerdict("inconclusive", 0.0, "No response was received for the open redirect probe.", "")
     location = obs.location or ""
-    evidence = f"param={obs.parameter} | Injected: {obs.injected_url} | HTTP {obs.status_code} | Location: {location}"
+    evidence = f"param={obs.parameter} | Injected: {obs.injected_url} | HTTP {obs.status_code} | Location: {Keeper().url(location)}"
     outcome = judge_redirect_response(obs.status_code, location, plan.get("url") or "", sentinel)
     if outcome == "confirmed":
         return PlaneVerdict("confirmed" if can_confirm else "supported", 0.9,

@@ -194,8 +194,8 @@ def _planned(send: _Send) -> None:
     if not send.case_ref:
         return
     try:
-        from harness import evidence_ledger
-        method, url = send.request.method, send.request.url
+        from harness import evidence_ledger, security
+        method, url = send.request.method, security.redact_secrets_in_url(send.request.url)
         evidence_ledger.emit(
             evidence_ledger.EventType.PLANNED_ACTION, send.finding_ref, f"{method} {url}"[:500],
             data={"request": f"{method} {url}", "capability": send.capability},

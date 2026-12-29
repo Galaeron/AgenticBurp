@@ -116,6 +116,16 @@ def _redirects(default: int) -> Callable[[Any], int]:
     return lambda s: int(setting(s, "max_redirects", default))
 
 
+# leg -> its switch in validators.session_identity.
+SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parallel_sessions", "computable_ids": "computable_ids",
+                    "lookalike_name": "lookalike_names", "captcha_bypass": "captcha", "passkey": "passkeys"}
+
+
+def _session_identity(_section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.run_visitor").Settings.of(factory.section("session_identity"))
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
 SPECS: dict[str, _Spec] = {
     "sqlmap": (".sqlmap:SqlmapValidator", lambda s, f: {
         "binary": s.binary, "timeout_seconds": s.timeout_seconds,
@@ -147,11 +157,19 @@ SPECS: dict[str, _Spec] = {
     "reset_flow": (".reset_flow_validator:ResetFlowValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts,
         "settings": importlib.import_module("harness.validators.reset_flow").Settings.of(s)}),
+    # Whose session, whose name, which identifier; each has its switch in validators.session_identity. Default off.
+    "session_puzzling": (".session_puzzling_validator:SessionPuzzlingValidator", _session_identity),
+    "parallel_sessions": (".parallel_sessions_validator:ParallelSessionsValidator", _session_identity),
+    "computable_ids": (".computable_ids_validator:ComputableIdsValidator", _session_identity),
+    "lookalike_name": (".lookalike_name_validator:LookalikeNameValidator", _session_identity),
+    "captcha_bypass": (".captcha_bypass_validator:CaptchaBypassValidator", _session_identity),
+    "passkey": (".passkey_validator:PasskeyValidator", _session_identity),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),
     "crypto": (".crypto_validator:CryptoValidator", lambda s, f: {
-        "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts}),
+        "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts,
+        "cookie_prefixes": f.section("session_identity").cookie_prefixes is True}),
     "csp": (".csp_validator:CspValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "max_redirects": _redirects(5)(s),
         "allowed_hosts": f.allowed_hosts}),
@@ -358,7 +376,8 @@ _DEFAULT_OFF = frozenset({
     "prompt_canary", "public_backends", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow"})
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
+    *SESSION_IDENTITY})
 
 
 def validator_class(name: str):
@@ -404,6 +423,9 @@ class ValidatorFactory:
         return setting(self.section(name), key, default)
 
     def enabled(self, name: str) -> bool:
+        if name in SESSION_IDENTITY:    # each is a switch of one section
+            return getattr(self.section("session_identity"), SESSION_IDENTITY[name], None) is True \
+                and self.section(name).enabled is not False
         if name == "oauth_flow":        # a part of the oauth section, not one of its own
             return self.section("oauth").complete_flows is True and self.section(name).enabled is not False
         flag = self.section(name).enabled

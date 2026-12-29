@@ -225,6 +225,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "reset_account_swap", "reset account swap",
     "reset_without_token", "reset without token",
     "reset_token_outlives_change", "reset token outlives change",
+    "session_puzzling", "session puzzling", "parallel_sessions", "parallel sessions", "computable_identifier",
+    "computable identifier", "lookalike_account", "lookalike account", "captcha_bypass", "captcha bypass",
+    "passkey_bypass", "passkey bypass",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -352,6 +355,9 @@ PROVISIONAL_MARKERS = frozenset({
     "reset_account_swap", "reset account swap",
     "reset_without_token", "reset without token",
     "reset_token_outlives_change", "reset token outlives change",
+    "session_puzzling", "session puzzling", "parallel_sessions", "parallel sessions", "computable_identifier",
+    "computable identifier", "lookalike_account", "lookalike account", "captcha_bypass", "captcha bypass",
+    "passkey_bypass", "passkey bypass",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",

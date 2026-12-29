@@ -238,6 +238,7 @@ class EngagementTermsSettings(BaseModel):
     max_phase: str | None
     target: str | None
     operator: str | None
+    one_session_per_account: bool
 
 
 class GithubAdvisoriesSettings(BaseModel):
@@ -814,6 +815,19 @@ class ValidatorsSamlSignatureSettings(BaseModel):
     wrapping: bool
 
 
+class ValidatorsSessionIdentitySettings(BaseModel):
+    puzzling: bool
+    parallel_sessions: bool
+    computable_ids: bool
+    lookalike_names: bool
+    cookie_prefixes: bool
+    captcha: bool
+    passkeys: bool
+    max_requests: int
+    max_candidates: int
+    enabled: bool | None
+
+
 class ValidatorsSettings(BaseModel):
     enabled: bool
     active_enabled: bool
@@ -866,6 +880,7 @@ class ValidatorsSettings(BaseModel):
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
     oauth: ValidatorsOauthSettings
+    session_identity: ValidatorsSessionIdentitySettings
     reset_flow: ValidatorsResetFlowSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
@@ -1405,6 +1420,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['type_confus
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['session_identity']) -> ValidatorsSessionIdentitySettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['reset_flow']) -> ValidatorsResetFlowSettings: ...
 @overload

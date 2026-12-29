@@ -27,6 +27,8 @@ from urllib.parse import urlparse, urlsplit
 from . import effects as fx
 from .base import Validator, ValidationResult
 from .readiness import Refusal
+from .cookie_prefixes import broken_prefixes, exposed_to_siblings
+from .probe_inputs import captured
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -89,7 +91,8 @@ class CryptoValidator(Validator):
     resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
-                 allowed_hosts: list[str] | None = None):
+                 allowed_hosts: list[str] | None = None, cookie_prefixes: bool = False):
+        self.cookie_prefixes = cookie_prefixes      # validators.session_identity.cookie_prefixes
         # Safety item #12: the scope this leg checks itself. Its raw TLS socket is
         # opened by admitted_socket, under the run's whole target policy.
         self.allowed_hosts = allowed_hosts or []
@@ -152,6 +155,14 @@ class CryptoValidator(Validator):
                                              request_carries_credentials(exchange.request_headers) or bool(cookies)))
             tests.append(check_hsts(parsed.scheme, headers_lower.get("strict-transport-security")))
             tests.append(check_cookies(cookies))
+            lead = ""
+            if self.cookie_prefixes and cookies:
+                wrong = broken_prefixes(cookies, parsed.scheme)
+                tests.append(CryptoTestResult(
+                    "Cookie Prefix", not wrong, "low", "; ".join(wrong) or "no cookie breaks its prefix",
+                    "a browser refuses these cookies" if wrong else "", vulnerable=bool(wrong)))
+                seen = [urlsplit(c.url).hostname or "" for c in captured(self.run_context)]
+                lead = exposed_to_siblings(cookies, parsed.hostname or "", [*seen, *self.allowed_hosts])
 
             checked = [t for t in tests if t.checked]
             vulnerable = any(t.vulnerable for t in checked)
@@ -162,7 +173,10 @@ class CryptoValidator(Validator):
                     failures=[t.failure for t in failed], refused=sum(t.refused for t in failed))
                 return sends.result(self.get_name(), finding.vulnerability_class, "crypto")
 
-            return judge_transport(tests, finding.vulnerability_class, self.get_name())
+            result = judge_transport(tests, finding.vulnerability_class, self.get_name())
+            if lead:
+                result.summary += f" Lead, not confirmed: {lead}."
+            return result
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"Crypto validation error: {e}")
             return ValidationResult(
@@ -278,6 +292,12 @@ def check_hsts(scheme: str, hsts: str | None) -> CryptoTestResult:
     return CryptoTestResult("HSTS Header", True, "low", f"HSTS present: {hsts}", "", vulnerable=False)
 
 
+def without_value(cookie: str) -> str:
+    """A Set-Cookie with its name and attributes; the value is a credential."""
+    first, sep, attributes = cookie.partition(";")
+    return f"{first.split('=', 1)[0].strip()}=[withheld]{sep}{attributes}"[:200]
+
+
 def check_cookies(set_cookies: list[str]) -> CryptoTestResult:
     """Secure / HttpOnly / SameSite on each Set-Cookie. Ported: each cookie is
     checked on its own, so one hardened cookie no longer hides another."""
@@ -295,7 +315,7 @@ def check_cookies(set_cookies: list[str]) -> CryptoTestResult:
         return CryptoTestResult(
             "Cookie Attributes", False, "medium",
             "Set-Cookie: " + "; ".join(gaps),
-            "Set-Cookie: " + " | ".join(c[:200] for c in set_cookies), vulnerable=True,
+            "Set-Cookie: " + " | ".join(without_value(c) for c in set_cookies), vulnerable=True,
         )
     return CryptoTestResult("Cookie Attributes", True, "low", "Cookie carries Secure/HttpOnly/SameSite", "",
                             vulnerable=False)

@@ -330,6 +330,9 @@ _LEG_CONFIRMATIONS = {
     # AV-RESET-*: the reset flow; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.reset_flow >= 20.
     "reset_flow",
+    # validators.session_identity: accounts and objects of the run; each needs allow_mutating_replay and an
+    # entry of its own in mutating_ceiling_by_check (guardrails.CEILING_LEGS).
+    "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

@@ -29,7 +29,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
         "idor", "bfla", "path_traversal", "csrf", "websocket", "client_request_path",
         "public_backend_exposure", "script_inclusion", "cross_site_leak", "oauth_redirect_address",
-        "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade", "reset_account_swap"),
+        "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade", "reset_account_swap",
+        "computable_identifier"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
@@ -48,8 +49,9 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "auth", "jwt", "oauth", "saml_signature_bypass", "session_fixation", "session_timeout",
         "session_expiry", "session_after_password_change", "session_id_in_url", "reset_token",
         "otp_reuse", "refresh_token_reuse", "account_identity_confusion", "header_identity_trust",
-        "web_messaging", "oauth_pkce_bypass", "oauth_code_replay", "reset_link_poisoning",
-        "reset_token_reuse", "reset_without_token", "reset_token_outlives_change"),
+        "web_messaging", "session_puzzling", "parallel_sessions",
+        "lookalike_account", "captcha_bypass", "passkey_bypass", "oauth_pkce_bypass", "oauth_code_replay",
+        "reset_link_poisoning", "reset_token_reuse", "reset_without_token", "reset_token_outlives_change"),
     "A08:Integrity-Failures": ("deserialization", "prototype_pollution", "client_prototype_pollution", "api_security"),
     "A10:SSRF": ("ssrf",),
 }

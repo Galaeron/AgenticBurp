@@ -358,6 +358,13 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "mail_sink.enabled",
     # Finished OAuth flows sign in and redeem codes.
     "validators.oauth.complete_flows",
+    # They log in, register and make objects with the run's accounts.
+    "validators.session_identity.puzzling",
+    "validators.session_identity.parallel_sessions",
+    "validators.session_identity.computable_ids",
+    "validators.session_identity.lookalike_names",
+    "validators.session_identity.captcha",
+    "validators.session_identity.passkeys",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

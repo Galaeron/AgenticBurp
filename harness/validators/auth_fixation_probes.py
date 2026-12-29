@@ -9,7 +9,7 @@ validator's `_send_alone` / `_fixed_id_authenticates` (the gated client + global
 every verdict through its `_fixation_outcome`, which alone may mark a control as held.
 
 Session id values and passwords never reach a summary or evidence: they name cookie and
-parameter names, and every URL they print passes `redact_session_ids_in_url`.
+parameter names, and every URL they print passes `private_sends.Keeper().url`.
 
 Owner answer 5 (2026-12-02): a URL session id the login does not adopt is no fixation lead and
 no longer blocks the fixation check's held control (URL_NOT_ADOPTED marks that probe result).
@@ -27,7 +27,8 @@ from urllib.parse import unquote_plus, urljoin, urlsplit, urlunsplit, quote
 
 import httpx
 
-from harness.security import is_session_id_param, redact_session_ids_in_url
+from harness.private_sends import Keeper
+from harness.security import is_session_id_param
 from .auth_sequence_support import (_anonymous_denial, _authenticated_signal, _find_key,
                                     _parse_body, _session_cookies, _USER_KEYS)
 
@@ -161,7 +162,7 @@ class _FixationProbesMixin:
             f"Session fixation confirmed: the pre-login {names} survived login and alone "
             f"reaches the authenticated {urlsplit(url).path}.",
             f"Pre-auth {names} was not rotated by a successful login (HTTP {resp.status_code}). "
-            f"GET {redact_session_ids_in_url(url)} with only that cookie returned an authenticated page "
+            f"GET {Keeper().url(url)} with only that cookie returned an authenticated page "
             f"(HTTP {status}, a logout control or the account's username), while the same request with "
             f"no session was denied ({denial}): an attacker-planted id becomes a logged-in session.",
             # Ticket 6: the login that kept the id (baseline), the fixed id alone reaching
@@ -215,7 +216,7 @@ class _FixationProbesMixin:
                 f"session id rotated on login and the old {names} is invalidated: the new id alone "
                 f"reaches {path} while the old id alone is denied ({old_denial})",
                 f"Login answered HTTP {login.status_code} and replaced every pre-login {names}. GET "
-                f"{redact_session_ids_in_url(url)} with only the new id returned an authenticated page "
+                f"{Keeper().url(url)} with only the new id returned an authenticated page "
                 f"(HTTP {status}); with only the old id it was denied ({old_denial}), as was the request "
                 f"with no session ({denial}). Cookie values redacted.",
                 held=True, artifacts=dict(baseline=login, attack=old_read, controls=[new_read, anon_read]))
@@ -237,7 +238,7 @@ class _FixationProbesMixin:
             f"Session fixation confirmed: the login rotated {names}, but the old pre-login id was not "
             f"invalidated and alone still reaches the authenticated {path}.",
             f"A successful login (HTTP {login.status_code}) issued a new {names}. GET "
-            f"{redact_session_ids_in_url(url)} with only the OLD pre-login id returned an authenticated "
+            f"{Keeper().url(url)} with only the OLD pre-login id returned an authenticated "
             f"page (HTTP {status}, a logout control or the account's username); {seen_new}while the same "
             f"request with no session was denied ({denial}). The id was rotated but the old one was not "
             f"invalidated, so an attacker-planted pre-login id is a logged-in session. Cookie values "
@@ -319,7 +320,7 @@ class _FixationProbesMixin:
             f"no session adoption: the login replaces a client-chosen {listed} with a fresh id, which "
             f"reaches {path} while the made-up id alone is denied ({made_denial})",
             f"Login presenting only a made-up {listed} answered HTTP {resp.status_code} with new values. "
-            f"GET {redact_session_ids_in_url(url)} with only the fresh id returned an authenticated page "
+            f"GET {Keeper().url(url)} with only the fresh id returned an authenticated page "
             f"(HTTP {status}); with only the made-up id it was denied ({made_denial}), as was the request "
             f"with no session ({denial}). Cookie values redacted.",
             held=True, artifacts=dict(baseline=resp, attack=made_read, controls=[fresh_read, anon_read]))
@@ -331,7 +332,7 @@ class _FixationProbesMixin:
             f"Session fixation confirmed: the server adopted a client-chosen session id ({names}, in "
             f"the {carrier}) at login, and that made-up id alone reaches the authenticated {path}.",
             f"A login presenting only a made-up {names} that the server never issued answered HTTP "
-            f"{resp.status_code} and kept it. GET {redact_session_ids_in_url(url)} with only that id "
+            f"{resp.status_code} and kept it. GET {Keeper().url(url)} with only that id "
             f"returned an authenticated page (HTTP {status}, a logout control or the account's "
             f"username), while the same request with no session was denied ({denial}): an attacker "
             f"can pick a session id, plant it, and share the victim's login without first obtaining "
@@ -421,7 +422,7 @@ class _FixationProbesMixin:
                 "inconclusive",
                 f"Observation, not confirmed: {seen}; the URL id alone reaches the authenticated "
                 f"{path}, but the control with a made-up URL id did not hold: {why}",
-                f"GET {redact_session_ids_in_url(url)} with only the URL id returned an "
+                f"GET {Keeper().url(url)} with only the URL id returned an "
                 f"authenticated page (HTTP {status}); with no session it was denied ({denial}); with "
                 f"a made-up {sid.name} in the URL {why}. Session id values redacted.",
                 artifacts=dict(baseline=anon_read, attack=id_read,
@@ -430,7 +431,7 @@ class _FixationProbesMixin:
             "confirmed",
             f"Session id exposed in the URL: the live session id travels as {where}, and that URL "
             f"id alone reads the authenticated {path} as the logged-in user.",
-            f"GET {redact_session_ids_in_url(url)} carrying only the URL id ({via}) returned an "
+            f"GET {Keeper().url(url)} carrying only the URL id ({via}) returned an "
             f"authenticated page (HTTP {status}, a logout control or the account's username); the "
             f"same read with a made-up {sid.name} in the URL was denied ({made_denial}), as was the "
             f"read with no session ({denial}). The URL carries the live session, so browser "

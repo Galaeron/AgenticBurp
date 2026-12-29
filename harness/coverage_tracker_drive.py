@@ -101,6 +101,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "oauth_flow",
     # one mailbox and one password an account: a mail is matched to the request it follows
     "reset_flow",
+    # logins, registrations and objects of the run's accounts: one at a time
+    "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
 })
 # Read-only legs whose oracle is a response diff, a reflected header or an
 # out-of-band callback on a unique token: safe to overlap on a GET/HEAD/OPTIONS cell.

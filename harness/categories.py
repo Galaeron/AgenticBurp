@@ -76,6 +76,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A server that trusts the type of a JSON value (CWE-1287, AV-TYPE-01), and two layers that
     # read different values of a name sent twice (CWE-235, WSTG-INJT-04).
     "type_confusion", "repeated_parameter",
+    # validators.session_identity: whose session, whose name, which identifier (P21).
+    "session_puzzling", "parallel_sessions", "computable_identifier", "lookalike_account", "captcha_bypass",
+    "passkey_bypass",
     # P19: an OAuth flow finished in a way the right client never would (oauth_flow_validator): the code
     # sent elsewhere (CWE-601), taken without its verifier (CWE-1390), twice (CWE-294), by another client
     # (CWE-863), linked to another account (CWE-352), or worth more scope than agreed (CWE-863).
@@ -355,6 +358,14 @@ _SYNONYMS: dict[str, str] = {
     "reset_account_swap": "reset_account_swap", "reset account swap": "reset_account_swap",
     "reset_without_token": "reset_without_token", "reset without token": "reset_without_token",
     "reset_token_outlives_change": "reset_token_outlives_change", "reset token outlives change": "reset_token_outlives_change",
+    "session_puzzling": "session_puzzling", "session puzzling": "session_puzzling",
+    "parallel_sessions": "parallel_sessions", "parallel sessions": "parallel_sessions",
+    "computable_identifier": "computable_identifier", "computable identifier": "computable_identifier",
+    "lookalike_account": "lookalike_account", "lookalike account": "lookalike_account",
+    "captcha_bypass": "captcha_bypass", "captcha bypass": "captcha_bypass",
+    "passkey_bypass": "passkey_bypass", "passkey bypass": "passkey_bypass",
+    "concurrent sessions": "parallel_sessions", "homoglyph username": "lookalike_account",
+    "webauthn bypass": "passkey_bypass", "session variable overloading": "session_puzzling",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",

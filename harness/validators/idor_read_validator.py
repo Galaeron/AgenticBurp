@@ -57,6 +57,7 @@ from harness import access_control_gate, global_throttle, guardrails, run_change
 from harness.intermediary_block import intermediary_block, throttled
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
 from . import effects as fx
@@ -154,7 +155,7 @@ def _denial(status, body: str, location: str) -> str:
     if status in _REDIRECT:
         path = urlsplit(location or "").path or ""
         if any(_LOGIN_SEGMENT.match(seg) for seg in path.split("/") if seg):
-            return f"HTTP {status} redirect to the login page {location}"
+            return f"HTTP {status} redirect to the login page {Keeper().url(location)}"
         return ""
     if status is not None and 200 <= status < 300:
         if any(tok in (body or "").lower()[:400] for tok in _LOGIN_WALL):

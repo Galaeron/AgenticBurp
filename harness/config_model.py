@@ -256,6 +256,7 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement_terms.max_phase": (Optional[StrictStr], None),
     "engagement_terms.target": (Optional[StrictStr], None),
     "engagement_terms.operator": (Optional[StrictStr], None),
+    "engagement_terms.one_session_per_account": (StrictBool, False),
     # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and
     # only with the engagement_terms acknowledgement (target, operator, start, end).
     "unsafe_mode.enabled": (StrictBool, False),

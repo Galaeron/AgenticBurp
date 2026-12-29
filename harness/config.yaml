@@ -1723,6 +1723,21 @@ validators:
     # leads. On top come only the revocations of the tokens the check was issued: 2 a token at most.
     max_writes: 60
     proof_repeats: 3
+  # Whose session, whose name, which identifier. Each check has its switch; all are off. All but
+  # cookie_prefixes write, with accounts and objects of the run only: they also need active_enabled,
+  # allow_mutating_replay and an entry in mutating_ceiling_by_check (the least is in brackets). See
+  # docs/WRITE_CHECKS.md.
+  session_identity:
+    puzzling: false                # a first step that signs in (session_puzzling: 15), WSTG-SESS-08
+    parallel_sessions: false       # two sessions at once (parallel_sessions: 2), WSTG-SESS-11; a finding only with
+                                   # engagement_terms.one_session_per_account: true
+    computable_ids: false          # ids that can be computed (computable_ids: 6), CWE-340
+    lookalike_names: false         # a second account that looks the same (lookalike_name: 7), WSTG-IDNT-05
+    cookie_prefixes: false         # __Host- and __Secure- cookies that break their rules; reads captures only
+    captcha: false                 # a captcha that is not checked (captcha_bypass: 19); nothing is solved
+    passkeys: false                # a passkey login that is not checked (passkey: 19)
+    max_requests: 60               # writes and first reads of one check; closing reads are not counted
+    max_candidates: 50             # computed ids that are read; 50 is also the most
   # The whole password-reset flow with accounts of the run (AV-RESET-*, validators/reset_flow_validator.py):
   # our host in the mailed link, a token used twice, a token with another account's name, no token at all, a
   # token that outlives a password change (CWE-640, CWE-639). A mail that arrived or a login that works proves
