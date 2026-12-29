@@ -295,6 +295,9 @@ _LEG_CONFIRMATIONS = {
     # Query-language injection (WSTG-INJT-06, -09, AV-QLI-01): GET/HEAD query inputs;
     # a POST search body needs allow_mutating_replay (capability_for_check).
     "query_injection",
+    # Values that end up as code, as a program's option or as a page directive (P13): GETs, plus
+    # captured writes only when the write gates admit them.
+    "code_eval", "argument_option", "page_directives",
     # authz-reads (AV-ATHN-HDR-01): GET-only header probes on a self-scoped read.
     "authz_reads",
     # graphql-authz (WSTG-APIT-99): query operations only; a POSTed query needs
@@ -313,6 +316,9 @@ _LEG_CONFIRMATIONS = {
     # In-band SQL/LDAP/XPath injection, denied-read spellings and GraphQL introspection:
     # GETs, plus captured writes only when the write gates admit them.
     "inband_injection", "access_bypass", "graphql",
+    # AV-TYPE-01, WSTG-INJT-04: reads; a POST search and an owned login need allow_mutating_replay
+    # and an entry in mutating_ceiling_by_check.
+    "type_confusion", "repeated_parameters",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

@@ -105,6 +105,16 @@ in practice the ceiling must be 20 and the check must have sent none. The first 
 the last are the captured one; the others carry a statement that only waits. Nothing is deleted: a
 POST that stores its input stores these too. PUT, PATCH, DELETE and sign-ins are never used.
 
+# One call to our listener on a POST (`validators.ssti.execution_proof`, `validators.deserialization.execution_proof`)
+
+Both are off. They replay the captured request, whatever its method, with a payload in one input. The payload's
+only effect is that the target loads or looks up one address of our own listener; the inert twin has none.
+A GET needs `allow_mutating_replay` too. A write also needs `mutating_ceiling_by_check.execution_proof`: 9 for one
+template payload that is confirmed at `repeats: 3` (8, and the captured request once more, so that the last value the target got is its
+own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count on the
+same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
+could not be sent again, the finding says `RESIDUAL STATE`.
+
 # Multi-step business flows (`business_flow`, R11-7)
 
 `harness/validators/business_flow_validator.py` replays the run's own captured
@@ -563,3 +573,55 @@ to the same service again. Each post opens a session of its own; only what that 
   page does not show that, the result says `LEFT CHANGED`.
 
 Tests: `harness/test_saml_signature_leg.py`, `harness/test_saml_wrapping.py`.
+
+# A call to the listener, repeated (`command_injection`, `xxe`, `deserialization_oob`)
+
+A page that fetches every address in a text calls the one in a payload as well. So once a payload's address was called,
+`harness/validators/call_proof.py` sends the payload and its controls in a random order, each with an address of its own. All of the
+payload's must be called and none of a control's. Pages differ in which addresses they take, so there are two kinds of control, both sent:
+the payload's words without a sign (`,curl -s <address>`; in XML an entity of plain text), and its very signs without a program
+(`;<address>`; in XML the same words in a comment). For the pickle beacon it is a pickle that only holds the text.
+
+- A GET: 8 of each. A write: 3 of each, so **6** more writes, counted against the check's
+  `validators.mutating_ceiling_by_check` entry. A repeat the ceiling refuses leaves the result `inconclusive`.
+- A control that was called is a lead for server-side request forgery, never a confirmation of the class.
+- Where the value is handed to a program that itself fetches addresses, the control is called too, so a real injection there stays a
+  lead; `validators.timing_proof` can still prove it.
+
+Tests: `harness/test_call_proof.py`.
+
+# Values that end up as code, as an option or as a page directive (`code_eval`, `argument_option`, `page_directives`)
+
+`harness/validators/value_probe.py` holds what the three share. They read by default: a GET, or a POST the gate itself
+calls a read. Any other POST, PUT or PATCH is a write and is sent only with `validators.allow_mutating_replay` and an entry
+of the check's own in `validators.mutating_ceiling_by_check` with room for **19** requests; without them nothing is sent. HEAD
+and DELETE are never replayed.
+
+| Part of one input | Requests |
+|---|---|
+| the examination | at most 12 |
+| the closing repeats, only for something about to be confirmed | 3 of the attack and 3 of its controls, in a random order (a read: 8 and 8) |
+| the captured request, last | 1 |
+
+- The ceiling is per finding, so 20 pays for one input of a write; the others are named as not tested.
+- A PUT or PATCH always ends with the captured request, which puts the value back, whatever the result. When it is
+  refused or not answered, the result says `LEFT CHANGED` and the change log `restore_failed`.
+- A POST cannot be undone: the result says `LEFT CHANGED` and how many POSTs with test values were sent.
+- The values store nothing but themselves: words, numbers, a version option, a directive, an address of the listener.
+
+Tests: `harness/test_value_probes.py`, `harness/test_clean_twin_values.py`.
+
+## Odd types and repeated names (`validators.type_confusion`, `validators.repeated_parameters`, off by default)
+
+Both read. Two of their requests are writes to the gate and need `allow_mutating_replay` and an entry in
+`mutating_ceiling_by_check`:
+
+- a POST search, only when its capture shows one (`probe_inputs.not_a_search`): `type_confusion` needs 12,
+  `repeated_parameters` 14, `query_injection` 15. The closing repeats count, so 20 (the hard limit) gives the full proof;
+- the declared login of an identity the run owns (`role.login`, JSON): `type_confusion` needs 16 and uses at most 20. Only
+  the password field changes. It confirms only when the session it got is shown to be that account's: a JWT with the same
+  `sub`, or the answer of `transport.session_probe.path` or of a captured GET of that identity (GETs, outside the
+  ceiling). The answer has to name the account, be a `/me`, or differ for another identity of the run; else a lead. A right login goes out between the wrong ones and again at the end; when that
+  last one fails, the result says `LEFT CHANGED` (the account may be locked). The sessions it opened are left to expire.
+
+Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.

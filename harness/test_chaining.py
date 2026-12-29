@@ -221,12 +221,16 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "workflow_circumvention",
         # A hosted back end read as a visitor (public_backends): a standalone class, no rule yet.
         "public_backend_exposure",
+        # P13 (code_eval, argument_option, page_directives): standalone classes, no rule yet.
+        "code_eval", "argument_injection", "page_directive_injection",
         # One-time credential reuse (one_time_credential): standalone classes, no rule yet.
         "otp_reuse", "refresh_token_reuse",
         # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.
         "lost_update",
         # Browser messages: standalone flaws of one page, no chain rule yet.
         "web_messaging", "client_request_path",
+        # Odd types and repeated names: standalone flaws of one read, no chain rule yet.
+        "type_confusion", "repeated_parameter",
         # An introspection finding has a rule through its graphql_introspection tag only.
         "graphql",
     })

@@ -166,7 +166,7 @@ class BrokerLifecycleTests(_BrokerFixture, unittest.TestCase):
         token, box = CancelToken(), {}
 
         def target():
-            box["result"] = ffuf_runner.run_sync("http://localhost:5002", cancel=token,
+            box["result"] = ffuf_runner.run_sync("http://localhost:5002", state_changing=True, cancel=token,
                                                  timeout=60)
 
         t = threading.Thread(target=target, daemon=True)
@@ -180,7 +180,7 @@ class BrokerLifecycleTests(_BrokerFixture, unittest.TestCase):
         self.assertTrue(any(c[:2] == ["rm", "-f"] for c in self.docker_calls()))
 
     def test_ffuf_caller_unboundable_timeout_launches_nothing(self):
-        result = ffuf_runner.run_sync("http://localhost:5002", timeout=0)
+        result = ffuf_runner.run_sync("http://localhost:5002", state_changing=True, timeout=0)
         self.assertIn("timeout", result.error or "")
         self.assertEqual(self.events(), [])
 

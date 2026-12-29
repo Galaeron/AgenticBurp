@@ -47,7 +47,7 @@ from harness import guardrails
 from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import SentAnswer, Validator, ValidationResult
-from .command_injection_validator import _wait_for_any
+from .call_proof import wait_for_any as _wait_for_any
 from .injection_targets import (PARTIAL_COVERAGE, coverage_note, mutate, param_targets,
                                 replay_headers, select_targets, tested_inputs)
 from .readiness import Refusal

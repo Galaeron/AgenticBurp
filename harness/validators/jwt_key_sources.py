@@ -29,11 +29,11 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import harness.collaborator as _collab
 from harness.access_shown import access_shown, mask_volatile, refusal
 from harness.control_outcome import CONTROL_HELD, INCONCLUSIVE
 from harness.intermediary_block import throttled
 from .base import ValidationResult
+from .callback_listener import callback_listener
 from .jwt_forge_validator import _answers_materially_same
 from .jwt_weak_secret import DIGESTS
 
@@ -213,18 +213,7 @@ class KeySources:
 
     def _listener(self, target_url: str) -> tuple[Any, str]:
         """(listener, "") or (None, why no address can be served to this target)."""
-        from .jndi_injection_validator import callback_unavailable_reason
-        if not self.oob_callbacks_enabled:
-            return None, callback_unavailable_reason(oob_enabled=False, advertise_host=None, target_url=target_url)
-        try:
-            listener = _collab.resolve(self._collaborator)
-        except (OSError, ValueError) as exc:
-            return None, f"the callback listener could not start ({type(exc).__name__})"
-        if _collab.listener_stopped(listener):
-            return None, "the callback listener is stopped"
-        why = callback_unavailable_reason(oob_enabled=True, target_url=target_url,
-                                          advertise_host=getattr(listener, "advertise_host", None))
-        return (None, why) if why else (listener, "")
+        return callback_listener(self._collaborator, self.oob_callbacks_enabled, target_url)
 
     async def examine(self, leg: Any, case: Any, plain: ValidationResult) -> ValidationResult:
         """`plain` (jwt_forge's own unconfirmed verdict) with what this check found added to it,

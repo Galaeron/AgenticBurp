@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 
+from harness.coverage_model_catalog_inputs import INPUT_ROWS
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
@@ -18,9 +19,9 @@ from harness.coverage_model_checks import (
     _is_authed_read, _is_denied_get, _is_file_upload_write, _is_get, _is_graphql, _is_graphql_endpoint,
     _is_object_scoped, _is_object_update, _is_page_read, _is_registration, _is_saml_acs,
     _is_websocket_endpoint,
-    _issues_session_cookie,
-)
+    _issues_session_cookie)
 
+from harness.coverage_model_catalog_values import VALUE_ROWS
 
 # ---------------------------------------------------------------------------
 # The catalog — the fixed check list (I1)
@@ -713,6 +714,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "nosql", _accepts_input, "nosql",
           "Test for NoSQL query manipulation",
           "NoSQL injection"),
+    *VALUE_ROWS,        # values that end up as code, as a program's option or as a page directive
     # Query-language injection (query_injection_validator): per scalar input, the
     # captured value twice and a no-match value, then a balanced always-true and
     # always-false pair per quote style, judged on the identities of the records
@@ -851,9 +853,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "deserialization", _accepts_body, "deserialization_oob",
           "Test for unsafe deserialization of user-supplied data",
           "Insecure deserialization"),
-    # JNDI lookup injection (Log4Shell class) is the one code-injection mechanism a
-    # leg proves; eval-style and remote-file code injection stay untested here. Logged
-    # headers ride every request, so the row is per endpoint, not per parameter.
+    # Per endpoint: logged headers ride every request. Evaluators have AV-CODE-EVAL-01.
     Check("WSTG-INJT-11", "Code injection (JNDI lookup, Log4Shell class)", Phase.ENDPOINT,
           "jndi_injection", _any_request, "jndi_injection",
           "Place a DNS-only ${jndi:dns://...} lookup of a per-attempt collaborator token in "
@@ -1195,6 +1195,6 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
 })
 CHECK_CATALOG = tuple(
     dataclasses.replace(c, caller_independent=True) if c.id in _CALLER_INDEPENDENT_CHECKS else c
-    for c in CHECK_CATALOG)
+    for c in CHECK_CATALOG + INPUT_ROWS)
 
 CHECKS_BY_ID: dict[str, Check] = {c.id: c for c in CHECK_CATALOG}

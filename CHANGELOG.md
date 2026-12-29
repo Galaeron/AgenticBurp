@@ -29,6 +29,25 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   of another site that can make the page run script, or gets the user's data as an answer; an address part that moves the page's
   own request to another path; and the page's own script sending the visitor to any site. Every request that is not a read stays in
   the browser. At most 20 page loads a run.
+- `ffuf` no longer starts outside a run unless `engagement.discovery_state_changing` is on: its wordlist holds words that act
+  (disable, lock, reset), and only a run can hold back single requests.
+- `validators.ssti.execution_proof` and `validators.deserialization.execution_proof` (off): show that an input runs a function, by one
+  call to the harness's own listener and nothing else. Templates: Smarty, Blade, ERB, Haml and Slim. Objects: Java, by a name
+  lookup, which needs a domain of yours in `collaborator.dns_zone` (and `dns_port`). Never confirmed when an inert twin calls too.
+- **`command_injection`, `xxe` and `deserialization_oob` could confirm a page that fetches any address it sees**, a link preview for
+  example. A call to the harness's listener now confirms only when controls with an address and nothing to run are not called; such
+  a page is a lead for `ssrf`. For a write this needs 6 more in the check's entry of `mutating_ceiling_by_check`.
+- **`query_injection` could confirm a page that changes by itself**: it now follows the value over 8 repeats a side in a random order.
+  A POST search needs a ceiling of 15. `more_languages` (off) adds JMESPath, PartiQL and the objects Elasticsearch and DynamoDB take.
+- `validators.code_eval` (off): whether a value reaches an evaluator of JavaScript, Python, Ruby or PHP, by a product of two random
+  numbers. No function call, import, file or wait. A calculator or a formula field in a closed language is a lead.
+- `validators.argument_option` (off): whether a program reads a value as one of its options, by its version text, its error for an
+  option it does not have, or a call to the harness's listener. Only on inputs with evidence of such a program.
+- `validators.page_directives` (off): server-side and edge-side includes, by a date in a random format, a condition, or an include
+  of the harness's listener.
+- `validators.type_confusion` (off): a JSON value, or the password of a login the run owns, sent as another type. Confirmed only when
+  that gets what the right type is refused, and for a login only when the session is shown to be that account's.
+- `validators.repeated_parameters` (off): a value that is refused alone and given beside an allowed one of the same name.
 - Two speed tests counted seconds and failed on a slow build machine with unchanged code; they now measure that machine first.
 
 ### Excluded paths and the time window hold for every sender

@@ -125,10 +125,14 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     # qli (Strix borrow, 2026-11-30): the balanced true/false matrix leg.
     "WSTG-INJT-06": ("LDAP Injection", "ldap_injection", "query_injection"),
     "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
+    # P13: server-side and edge-side includes.
+    "WSTG-INJT-08": ("SSI Injection", "page_directive_injection", "page_directives"),
     # graphql-authz-20261201: GraphQL object-level authorization (class idor).
     "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
     # browser-messages-20261228: messages from another window, proven in the browser (CWE-346).
     "WSTG-CLNT-11": ("Web Messaging", "web_messaging", "browser_messages"),
+    # P15: a value that is refused alone and gets through beside an allowed one (CWE-235).
+    "WSTG-INJT-04": ("HTTP Parameter Pollution", "repeated_parameter", "repeated_parameters"),
 }
 
 
@@ -157,6 +161,11 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-PWCHANGE-01": ("session_after_password_change", "password_change_session"),
     # qli: JSONPath, OData, Lucene and Cypher (CWE-943); WSTG has no close sub-test.
     "AV-QLI-01": ("query_language_injection", "query_injection"),
+    # P13: INJT-11's row is the JNDI leg's; WSTG has no test for a program's options.
+    "AV-CODE-EVAL-01": ("code_eval", "code_eval"),
+    "AV-ARG-OPTION-01": ("argument_injection", "argument_option"),
+    # P15: a JSON value of another type (CWE-1287); WSTG has no sub-test for it.
+    "AV-TYPE-01": ("type_confusion", "type_confusion"),
     # authz-reads: identity read from a request header (CWE-290); closest WSTG: ATHN-04.
     "AV-ATHN-HDR-01": ("header_identity_trust", "authz_reads"),
     # owner answer 16 (2026-12-02): the leg's owner-filter and expansion checks; the
@@ -421,7 +430,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 93)
+        self.assertEqual(rep["totals"]["requirements"], 98)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

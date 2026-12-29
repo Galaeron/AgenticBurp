@@ -82,9 +82,10 @@ The validators are registered in `ValidatorRegistry.__init__()`, each togglable.
 
 **Active (gated by `validators.active_enabled`):**
 - **In-band probes:** inband_injection (SQL, LDAP, XPath), graphql, access_bypass, ssti, path_traversal, open_redirect, verb_tamper, cors, csp, crypto, header_injection, csrf, oauth, http_request_smuggling, web_cache_poisoning, api_security, websocket, recon
-- **Out-of-band (collaborator callbacks):** ssrf, xxe, command_injection, deserialization_oob -- use an in-process HTTP callback server (`collaborator.py`) on an ephemeral loopback port
+- **Out-of-band (collaborator callbacks):** ssrf, xxe, command_injection, deserialization_oob -- use an in-process HTTP callback server (`collaborator.py`) on an ephemeral loopback port. With `execution_proof` on (default OFF), `ssti` and `deserialization_oob` also ask whether the input runs a function, by one call to that listener (`execution_proof.py`)
 - **Replay/forge:** jwt_forge (incl. guessable HMAC secrets; with `key_sources`, keys named by the token: jku, x5u, kid), sqlmap (Docker), race_condition (concurrent burst), rate_limit, toctou
 - **Multi-request:** sequence, auth_sequence, stored_xss, file_upload, reset_token
+- **One input read two ways:** type_confusion (a JSON value of another type), repeated_parameters (one name sent twice); both default OFF
 - **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint), browser_messages (messages from other windows, moved requests, redirects by script; default OFF)
 - **Cross-identity:** cross_identity (Autorize-style, default OFF, opt-in)
 

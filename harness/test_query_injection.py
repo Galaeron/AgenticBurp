@@ -29,7 +29,10 @@ from urllib.parse import parse_qs, urlsplit
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.test_r11_8b_session_legs import _LegBase
 from harness.validators.query_injection_validator import QueryInjectionValidator
+from harness.validators.random_order import READ_REPEATS
 
+# A confirmation is sent again before it stands: both sides READ_REPEATS times.
+_CLOSING = 2 * READ_REPEATS
 _RECS = [
     {"id": 1, "name": "ann", "status": "active", "dept": "sales"},
     {"id": 2, "name": "bob", "status": "active", "dept": "eng"},
@@ -380,10 +383,14 @@ class QueryInjectionDispatchTests(_LegBase, unittest.TestCase):   # named for th
             self.assertEqual(c["status"], 200)
             self.assertEqual(c["count"], len(c["ids"]))
         # Every send kept the sibling (page) fixed and went to the one input.
-        self.assertEqual(len(app.received), 7)
-        self.assertEqual(raw["sends_per_input"], [7])
+        self.assertEqual(len(app.received), 7 + _CLOSING)
+        self.assertEqual(raw["sends_per_input"], [7 + _CLOSING])
         self.assertTrue(all(q.get("page") == "1" for _m, _p, q in app.received))
-        self.assertEqual(app.values(), [c["value"] for c in inp["cells"]])
+        self.assertEqual(app.values()[:7], [c["value"] for c in inp["cells"]])
+        # The closing proof: the true value as often as the false value and the twin together.
+        closing = app.values()[7:]
+        self.assertEqual(closing.count(cells["true"]["value"]), READ_REPEATS)
+        self.assertEqual(set(closing) - {cells[k]["value"] for k in ("true", "false", "twin")}, set())
 
     def test_parameterised_jsonpath_does_not_confirm(self):
         app = self.fixture("safe")
@@ -415,7 +422,7 @@ class QueryInjectionDispatchTests(_LegBase, unittest.TestCase):   # named for th
         cells = {c["kind"]: c for c in raw["inputs"][0]["cells"]}
         self.assertEqual(cells["true"]["value"], "active' or status=status or 'active")
         self.assertEqual(cells["false"]["ids"], [])
-        self.assertEqual(raw["sends_per_input"], [7])
+        self.assertEqual(raw["sends_per_input"], [7 + _CLOSING])
 
     def test_parameterised_xpath_does_not_confirm(self):
         app = self.fixture("safe")
@@ -440,7 +447,7 @@ class QueryInjectionDispatchTests(_LegBase, unittest.TestCase):   # named for th
         self.assertEqual(cells["false"]["value"], "sales)(&(dept=sales)(!(dept=*))")
         self.assertEqual(cells["twin"]["value"], "*xx|xdept=*xxdept=salesx")
         self.assertEqual(inp["broadened"], ["id=2", "id=4"])
-        self.assertEqual(raw["sends_per_input"], [7])
+        self.assertEqual(raw["sends_per_input"], [7 + _CLOSING])
 
     def test_escaped_ldap_filter_does_not_confirm(self):
         app = self.fixture("ldap_safe", param="dept")

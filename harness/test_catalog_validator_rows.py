@@ -47,10 +47,15 @@ def _registered_names() -> set[str]:
                                                 "one_time_credential": {"enabled": True},
                                                 "optimistic_lock": {"enabled": True},
                                                 "browser_messages": {"enabled": True},
+                                                "type_confusion": {"enabled": True},
+                                                "repeated_parameters": {"enabled": True},
                                                 "query_injection": {"enabled": True},
                                                 "jndi_injection": {"enabled": True},
                                                 "prompt_canary": {"enabled": True},
-                                                "public_backends": {"enabled": True}}})
+                                                "public_backends": {"enabled": True},
+                                                "code_eval": {"enabled": True},
+                                                "argument_option": {"enabled": True},
+                                                "page_directives": {"enabled": True}}})
         return set(reg.validators)
     finally:
         reset_default_gate()

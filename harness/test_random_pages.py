@@ -17,8 +17,20 @@ from harness.validators import inband_injection_validator as iv
 from harness.validators import jwt_forge_validator as jv
 from harness.validators import jwt_key_sources as ks
 from harness.validators import nosql_validator as nv
+from harness.validators import random_order
 
 RUNS = 400
+
+
+class _RepeatableOrder(unittest.TestCase):
+    """The secret order of the proofs comes from a fixed seed, so a test gives one answer however often it
+    runs: a page that answers by turns passes one try in 12,870 by design, which failed the suite now and then."""
+
+    def setUp(self):
+        rng = random.Random(20261228)
+        order = patch.object(random_order, "secrets", SimpleNamespace(SystemRandom=lambda: rng))
+        order.start()
+        self.addCleanup(order.stop)
 
 
 def _answer(status, body=""):
@@ -77,7 +89,7 @@ SHAPES = {"query": {}, "path": {"path": "/shops/s1001"},
           "write": {"method": "PUT", "path": "/notes", "body": '{"id": "n-1"}'}}
 
 
-class RandomPageTests(unittest.TestCase):
+class RandomPageTests(_RepeatableOrder):
     def test_a_page_that_answers_by_chance_is_never_confirmed(self):
         rng = random.Random(3)
         for name, shape in SHAPES.items():
@@ -92,6 +104,8 @@ class RandomPageTests(unittest.TestCase):
             with self.subTest(shape=name):
                 self.assertEqual(sum(_run(_by_turns(), **SHAPES[name])[0] is not None for _ in range(RUNS)), 0)
 
+
+class ProofOrderTests(unittest.TestCase):
     def test_the_proof_order_is_not_the_same_twice(self):
         orders = {tuple(nv.random_order(8)) for _ in range(20)}
         self.assertGreater(len(orders), 15)
@@ -154,7 +168,7 @@ def _inband(page, language, *, read_only=True):
     return *asyncio.run(go()), len(sent)
 
 
-class RandomPageInbandTests(unittest.TestCase):
+class RandomPageInbandTests(_RepeatableOrder):
     def confirmed(self, page, **kw):
         return {lang: sum(_inband(page, lang, **kw)[0] is not None for _ in range(RUNS)) for lang in iv._CLASS}
 
@@ -229,8 +243,9 @@ def _jwt(page, key_sources=None):
     return asyncio.run(_JwtLeg(page, key_sources).validate(finding, exchange)), token
 
 
-class RandomPageTokenTests(unittest.TestCase):
+class RandomPageTokenTests(_RepeatableOrder):
     def setUp(self):
+        super().setUp()
         artifacts = patch.object(jv.ValidationResult, "with_artifacts", lambda self, **kw: self)
         artifacts.start()
         self.addCleanup(artifacts.stop)

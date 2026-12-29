@@ -38,7 +38,7 @@ MECHANISM_LABELS = frozenset("""
     python_pickle quantity_tampering rating_tampering refresh_reuse refresh_token_rotation
     registration_mass_assignment saml saml_signature search_query_injection second_factor_bypass
     second_order_xss security.txt security_txt sensitive_file_exposure settlement_tamper stack_trace
-    totp_code_reuse two_factor_bypass two_factor_disable unauthenticated_write unauthorized_update
+    totp_code_reuse type_juggling parameter_pollution http_parameter_pollution two_factor_bypass two_factor_disable unauthenticated_write unauthorized_update
     unauthorized_write user_enumeration username_enumeration verb_tamper verbose_error voucher_misuse
     wallet_payment_skip weak_create_validation weak_lockout weak_password weak_password_policy
     write_authorization_bypass write_integrity

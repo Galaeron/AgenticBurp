@@ -144,7 +144,8 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   Discovery, the crawler and the access matrix do not request addresses that look
   state-changing (logout, delete, disable, approve, ...); they are listed in
   `withheld_operations`, seen but not tested. `engagement.discovery_state_changing: true`
-  requests the action ones (never a logout or a delete) and logs them as changes. The rule
+  requests the action ones (never a logout or a delete) and logs them as changes. ffuf outside a run
+  does not start without that switch; with it, its whole wordlist is sent, unfiltered and not logged. The rule
   reads words (`harness/destructive_urls.py`): it cannot know that `/bye` logs out, or stop
   a page that redirects to `/logout`.
 

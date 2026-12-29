@@ -78,8 +78,9 @@ MUTATING_LEGS = frozenset({
     "password_change_session", "prompt_canary"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
-    "auth_sequence", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
-    "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob"})
+    "auth_sequence", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
+    "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob",
+    "type_confusion", "repeated_parameters"})
 # leg -> (writes needed per finding, an explicit mutating_ceiling_by_check entry required).
 # Kept equal to the legs' own constants by test_guardrails.
 CEILING_LEGS: dict[str, tuple[int, bool]] = {
@@ -102,7 +103,7 @@ OWNER_FLAGS = {"graphql_authz": ("validators.graphql_authz.query_as_read",
 # Legs that need a callback listener (validators.oob_callbacks_enabled): leg -> every
 # case needs one (True), or only the out-of-band cases do and the in-band ones run.
 CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False,
-                 "jwt_forge": False}
+                 "jwt_forge": False, "argument_option": False, "page_directives": False}
 
 
 @dataclass(frozen=True)

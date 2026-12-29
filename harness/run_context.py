@@ -779,6 +779,10 @@ class RunContext:
     withheld_refusals: list = field(default_factory=list, repr=False, compare=False)
     # Inputs proofs by delay were tried on in this run (validators/timing_case.py): key -> result.
     timing_inputs: dict = field(default_factory=dict, repr=False, compare=False)
+    # Inputs execution proofs were tried on in this run (validators/execution_proof.py): key ->
+    # result, and the lock that keeps them to one input, one request, at a time.
+    execution_proofs: dict = field(default_factory=dict, repr=False, compare=False)
+    execution_proof_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     # R11-4b: the instrumentation.RunInstrumentation of the engagement that owns this
     # run, set by investigate_engagement, so a job cancelled before the engagement
     # returned still reports its phase_timings. None: no engagement started.
@@ -870,6 +874,9 @@ class RunContext:
     case_attribution: dict = field(default_factory=dict, repr=False, compare=False)
     # sha256 of a token -> requests validators.jwt_forge.key_sources may still send for it.
     key_source_tokens: dict[str, int] = field(default_factory=dict, repr=False, compare=False)
+    # Inputs asked in this run: leg -> them (validators/probe_inputs.may_ask), and what
+    # code_eval, argument_option and page_directives found on each (validators/value_probe.py).
+    probed_inputs: dict[Any, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def create(cls, *, run_id: str | None = None, allowed_hosts=None,

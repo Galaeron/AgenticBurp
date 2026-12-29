@@ -530,7 +530,7 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
             with self.assertRaises(tool_runner_tree.ToolContainmentUnavailable):
                 tool_runner.run("harness/sqlmap:test", ["-u", "http://x/"], timeout=10,
                                 receipt=receipt)
-            ffuf = ffuf_runner.run_sync("http://shop.test/", timeout=10)
+            ffuf = ffuf_runner.run_sync("http://shop.test/", state_changing=True, timeout=10)
         self.assertEqual(receipt["outcome"], "containment_unavailable")
         self.assertIn("not started", ffuf.error)
         time.sleep(0.5)

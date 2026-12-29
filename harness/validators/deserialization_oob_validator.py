@@ -20,9 +20,11 @@ It fires only where a pickle SINK actually exists: a cookie/param whose current
 value base64-decodes to pickle bytes. It replaces that value with the beacon
 payload and watches for the callback. Scope-gated and, because it executes code on
 the target, self-gated on validators.allow_mutating_replay regardless of HTTP
-method (a GET that triggers RCE is still a state-changing action). No Java/PHP/.NET
-payloads are built -- those have no gadget-free in-process proof, so they stay with
-the passive format-confirmation validator.
+method (a GET that triggers RCE is still a state-changing action).
+
+With validators.deserialization.execution_proof (off) a serialized Java object is tested too, by one
+that only looks a name up when it is read (java_object_proof.py). PHP and .NET have no such object
+without a gadget chain, so they stay with the passive format-confirmation validator.
 """
 from __future__ import annotations
 from harness import scope_lock
@@ -37,12 +39,15 @@ import httpx
 
 import harness.collaborator as _collab
 from harness import global_throttle, guardrails
+from harness.control_outcome import CONTROL_FAILED, INCONCLUSIVE
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, CallProof, closing_calls, repeats_for
 from . import effects as fx
 from .injection_targets import replay_headers
+from .java_object_proof import examine as examine_java, java_places
 
 # Pickle protocol 2-5 frames start \x80 <proto>; protocol 0/1 are printable
 # opcodes and always end with the STOP opcode '.'.
@@ -99,6 +104,12 @@ def _pickle_payload(url: str, shell: bool = False) -> str:
     return base64.b64encode(pickle.dumps(obj)).decode()
 
 
+def _harmless_pickle(url: str, shell: bool = False) -> str:
+    """The control: the beacon's own text in a pickle that only holds it. Reading it calls
+    nothing; a target that fetches addresses out of decoded values calls this one too."""
+    return base64.b64encode(pickle.dumps((f"curl -s {url}" if shell else url,))).decode()
+
+
 # A beacon whose connection never opened cannot have reached the target, so its
 # callback is not waited on. Any other transport failure (a read timeout after
 # the request was written) may have delivered it, so the callback window is
@@ -143,7 +154,8 @@ class DeserializationOobValidator(Validator):
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.OUT_OF_BAND})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
-                 collaborator=None):
+                 collaborator=None, execution_proof=None):
+        self.execution_proof = execution_proof      # execution_proof.ExecutionProof, or None (off)
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self._collab = collaborator
@@ -155,7 +167,12 @@ class DeserializationOobValidator(Validator):
         return sink_candidates(exchange)
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
-        return super().applies(finding, exchange) and bool(self._sink_candidates(exchange))
+        return super().applies(finding, exchange) and (
+            bool(self._sink_candidates(exchange)) or self.has_java_object(exchange))
+
+    def has_java_object(self, exchange: HttpExchange) -> bool:
+        """Whether the Java check is on and has a value to replace."""
+        return self.execution_proof is not None and bool(java_places(exchange))
 
     def _skip(self, why: str, guardrail=None) -> ValidationResult:
         return ValidationResult(self.name, "skipped", "deserialization", summary=why,
@@ -186,6 +203,53 @@ class DeserializationOobValidator(Validator):
         return url, headers, body
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        if not self.has_java_object(exchange):
+            return await self._validate_pickle(finding, exchange)
+        pickled = await self._validate_pickle(finding, exchange) if self._sink_candidates(exchange) else None
+        if pickled is not None and pickled.confirmed:
+            return pickled
+        if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
+            return self._skip("target origin is out of scope",
+                              guardrails.make("scope", reason="target origin is out of scope"))
+        result = await examine_java(self, self.execution_proof, finding, exchange)
+        if pickled is not None and not result.confirmed:
+            result.summary = f"{pickled.summary} {result.summary}"
+            result.evidence = f"{pickled.evidence} {result.evidence}".strip()
+        return result
+
+    async def _close(self, finding: Finding, exchange: HttpExchange, method: str, collab, loc: str, name: str,
+                     shell: bool) -> tuple[CallProof, guardrails.Guardrail | None]:
+        """The beacon that called against pickles that only hold an address (call_proof.py)."""
+        held: list = []
+
+        async def send(value: str):
+            url, headers, body = self._mutate(exchange, loc, name, value)
+            try:
+                await global_throttle.acquire(self.run_context)
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                            timeout=self.timeout, follow_redirects=False, verify=False) as client:
+                    return await client.request(method, url, headers=headers or None, content=body or None,
+                                                case_ref=finding.finding_id or "")
+            except SafetyGateBlocked as e:
+                held.append(guardrails.from_authorization(e.decision))
+            except httpx.HTTPError as e:
+                return None if isinstance(e, _NEVER_SENT) else ""      # else its call decides
+            return None
+        closing = await closing_calls(collab, send, lambda u: _pickle_payload(u, shell), lambda u: _harmless_pickle(u, shell),
+                                      timeout=self.timeout, repeats=repeats_for(method))
+        return closing, held[0] if held else None
+
+    def _doubtful(self, loc: str, name: str, closing: CallProof, held) -> ValidationResult:
+        fetches = closing.verdict == ANY_ADDRESS
+        return ValidationResult(
+            self.name, "inconclusive" if closing.verdict == UNSENT else "not_confirmed", "deserialization", confidence=0.0,
+            control_outcome=CONTROL_FAILED if fetches else INCONCLUSIVE,
+            summary=f"LEAD, not deserialization: the address in a pickle placed in the {loc} value {name!r} was called, but "
+                    f"{closing.why}." + (" Check the value for server-side request forgery (ssrf)." if fetches else ""),
+            evidence="Each repeat had an address of its own, so a late call counts for its own request.",
+            limitation=closing.why, guardrail=held.to_dict() if held else None)
+
+    async def _validate_pickle(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope",
@@ -231,6 +295,9 @@ class DeserializationOobValidator(Validator):
                         continue
                     timed_out.append(f"{label}: {e.__class__.__name__}")
                 if await collab.wait_for_hit(token, timeout=self.timeout):
+                    closing, held = await self._close(finding, exchange, method, collab, loc, name, shell)
+                    if closing.verdict != PROVEN:
+                        return self._doubtful(loc, name, closing, held)
                     kind = "os.system(curl)" if shell else "urllib fetch"
                     return ValidationResult(
                         self.name, "confirmed", "deserialization", confidence=0.95,
@@ -238,7 +305,9 @@ class DeserializationOobValidator(Validator):
                                 f"value {name!r} was deserialised and executed on the server.",
                         evidence=f"Replaced the base64-pickle {loc} {name!r} with a benign beacon "
                                  f"(pickle __reduce__ -> {kind} of a unique collaborator URL); the "
-                                 f"target unpickled it and called back out-of-band. Proof of code "
+                                 f"target unpickled it and called back out-of-band, and again for each of "
+                                 f"{len(closing.attacks)} repeats with an address of its own; pickles that only hold such an "
+                                 f"address, sent as often in a random order, were not called. Proof of code "
                                  f"execution via deserialization -- no gadget chain, no destructive payload.",
                         impact_facts={"code_execution": True})
         unanswered = len(unsent) + len(timed_out) + (1 if refused else 0)

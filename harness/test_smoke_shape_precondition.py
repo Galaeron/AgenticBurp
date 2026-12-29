@@ -39,6 +39,7 @@ _HARNESS = Path(__file__).resolve().parent
 from harness import store
 from harness import cache
 from harness import coordinator, telemetry
+from harness.testing_fixtures.value_engines import called_by_a_parser
 from harness.orchestrator import Orchestrator
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
@@ -71,20 +72,24 @@ class _SilentOllama:
 
 class _StubCollaborator:
     """OOB collaborator stand-in. ``hit`` is the vulnerable/secure switch: True
-    means the target's parser called back (XXE confirmed), False means it did
-    not (entities disabled -- the negative control)."""
+    means the target's parser resolves external entities, so it called back for the
+    documents sent (`received`) that declare one, and for no other (XXE confirmed); False
+    means it did not (entities disabled -- the negative control)."""
 
     def __init__(self, hit: bool):
         self._hit = hit
+        self._made = 0
+        self.received: list[str] = []
 
     def token(self) -> str:
-        return "tok-smoke-0123456789"
+        self._made += 1
+        return f"tok-smoke-{self._made:010d}"
 
     def url(self, token: str) -> str:
         return f"http://collab.invalid/{token}"
 
     async def wait_for_hit(self, token: str, timeout: float = 6.0) -> bool:
-        return self._hit
+        return self._hit and any(self.url(token) in called_by_a_parser(text) for text in self.received)
 
 
 def _test_config() -> dict:
@@ -99,6 +104,7 @@ def _test_config() -> dict:
     validators["active_enabled"] = True             # arm active legs
     validators["allow_mutating_replay"] = True      # the XML POST is mutating
     validators.setdefault("xxe", {})["enabled"] = True
+    validators["mutating_ceiling_by_check"] = {"xxe": 6}    # the closing repeats of a call
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
     cfg.setdefault("github_advisories", {})["enabled"] = False
     cfg.setdefault("kev_check", {})["enabled"] = False
@@ -164,7 +170,12 @@ class SmokeShapePreconditionTest(unittest.TestCase):
         class UnexpectedCollaborator(BaseException):
             """Must escape the production pipeline's recoverable-error handling."""
 
-        with patch.object(httpx.AsyncClient, "request", new=AsyncMock(return_value=fake_resp)), \
+        received = orch.validator_registry.validators["xxe"]._collab.received
+
+        async def answer(*args, content=None, **kwargs):
+            received.append(str(content or ""))
+            return fake_resp
+        with patch.object(httpx.AsyncClient, "request", new=AsyncMock(side_effect=answer)), \
              patch("harness.collaborator.shared", side_effect=UnexpectedCollaborator):
             return asyncio.run(orch.analyze(_XML_EXCHANGE, bypass_cache=True))
 

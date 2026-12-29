@@ -84,6 +84,8 @@ FIXTURES = (
              "evaluated server-side.", "ssti", {"code_execution": True}),
     ("ssti", "Stored SSTI confirmed: the body_form parameter 'bio' was evaluated on a separate "
              "rendered page.", "ssti", {"code_execution": True}),
+    ("code_eval", "Server-side code evaluation in the query parameter 'q' of GET /x: a PHP expression inside a "
+                  "single-quoted string is evaluated.", "code_eval", {"code_execution": True}),
     ("path_traversal", "Path traversal confirmed: the query parameter 'file' read an arbitrary "
                        "file outside the intended directory.",
      "path_traversal", {"data_read": True}),
