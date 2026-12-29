@@ -58,7 +58,14 @@ All labels compared before and after: only new ones (`default_credentials`, `def
 forms). Goldens hold additions only: capability 28,427 rows unchanged, 217 new; routing 0 moved, 33 new.
 
 ## Results (Linux, Python 3.14.6, 4 processors)
-The final run of the touched and pinned modules is still going; its results follow in the next commit.
+On the merged commit `3d360bc`:
+- 69 touched, pinned and neighbouring modules, one process each: 68 pass, every module the brief names among them, also
+  `test_orchestrator_precondition`, `test_api_contract`, both ratchets, `test_runtime_split_facade`, `test_security_and_changelog`.
+- `test_proof_class_binding` fails, in `test_every_declared_label_is_a_class_or_listed`: labels P21 declares (`guessable_captcha`,
+  `guessable_identifier`, `predictable_identifier`) are not listed. It fails in the same test module on `f2493058`, without P22.
+- `python -m harness.suite smoke`: 302 tests OK. `testing.test_class_table`: OK. The clean twin's password module alone: 35 s.
+- ruff, mypy, import rules, error policy, history references, settings stub: clean.
+- `harness.coverage_manifest --check` was run without the evidence of a full run, so it says nothing here.
 
 ## Not tested
 A live target, a real product of the table, a real lockout or mail service, Windows. The full suite: the orchestrating session runs it.
