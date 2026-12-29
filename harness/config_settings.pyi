@@ -611,6 +611,18 @@ class ValidatorsBrowserMessagesSettings(BaseModel):
     wait_ms: int
 
 
+class ValidatorsBrowserStorageSettings(BaseModel):
+    enabled: bool
+    stored_credentials: bool
+    logout: bool
+    cached_pages: bool
+    script_policy: bool
+    service_worker: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBusinessFlowSettings(BaseModel):
     enabled: bool
     read_backs: list[str]
@@ -675,6 +687,17 @@ class ValidatorsExecutionProofSettings(BaseModel):
     enabled: bool | None
 
 
+class ValidatorsExportFormulaSettings(BaseModel):
+    enabled: bool
+
+
+class ValidatorsFormatStringSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
 class ValidatorsGraphqlAuthzSettings(BaseModel):
     enabled: bool
     query_as_read: bool
@@ -724,6 +747,18 @@ class ValidatorsJwtForgeSettings(BaseModel):
     enabled: bool
     timeout: int | float
     key_sources: bool
+
+
+class ValidatorsMailCommandSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
+class ValidatorsMailHeaderSettings(BaseModel):
+    enabled: bool
+    own_forms: list[Any]
 
 
 class ValidatorsOauthSettings(BaseModel):
@@ -887,12 +922,17 @@ class ValidatorsSettings(BaseModel):
     browser_messages: ValidatorsBrowserMessagesSettings
     client_injection: ValidatorsClientInjectionSettings
     browser_isolation: ValidatorsBrowserIsolationSettings
+    browser_storage: ValidatorsBrowserStorageSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
     oauth: ValidatorsOauthSettings
     session_identity: ValidatorsSessionIdentitySettings
     password_checks: ValidatorsPasswordChecksSettings
     reset_flow: ValidatorsResetFlowSettings
+    mail_header: ValidatorsMailHeaderSettings
+    mail_command: ValidatorsMailCommandSettings
+    export_formula: ValidatorsExportFormulaSettings
+    format_string: ValidatorsFormatStringSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1426,6 +1466,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['client_inje
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_isolation']) -> ValidatorsBrowserIsolationSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_storage']) -> ValidatorsBrowserStorageSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
@@ -1437,6 +1479,14 @@ def validator_section(validators: ValidatorsSettings, name: Literal['session_ide
 def validator_section(validators: ValidatorsSettings, name: Literal['password_checks']) -> ValidatorsPasswordChecksSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['reset_flow']) -> ValidatorsResetFlowSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['mail_header']) -> ValidatorsMailHeaderSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['mail_command']) -> ValidatorsMailCommandSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

@@ -171,6 +171,13 @@ SPECS: dict[str, _Spec] = {
     "lookalike_name": (".lookalike_name_validator:LookalikeNameValidator", _session_identity),
     "captcha_bypass": (".captcha_bypass_validator:CaptchaBypassValidator", _session_identity),
     "passkey": (".passkey_validator:PasskeyValidator", _session_identity),
+    # P14: a line break into a mail header, a command to a mail server, a formula in an export, a format string. Default off.
+    "mail_header": (".mail_header_validator:MailHeaderValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "own_forms": setting(s, "own_forms", None) or ()}),
+    "mail_command": (".mail_command_validator:MailCommandValidator", _value_probe),
+    "export_formula": (".export_formula_validator:ExportFormulaValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "restore_routes": f.validators.write_integrity.restore_routes or ()}),
+    "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),
@@ -334,6 +341,15 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # What a page keeps in the browser, and whether its script policy holds; a browser of its own kind.
+    "browser_storage": (".browser_storage_validator:BrowserStorageValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
+        "parts": frozenset(cls for cls, on in {
+            "stored_credential": s.stored_credentials, "credential_kept_after_logout": s.logout,
+            "cached_account_page": s.cached_pages, "script_policy_gap": s.script_policy,
+            "service_worker_script": s.service_worker}.items() if on is True),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     # A JSON value of another type, and a name sent twice: reads, a captured POST search, and (types)
     # the login of an identity the run owns. Both default off.
     "type_confusion": (".type_confusion_validator:TypeConfusionValidator",
@@ -384,7 +400,7 @@ _DEFAULT_OFF = frozenset({
     "client_injection",
     "code_eval", "argument_option", "page_directives",
     "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",
-    *SESSION_IDENTITY})
+    "mail_header", "mail_command", "export_formula", "format_string", "browser_storage", *SESSION_IDENTITY})
 
 
 def validator_class(name: str):

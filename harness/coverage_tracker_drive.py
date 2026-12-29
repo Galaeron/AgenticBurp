@@ -95,6 +95,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "optimistic_lock",
     # one browser driver per validator; overlapping visits are not established safe
     "browser_xss", "dom_xss", "browser_messages", "client_injection", "browser_isolation",
+    "browser_storage",
     # multi-step protocol flows, not established safe to overlap
     "oauth", "websocket",
     # finished flows: one browser and one login an account, one request at a time
@@ -105,12 +106,16 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
     # tries at one login: one at a time, with a pause
     "password_checks",
+    # mails are matched to the request they follow; an export is read back after each object of the run
+    "mail_header", "export_formula",
+    # answers of one mail connection: a second request on it could read the first one's
+    "mail_command",
 })
 # Read-only legs whose oracle is a response diff, a reflected header or an
 # out-of-band callback on a unique token: safe to overlap on a GET/HEAD/OPTIONS cell.
 _SHARED_LEG_CONFIRMATIONS = frozenset({
     "cross_identity", "jwt_forge", "ssrf", "ssti", "command_injection", "path_traversal",
-    "jndi_injection", "query_injection", "code_eval", "argument_option", "page_directives", "authz_reads", "graphql_authz",
+    "jndi_injection", "query_injection", "code_eval", "format_string", "argument_option", "page_directives", "authz_reads", "graphql_authz",
     "inband_injection", "access_bypass", "graphql", "type_confusion", "repeated_parameters",
     "open_redirect", "csp", "cors", "nosql", "header_injection", "listing_exposure",
     "filter_bypass", "metrics_exposure", "sensitive_file", "well_known",

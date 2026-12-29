@@ -79,10 +79,11 @@ MUTATING_LEGS = frozenset({
     "uniqueness_race", "identity_drift", "one_time_credential", "saml_signature",
     "password_change_session", "prompt_canary", "oauth_flow", "reset_flow",
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
-    "password_checks"})
+    "password_checks",
+    "mail_header", "export_formula"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
-    "auth_sequence", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
+    "auth_sequence", "mail_command", "format_string", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
     "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob",
     "jndi_injection", "type_confusion", "repeated_parameters"})
 # leg -> (writes needed per finding, an explicit mutating_ceiling_by_check entry required).
@@ -94,7 +95,8 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "password_change_session": (2, False), "prompt_canary": (3, False),
     "oauth_flow": (16, True), "reset_flow": (20, True), "session_puzzling": (15, True), "parallel_sessions": (2, True),
     "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (19, True), "passkey": (19, True),
-    "password_checks": (9, True)}
+    "password_checks": (9, True),
+    "mail_header": (9, True), "export_formula": (20, True)}
 # Legs that race a burst of copies (validators.max_burst_size >= 2).
 BURST_LEGS = frozenset({"race_condition", "toctou", "rate_limit", "uniqueness_race",
                         "one_time_credential"})

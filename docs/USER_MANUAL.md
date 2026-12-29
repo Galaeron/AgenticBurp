@@ -481,6 +481,33 @@ address must answer on its own site as it did when it was captured. At most 6 lo
 for a proof; `max_pages` (40, at most 100) counts them for the run and covers about two findings. It counts
 apart from the other browser checks. A hit with too few loads left is a lead that says so.
 
+**What a page keeps in the browser, and whether its script policy holds.** `validators.browser_storage.enabled: true`
+(off as shipped; it also needs `validators.active_enabled` and a local browser, not one over CDP) switches on the
+parts whose own switch is on as well. The browser's cache, stores and service workers work here as they do for a person. Its only way
+out is a port of the harness on 127.0.0.1: each request of a page or a worker meets the scope, the excluded paths,
+the gate and the budget there, and what does not pass is not sent.
+
+- `stored_credentials`: opens the page, closes the browser, starts it again on the same profile and reads localStorage,
+  IndexedDB and Cache Storage. Confirmed when a text found there, sent alone, reads the account's text on a captured page 8 of 8
+  times and with four characters changed 0 of 8 times. One in sessionStorage, which a closed tab forgets, stays an observation.
+- `logout`: signs in, uses the page's own logout, and looks at what is left. Confirmed when a credential is still in
+  the browser and still works, after two logins and two logouts.
+- `cached_pages`: signs in, uses the logout, and opens the page again by the back button or in a new tab. Confirmed when the
+  account's text is there and the target was not asked for it, 8 of 8 times (9 logins, 9 logouts).
+- `script_policy`: puts a marker that computes a product into the page inside the browser, in the forms the policy leaves open: a
+  wildcard, a nonce that stays the same, no `base-uri`, a JSONP address in scope, a trusted script that takes an address from
+  the page. Confirmed only where a parameter of the captured address comes back as markup (the target is sent an
+  empty tag); else the result is an observation that says so.
+- `service_worker`: asks for a script of the harness, answered inside the browser, where the page or the worker's address takes
+  one from a parameter, or by a JSONP address of the site. Confirmed when a worker with our number is registered, in a browser context that
+  is thrown away. Low where somebody has to run a script on the page first, medium where a link is enough.
+
+`logout` and `cached_pages` use the login an identity of the run declares (`role.login`) and end only that session, never a
+captured one. A logout of all devices is not used. Where an application ends every session on any logout, the result says that the
+captured session no longer works, and no further logout is made there in this run. A login and a logout are writes: `allow_mutating_replay` and `mutating_ceiling_by_check: {browser_storage: 18}`
+(4 for `logout` alone) are needed. A stored value is used for that one question; results, evidence and logs name the store, the key
+and a digest. `max_pages` (60, at most 100) counts the page loads of a run, apart from the other browser checks.
+
 **Proof by delay.** `validators.timing_proof.enabled: true` (off as shipped) lets the SQL, NoSQL
 and command injection checks ask an input to wait, when nothing else confirmed. The statements are
 built in and only wait. It confirms when twelve answers in a random order follow the delay that was
@@ -515,13 +542,43 @@ page of the account (or capture one), so that a guest's session is not taken for
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
 `type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
 
+### Values that change a mail, a mail command, an export or an output format (off by default)
+
+```yaml
+validators:
+  active_enabled: true
+  allow_mutating_replay: true                       # for the first two, and for a POST with the others
+  mutating_ceiling_by_check: {mail_header: 9, export_formula: 20, mail_command: 19, format_string: 19}
+  mail_header: {enabled: true}                      # needs mail_sink, see the next section
+  export_formula: {enabled: true}
+  mail_command: {enabled: true}
+  format_string: {enabled: true}
+```
+
+| Switch | What it asks | What proves it |
+|---|---|---|
+| `mail_header` | Can a line break in a form's field add a header to the mail it sends (CWE-93)? | the mail in the run's mailbox has our random header as a header of its own, or a second declared address got a copy |
+| `mail_command` | Does a webmail's value end up as a command to its mail server (CWE-77)? | the mail server's verdict on a harmless command, with the random tag we gave it |
+| `export_formula` | Does an export hand a stored value to a spreadsheet as a formula (CWE-1236)? | a cell of the CSV or XLSX that a spreadsheet computes; the file is read, never opened |
+| `format_string` | Is a value used as a format string (CWE-134)? | exactly as many padded characters as the value asked for |
+
+- **`mail_header`** works on captured forms that name the recipient, and only when every address in the request is declared in
+  `mail_sink.addresses`. For a form that names none, such as a contact form, list its path in `own_forms` when its mail goes to a
+  declared address. One form takes 8 to 16 mails; `mail_sink.max_mails` holds.
+- **`mail_command`** reads IMAP only. A webmail that keeps its mail server's answers to itself cannot be judged this way.
+- **`export_formula`** needs the captured export, a captured request that makes such an object, and a `DELETE` route for it (captured,
+  or in `validators.write_integrity.restore_routes`). It is worth little: somebody has to open the file and agree to run it. It is a
+  finding (low) only where another identity's export holds the author's value, so capture the export of a second identity too;
+  otherwise it is an observation.
+- **`format_string`**: a server error for a directive alone is a lead.
+
 ### The password-reset flow, with a mailbox of the run (off by default)
 
 ```yaml
 mail_sink:
   enabled: true
   listen: "127.0.0.1:2525"        # or folder: "C:/mails", or catcher: "http://127.0.0.1:8025" (Mailpit); exactly one
-  addresses: {alice: "alice@test.example", bob: "bob@test.example"}      # run identity -> address
+  addresses: {alice: "alice@shop.test", bob: "bob@shop.test"}      # run identity -> address
 validators:
   active_enabled: true
   allow_mutating_replay: true

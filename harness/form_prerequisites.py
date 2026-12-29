@@ -39,7 +39,8 @@ MAX_CAPTURES = 500          # the capture list is read newest last, this many at
 WRITE_LEGS = frozenset({
     "write_integrity", "sequence", "client_trust", "stored_xss", "api_security_validator",
     "business_flow", "cross_identity", "file_upload", "inband_injection", "command_injection",
-    "ssti", "nosql", "query_injection", "code_eval", "argument_option", "page_directives"})
+    "ssti", "nosql", "query_injection", "code_eval", "argument_option", "page_directives",
+    "mail_header", "format_string"})
 _TOKEN_NAME = re.compile(r"csrf|xsrf|nonce|token|captcha|challenge|authenticity|ticket", re.I)
 _REFUSING = range(400, 600)
 

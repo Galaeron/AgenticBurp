@@ -162,6 +162,12 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "reset_without_token": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
     "reset_token_outlives_change": CweRef(640, "Weak Password Recovery Mechanism for Forgotten Password", _A07),
     "reset_account_swap": CweRef(639, "Authorization Bypass Through User-Controlled Key", _A01),
+    # P14. The mail command is CWE-77 and not 78 or 88: a mail server reads it, no shell and no command line.
+    "mail_header_injection": CweRef(93, "Improper Neutralization of CRLF Sequences ('CRLF Injection')", _A03),
+    "mail_command_injection": CweRef(77, "Improper Neutralization of Special Elements used in a Command "
+                                         "('Command Injection')", _A03),
+    "formula_injection": CweRef(1236, "Improper Neutralization of Formula Elements in a CSV File", _A03),
+    "format_string": CweRef(134, "Use of Externally-Controlled Format String", _A03),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
     "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),
@@ -195,6 +201,13 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "framed_action": CweRef(1021, "Improper Restriction of Rendered UI Layers or Frames", _A04),
     "script_inclusion": CweRef(1275, "Sensitive Cookie with Improper SameSite Attribute", _A01),
     "cross_site_leak": CweRef(203, "Observable Discrepancy", _A01),
+    # browser_storage: what stays in the browser, and what its script policy and its worker let in. 829 for the
+    # worker: the site takes a script from outside its control into the one that answers for its pages.
+    "stored_credential": CweRef(922, "Insecure Storage of Sensitive Information", _A01),
+    "credential_kept_after_logout": _SESSION_EXPIRATION,
+    "cached_account_page": CweRef(525, "Use of Web Browser Cache Containing Sensitive Information", _A04),
+    "script_policy_gap": CweRef(693, "Protection Mechanism Failure", _A04),
+    "service_worker_script": CweRef(829, "Inclusion of Functionality from Untrusted Control Sphere", _A08),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

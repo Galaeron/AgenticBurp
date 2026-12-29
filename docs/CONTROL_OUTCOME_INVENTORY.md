@@ -94,6 +94,8 @@ or no-leg classes) or return a passive "held" audit:
   version-conflict error behind a passed positive control and the read still shows the
   control's value; a no-token write accepted is a lead with no control outcome;
   `control_failed` / `not_run` / `""` otherwise)
+- `mail_header`, `export_formula` (never `control_held`; `partial_coverage` when a field was left out, `not_run` when nothing could be
+  judged; `inconclusive` for the observation that only the author exports), `mail_command`, `format_string` (as `code_eval`)
 - `reset_flow` (never `control_held`; `partial_coverage` for a lead, or when headers or the plain flow were not tested
   for want of mails; `not_run` when it is undecided)
 - `oauth_flow` (never `control_held`: a negative covers the ways that were tried; `partial_coverage` when one was not,
@@ -108,6 +110,9 @@ or no-leg classes) or return a passive "held" audit:
 - `browser_isolation` (`control_held` when the browser itself refused to show the page in a frame of
   another site; `not_run` when nothing was opened or the login cookie's attributes are not known; `""`
   otherwise; `inconclusive` when a cookie that may be the login was left out)
+- `browser_storage` (`control_held` when what is kept no longer opens the account, the browser asks the
+  target again, the policy stopped each form tried or no address takes our script; `not_run` when a part is
+  off or a gate refused; `""` otherwise; `inconclusive` when the logout or a page load failed)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer

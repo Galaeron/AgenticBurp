@@ -292,6 +292,33 @@ def _is_reset_flow(endpoint: dict) -> tuple[bool, str]:
     return False, "no step of a password-reset flow"
 
 
+def _sends_a_mail(endpoint: dict) -> tuple[bool, str]:
+    """mail_header: a write whose address or fields speak of a mail to somebody (mail_form reads the capture itself)."""
+    keys = _query_and_body_keys(endpoint)
+    if "POST" in endpoint.get("methods", ()) and keys and (
+            re.search(r"invit|share|contact|feedback|refer|recommend|mail|send", (endpoint.get("path") or "").lower())
+            or keys & {"to", "cc", "bcc", "recipient", "recipients", "invitee", "email_to", "to_email"}):
+        return True, "a form that sends a mail"
+    return False, "no form that sends a mail"
+
+
+def _is_webmail(endpoint: dict) -> tuple[bool, str]:
+    """mail_command: an address or a name of a webmail (webmail_inputs reads the capture itself)."""
+    keys = _query_and_body_keys(endpoint)
+    if keys and (re.search(r"mail|imap|inbox|roundcube|horde|squirrel", (endpoint.get("path") or "").lower())
+                 or keys & {"mailbox", "mbox", "_mbox", "folder"}):
+        return True, "a webmail read"
+    return False, "no webmail"
+
+
+def _is_table_export(endpoint: dict) -> tuple[bool, str]:
+    """export_formula: a GET whose address or answer is a table (is_export reads the capture itself)."""
+    seen = f"{endpoint.get('path') or ''} {endpoint.get('response_headers') or ''} {(endpoint.get('template') or {}).get('query') or ''}"
+    if "GET" in endpoint.get("methods", ()) and re.search(r"csv|xlsx|tsv|spreadsheet|export|download", seen.lower()):
+        return True, "a table to download"
+    return False, "no table to download"
+
+
 def _has_unique_create(endpoint: dict) -> tuple[bool, str]:
     """A POST create whose captured body names a unique-looking
     field (email, username, login, handle); the leg re-checks the capture itself."""
