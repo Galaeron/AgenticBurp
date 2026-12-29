@@ -82,7 +82,7 @@ def _p(c, i, a, base, **kw) -> Profile:
     return Profile(c, i, a, tuple(base), **kw)
 
 
-_OAUTH_AC = "class default: the attacker must get hold of a victim's unused authorization code"
+_OAUTH_AC = "class default: the attacker must get hold of a victim's authorization code"
 _OAUTH_PR = f"{CLASS_DEFAULT}: the attacker needs no account of the application"
 _HHH = ("H", "H", "H")
 _LLN = ("L", "L", "N")

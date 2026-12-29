@@ -129,6 +129,24 @@ class SafeHabitTests(Base):
         self.assertFalse(result.confirmed)
         self.assertIn("tells a working token from none", result.summary)
 
+    def test_a_read_that_answers_anybody_tells_nothing(self):
+        result, _ = self.verdict("verifier_ignored", "public_api", case=PKCE)
+        self.assertFalse(result.confirmed)
+        self.assertIn("tells a working token from none", result.summary)
+
+    def test_every_token_of_the_proof_has_to_work(self):
+        result, _ = self.verdict("verifier_ignored", "wrong_tires", case=PKCE)
+        self.assertEqual((result.status, raw(result)["lead"]), ("not_confirmed", True))
+        self.assertIn("did not hold in the closing repeats", result.summary)
+
+    def test_the_ordinary_token_has_to_work_beside_the_wider_one(self):
+        """A dead token is refused everywhere: that it does not open the read shows nothing."""
+        result, _ = self.verdict("scope_from_token_request", "ordinary_tires", case=SCOPE)
+        self.assertEqual((result.status, raw(result)["lead"]), ("not_confirmed", True))
+        result, _ = self.verdict("scope_from_token_request", case=SCOPE, held=lambda w: [
+            c for c in server.captures(w) if not c.url.endswith("/api/me")])
+        self.assertFalse(result.confirmed)
+
     def test_a_loopback_client_may_use_any_port(self):
         client = Client("c", redirects=["http://127.0.0.1:5001/cb"])
         self.assertTrue(client.registered("http://127.0.0.1:6002/cb"))
@@ -256,6 +274,15 @@ class LinkTests(Base):
         result, world = self.verdict("unbound", "steals_unlink", case=LINK)
         self.assertFalse(result.confirmed)
         self.assertIn("LEFT CHANGED: the login of alice may still be linked to bob's account", result.summary)
+        self.assertEqual(sum(p == "/app/account/unlink" for _, p in world.seen), 1)
+
+    def test_a_page_that_does_not_come_back_as_it_was_is_said(self):
+        """The way back took off another login too, one the second account had before."""
+        world = World("unbound")
+        world.links["bob"].add("carol")
+        result = run_flow(world, [LINK])[LINK]
+        self.assertFalse(result.confirmed)
+        self.assertIn("LEFT CHANGED", result.summary)
         self.assertEqual(sum(p == "/app/account/unlink" for _, p in world.seen), 1)
 
     def test_a_link_that_was_there_before_is_left_alone(self):

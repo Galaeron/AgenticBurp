@@ -151,8 +151,9 @@ class OAuthFlowValidator(Validator):
 
     async def _known(self, state: _State, exchange: HttpExchange, wire: Wire) -> Known:
         """The run's captures, and the discovery documents of the servers they name (fetched once)."""
-        held = captured(self.run_context)
-        known = Known([exchange, *(c for c in held if c is not exchange), *state.fetched])
+        # The one handed over comes last: the drive may have put another identity's credential in
+        # the place of the client's own.
+        known = Known([*captured(self.run_context), exchange, *state.fetched])
         for origin in {c.server for c in known.clients if c.server}:
             if origin in state.documents or origin in known.documents or not self.run_context.scope.in_scope(origin):
                 continue

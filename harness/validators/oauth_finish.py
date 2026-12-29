@@ -476,7 +476,7 @@ class Examination:
                 tried.verdict, tried.reason = REFUSED, got
                 return
             if await self.flow.ask(self.seen.target, got.access):
-                tried.verdict = ACCEPTED
+                tried.verdict, tried.reason = (ACCEPTED, "") if self.seen.read is not None else (LEAD, _NO_READ)
             else:
                 tried.verdict, tried.reason = REFUSED, "the token opens nothing more"
 
@@ -598,7 +598,7 @@ class Proof:
         if not isinstance(got, Token) or self.seen.target is None:
             return False
         (self.controls if self.rights else self.rights).append(got.out)
-        works = self.seen.read is None or await self.flow.ask(self.seen.read, got.access)
+        works = self.seen.read is not None and await self.flow.ask(self.seen.read, got.access)
         return works and not await self.flow.ask(self.seen.target, got.access)
 
 

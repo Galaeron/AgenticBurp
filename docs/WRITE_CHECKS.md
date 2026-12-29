@@ -625,3 +625,39 @@ Both read. Two of their requests are writes to the gate and need `allow_mutating
   last one fails, the result says `LEFT CHANGED` (the account may be locked). The sessions it opened are left to expire.
 
 Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.
+
+## Finished OAuth flows (`validators.oauth.complete_flows`, off by default)
+
+`harness/validators/oauth_flow_validator.py` signs in as an account the run owns, walks a client's authorization request to its
+code (`oauth_walk.py`), and redeems codes in ways the right client never would (`oauth_finish.py`). Consent, sign-in, redemption
+and revocation are POSTs.
+
+- Gates: `validators.active_enabled`, `validators.allow_mutating_replay` and an entry
+  `validators.mutating_ceiling_by_check.oauth_flow` of **16** at least (20 leaves room). Three budgets of that size are kept: one for
+  a client's examination, one for the proof of each finding, one for the revocations after each.
+- Accounts: only run identities with a declared login (`role.login`) or a stored session at the authorization server. Each signs in
+  once a run at most. A failed login, a lockout, a captcha or a second factor ends the check for that account.
+- Consent is given only when the page asks for no scope beyond the captured request's.
+- A redirect address of ours is under `.invalid`, which resolves nowhere. The walk ends before a request leaves for any redirect
+  address. The one exception is the account link, which finishes the client's own callback, in scope, in the second account's session.
+
+| Part, one client | POSTs, at most | Other requests |
+|---|---|---|
+| sign-in | 1 | the pages on the way |
+| the examination: `max_flows` (4) codes | 4 consents, 9 redemptions | 1 to 5 GETs a flow, 7 changed redirect addresses, up to 9 reads |
+| proof of a redirect address | 6 consents | 6 flows |
+| proof of a redemption (verifier, client, address) | 4 consents, 8 redemptions | 4 flows, 4 reads |
+| proof of a second redemption | 4 consents, 11 redemptions | 4 flows, 4 reads |
+| proof of a wider scope | 6 consents, 6 redemptions | 6 flows, 9 reads |
+| proof of an account link | 3 consents, 3 unlink requests | 3 flows, 6 callbacks, 10 reads |
+| revocation | 2 a token | - |
+
+- Every token the run got is revoked where the server's document names a revocation address. Otherwise the result says how many stay
+  valid and until when. Codes that were not redeemed are left to expire, and counted.
+- The account link changes the second account. It is tried only when a captured request takes a linked login off again, which is sent
+  after each link and checked on the account's page. When the page is not as it was before, the check stops and says `LEFT CHANGED`.
+- Codes, tokens, passwords and verifiers are held in memory while the check runs. `harness/private_sends.py` keeps them out of the
+  evidence, the ledger, the gate's log and the HTTP client's log; evidence of an answer is its status and which fields it had.
+
+Tests: `harness/test_oauth_flow.py`, `harness/test_oauth_flow_chance.py`, `harness/test_oauth_flow_drive.py`,
+`harness/test_private_sends.py`, `harness/test_clean_twin_oauth.py`.

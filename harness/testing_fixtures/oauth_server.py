@@ -9,7 +9,9 @@ Safe as built. Each flaw and each odd but safe habit is one word in `World(...)`
   client            unbound (no state, nonce or challenge; its callback links whoever's code it gets)
   safe habits       burns (a refused redemption ends the code), same_token_again, second_revokes_first, errors_as_200,
                     error_to_client, error_names_address, asks_every_time, fragment, login_by_json, useless_token,
-                    useless_second, extra_scope_on_page, no_revocation, no_document, plain_in_document, steals_unlink
+                    useless_second, wrong_tires (a wrong verifier gives a working token once, then useless ones),
+                    ordinary_tires (tokens without a scope of their own work once),
+                    public_api (its reads answer anybody), extra_scope_on_page, no_revocation, no_document, plain_in_document, steals_unlink
   ends an account   captcha, second_factor, locked, wrong_password_always
 
 Behaviour from RFC 6749, 7636, 7009, 8252 and 9700, from memory.
@@ -55,7 +57,7 @@ class World:
         self.tickets: dict[str, dict[str, str]] = {}
         self.links: dict[str, set[str]] = {"alice": set(), "bob": set()}
         self.secrets: set[str] = set(PASSWORDS.values()) | set(API_TOKENS.values()) | {SECRETS["partner"]}
-        self.login_posts = self.consents = self.issued = 0
+        self.login_posts = self.consents = self.issued = self.wrong = self.ordinary = 0
         self.seen: list[tuple[str, str]] = []
 
     # -- wiring -----------------------------------------------------------------------------------
@@ -226,10 +228,12 @@ class World:
         scope = code["scope"]
         if sent.get("scope") and "scope_from_token_request" in self.words:
             scope = sent["scope"]
-        useless = "useless_token" in self.words or "useless_second" in self.words and bool(code["used"])
+        self.ordinary += not sent.get("scope")
+        useless = self.wrong > 1 or "ordinary_tires" in self.words and not sent.get("scope") and self.ordinary > 1 or "useless_token" in self.words or "useless_second" in self.words and bool(code["used"])
         access, refresh = self._secret(32), self._secret(32)
         self.tokens[access] = {"user": code["user"], "scope": "" if useless else scope, "useless": useless}
         self.refresh[refresh] = access
+        self.wrong = min(self.wrong, 1)
         code["used"] = access
         self.issued += 1
         return self._token_answer(access, refresh)
@@ -247,11 +251,14 @@ class World:
         verifier = sent.get("code_verifier", "")
         if not code["challenge"]:
             return "invalid_grant" if verifier and "challenge_optional" not in self.words else ""
-        if "verifier_ignored" in self.words or not verifier and "verifier_optional" in self.words:
-            return ""
         made = verifier if code["how"] == "plain" else base64.urlsafe_b64encode(
             hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        return "" if made == code["challenge"] else "invalid_grant"
+        if made == code["challenge"]:
+            return ""
+        if "verifier_ignored" in self.words or not verifier and "verifier_optional" in self.words:
+            self.wrong += "wrong_tires" in self.words
+            return ""
+        return "invalid_grant"
 
     def revoke(self, method: str, path: str, headers: dict[str, str], body: str) -> Reply:
         sent = dict(parse_qsl(body))
@@ -283,6 +290,8 @@ class World:
 
     def _api(self, headers: dict[str, str], scope: str, data: dict[str, Any]) -> Reply:
         token, kind = self._bearer(headers), {"Content-Type": "application/json"}
+        if "public_api" in self.words:
+            return 200, kind, json.dumps(data)
         if not token or token["useless"]:
             return 401, kind, '{"error": "unauthorized"}'
         if scope not in token["scope"].split():

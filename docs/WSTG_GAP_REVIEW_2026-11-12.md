@@ -74,7 +74,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | ATHZ-02 | Bypass authorization | V | `cross_identity_validator` |
 | ATHZ-03 | Privilege escalation | V | sequence self-assignment, toctou, cross_identity |
 | ATHZ-04 | IDOR | V | cross_identity, idor_read |
-| ATHZ-05 | OAuth | P | `oauth_validator`: passive state/PKCE/token-in-URL + one redirect_uri probe |
+| ATHZ-05 | OAuth | P | `oauth_validator`: passive state/PKCE/token-in-URL + one redirect_uri probe; `oauth_flow_validator` finishes the flow (off by default) |
 | SESS-01 | Session management schema | P | reset_token `analyze_tokens` (catalog routes to auth_sequence) |
 | SESS-02 | Cookie attributes | D | `crypto_validator` Secure/HttpOnly/SameSite (not in catalog) |
 | SESS-03 | Session fixation | V | auth_sequence |
