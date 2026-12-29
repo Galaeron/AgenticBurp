@@ -115,7 +115,7 @@ class FormLogin:
             await _IdentityRouter._drop_held(route, request)
             return True
         self.sent = True
-        response = await seat.send_own(route, request, "login", self.capability, self.case_ref)
+        response = await seat.send_own(route, request, "login", self.capability, self.case_ref, own_login=True)
         if isinstance(response, str):
             # Not answered: it may have arrived, so it counts as the one attempt.
             self.sent, self.why = "not answered" in response, response

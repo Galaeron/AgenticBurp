@@ -2,19 +2,19 @@
 
 Every transport of the run asks `refusal` before it sends: a request to the address of a listed login that names
 a listed account goes out for that check only, whoever else asks. So an account's tries are the ones
-password_tries counts. The declared login of a run identity, with its own password, still goes out.
+password_tries counts. sqlmap, ffuf, the unsafe agent's shell and the harness's browser keep away from the
+address of a listed login (EngagementTerms.listed_login_denial). The declared login of a run identity, with its own password, still goes out.
 """
 from __future__ import annotations
 
 import json
-import posixpath
 import re
 import unicodedata
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
-from harness.run_context_scope import ScopePolicy
+from harness.scope_lock import login_address as address
 
 CAPABILITY = "password_checks"
 USER_KEYS = ("username", "user", "email", "login", "userid", "user_name")
@@ -27,12 +27,6 @@ FORM_TYPE = "application/x-www-form-urlencoded"
 def account_name(name: str) -> str:
     """One form for the spellings most logins take as the same account."""
     return unicodedata.normalize("NFKC", name).strip().casefold()
-
-
-def address(url: str) -> tuple[str, str]:
-    """The origin and path of a login, in one form for the spellings a server takes as the same."""
-    path = unquote(urlsplit(url).path).partition(";")[0].casefold()
-    return ScopePolicy.origin_of(url), "/" + posixpath.normpath("/" + path).strip("/")
 
 
 def login_fields(body: Any, content_type: str) -> tuple[dict, str]:

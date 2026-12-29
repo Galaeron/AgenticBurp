@@ -392,7 +392,12 @@ class ListTests(Base):
         readers = {p.name for p in root.rglob("*.py") if not p.name.startswith("test_") and "testing_fixtures" not in p.parts
                    and any(w in p.read_text(encoding="utf-8") for w in ("password_accounts", "password_file"))}
         self.assertEqual(readers, {"engagement_terms.py", "config_model.py", "listed_accounts.py", "password_checks_validator.py",
-                                   "coverage_model_catalog_identity.py", "coverage_tracker_tables.py"})
+                                   "coverage_model_catalog_identity.py", "coverage_tracker_tables.py", "browser_driver_policy.py"})
+        # The addresses alone, for the senders with a way of their own; the unsafe agent's process gets them so.
+        self.assertEqual(terms.to_mapping()["listed_logins"], ["https://t.test/login"])
+        readers = {p.name for p in root.rglob("*.py") if not p.name.startswith("test_") and "listed_login" in p.read_text(encoding="utf-8")}
+        self.assertEqual(readers, {"engagement_terms.py", "target_request_policy.py", "listed_accounts.py", "sqlmap.py", "api_surface_walk.py",
+                                   "browser_driver_policy.py"})
 
 
 class CandidateTests(unittest.TestCase):

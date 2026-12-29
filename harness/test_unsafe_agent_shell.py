@@ -347,7 +347,7 @@ class LaunchTests(unittest.TestCase):
 
     def test_container_is_confined(self):
         result, argvs = self._launch({"pins": {"shop.test": "10.0.0.5"}, "pin_refusals": {},
-                                      "agent_policy": 3})
+                                      "agent_policy": ep.AGENT_POLICY})
         (cmd,) = argvs
         self.assertEqual(result.stdout, "hello")
         self.assertEqual(result.decisions, [{"method": "GET", "decision": "allowed"}])

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from harness import destructive_urls
+from harness import destructive_urls, listed_accounts
 from harness.browser_driver_isolation import _STATE_JS, CookieRule, visitor_cookies
 from harness.browser_driver_login import FormLogin
 from harness.browser_driver_policy import _quietly, is_cancelled
@@ -272,18 +272,24 @@ class TunnelSeat:
             self.obs.blocked_requests.append(f"the logout answered {response.status_code}")
         self.logged_out.set()
 
-    async def send_own(self, route, request, what: str, capability: str, case_ref: str) -> Any:
+    async def send_own(self, route, request, what: str, capability: str, case_ref: str, *,
+                       own_login: bool = False) -> Any:
         """The one act of a visit, a logout or a login. It passes scope, policy and budget as a page's own request,
-        and the gate as a write of the check. The answer, which the page has too, or why there is none."""
+        and the gate as a write of the check. `own_login` marks the declared login a
+        check typed: it may go to a listed login's address, for a listed account only with its own declared password.
+        The answer, which the page has too, or why there is none."""
         gate, method = self.router.gate, request.method
         if gate is None or not gate.config.allow_mutating_replay:
             refused = f"a {what} needs validators.allow_mutating_replay"
         else:
             verdict = gate.authorize(validator_name=capability, method="POST", url=request.url, finding_id=case_ref)
             refused = "" if verdict.allowed else verdict.reason
+        run = self.router.run_context if own_login else None
+        if not refused and run is not None:
+            refused = listed_accounts.refusal(run, capability, request.url, request.post_data_buffer)
         if not refused:
             decision = await self.router._decide_send(request.url, "GET" if method == "GET" else method, "fetch", False,
-                                                      dict(request.headers), request.post_data_buffer)
+                                                      dict(request.headers), request.post_data_buffer, **({"own_login": True} if run is not None else {}))
             refused = "" if decision.allow else decision.reason
         if refused:
             self.obs.blocked_requests.append(f"the {what} was not sent: {refused}")

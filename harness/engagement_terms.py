@@ -25,8 +25,9 @@ none, and every key defaults to "no constraint") holds:
                         {login: "https://host/login", account: "name"}, one entry for an
                         account and host, with `email` where the account has one too: both
                         names share its five tries. No entry: it sends nothing. It loosens nothing
-                        else, and to_mapping and describe leave it out: external tools
-                        and the unsafe agent do not get it.
+                        else. sqlmap, ffuf, the unsafe agent's shell and writes of the
+                        harness's browser are kept from these addresses; to_mapping holds
+                        the addresses alone (listed_logins), and no name is passed on.
   target / operator     who agreed to what; recorded, not enforced here.
 
 The terms are parsed strictly (`from_section` raises TermsError naming each problem;
@@ -52,7 +53,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from harness import scope_lock
 
@@ -168,7 +169,7 @@ def _password_accounts(value: Any, problems: list[str]) -> tuple[tuple[str, tupl
             host, _port = (parts.hostname or "").rstrip(".").lower(), parts.port
         except ValueError:
             host = ""
-        if not host or parts.scheme not in ("http", "https") or parts.username is not None or parts.query or parts.fragment:
+        if scope_lock.parse_scope_url(entry["login"]) is None or not host or parts.scheme not in ("http", "https") or parts.username is not None or parts.query or parts.fragment:
             problems.append(f"{where}: login must be an http(s) address without a user name, query or fragment")
             continue
         names = {entry[k].strip().casefold(): entry[k].strip() for k in ("email", "account") if k in entry}
@@ -179,6 +180,16 @@ def _password_accounts(value: Any, problems: list[str]) -> tuple[tuple[str, tupl
         account = entry["account"].strip()
         out.append((entry["login"], (account, *(n for n in names.values() if n.casefold() != account.casefold()))))
     return tuple(out)
+
+
+def _listed_logins(value: Any, problems: list[str]) -> tuple[tuple[str, str], ...]:
+    """listed_logins as `to_mapping` writes it: the addresses of password_accounts, without a name."""
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) and scope_lock.parse_scope_url(v) for v in value):
+        problems.append("engagement_terms.listed_logins must be a list of http(s) addresses")
+        return ()
+    return tuple(dict.fromkeys(map(scope_lock.login_address, value)))
 
 
 class _Refusals:
@@ -219,6 +230,8 @@ class EngagementTerms:
     one_session_per_account: bool = False       # a rule of the application, no constraint on the harness
     password_accounts: tuple[tuple[str, tuple[str, ...]], ...] = field(default=(), repr=False)    # (login address, its names)
 
+    listed_logins: tuple[tuple[str, str], ...] = field(default=(), repr=False)      # their addresses alone (scope_lock.login_address)
+
     @property
     def active(self) -> bool:
         """True when any term constrains what the harness may do."""
@@ -234,7 +247,7 @@ class EngagementTerms:
         problems: list[str] = []
         known = {"start", "end", "daily_hours", "timezone", "excluded_hosts",
                  "forbidden_tool_categories", "max_phase", "target", "operator",
-                 "one_session_per_account", "password_accounts"}
+                 "one_session_per_account", "password_accounts", "listed_logins"}
         for key in sorted(set(values) - known):
             problems.append(f"engagement_terms.{key}: unknown key")
         tz = _timezone(values.get("timezone"), problems)
@@ -264,12 +277,14 @@ class EngagementTerms:
         if not isinstance(one_session, bool):
             problems.append(f"engagement_terms.one_session_per_account must be true or false, got {one_session!r}")
         accounts = _password_accounts(values.get("password_accounts"), problems)
+        logins = _listed_logins([*(login for login, _names in accounts), *(values.get("listed_logins") or ())]
+                                if isinstance(values.get("listed_logins"), (list, tuple, type(None))) else "", problems)
         if problems:
             raise TermsError(problems)
         return cls(start=start, end=end, daily_hours=hours, timezone=tz,
                    excluded_hosts=excluded, forbidden_tool_categories=frozenset(forbidden),
                    max_phase=max_phase, target=target, operator=operator,
-                   one_session_per_account=one_session, password_accounts=accounts)
+                   one_session_per_account=one_session, password_accounts=accounts, listed_logins=logins)
 
     @classmethod
     def from_section(cls, section: Any) -> "EngagementTerms":
@@ -335,6 +350,12 @@ class EngagementTerms:
                     f"{self.max_phase!r}")
         return ""
 
+    def listed_login_denial(self, url: str) -> str:
+        """Why a sender that cannot tell which account it signs in to may not use `url`, or ""."""
+        if self.listed_logins and scope_lock.login_address(url) in self.listed_logins:
+            return "not tested: the password check alone may use a login of engagement_terms.password_accounts"
+        return ""
+
     def target_denial(self, url: str) -> str:
         """Why no request may be sent to `url` at any time, or "". Not logged."""
         reason = self.host_denial(url)
@@ -364,7 +385,11 @@ class EngagementTerms:
 
     def tool_denial(self, *, category: str = "", phase: str = "scanning",
                     target_url: str = "", now: _dt.datetime | None = None) -> str:
-        """Why a tool of `category` at `phase` aimed at `target_url` may not run, or ""."""
+        """Why a tool of `category` at `phase` aimed at `target_url` may not run, or "".
+        The agent's shell is aimed at a whole site: its egress proxy judges each address."""
+        if target_url and category != "agent_shell" and (listed := self.listed_login_denial(target_url)):
+            refusals.record("tool", category or "<uncategorised>", listed)
+            return listed
         if not self.active:
             return ""
         if phase not in PHASES:
@@ -382,11 +407,12 @@ class EngagementTerms:
 
     def to_mapping(self) -> dict:
         """The constraints as a mapping `from_mapping` reads back (JSON types; who agreed
-        to them is left out). Host names are written as they are contacted, so the reader
+        to them is left out). Of password_accounts it holds the addresses alone, never a name. Host names are written as they are contacted, so the reader
         needs no name encoder."""
         shown = self.describe()
         zone = str(self.timezone)
-        return {"start": shown["start"], "end": shown["end"],
+        listed = {"listed_logins": [origin + quote(path) for origin, path in self.listed_logins]} if self.listed_logins else {}
+        return {**listed, "start": shown["start"], "end": shown["end"],
                 "daily_hours": shown["daily_hours"],
                 "timezone": zone if zone == "UTC" else zone.removeprefix("UTC"),
                 "excluded_hosts": [scope_lock.ascii_entry(e) for e in self.excluded_hosts],

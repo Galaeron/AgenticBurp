@@ -15,7 +15,7 @@ from .routing import LabelRule
 from .base import TOOL_REPORTED, Validator, ValidationResult
 # These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
-from harness import guardrails, withheld_values
+from harness import engagement_terms, guardrails, withheld_values
 from .sqlmap_policy import (
     ceiling_guardrail, create_endpoint_reason, DEFAULT_CREATE_ENDPOINT_MAX_REQUESTS, _ERROR_PROBE_SENDS, _light_note,
     LIGHT_TECHNIQUES, NO_SCAN_WRITE_METHODS, _TECHNIQUE_PROBE_CAPABILITY, _TOOL_CAPABILITY,
@@ -400,6 +400,11 @@ class SqlmapValidator(SqlmapProbes, Validator):
                     if refusal == "the URL is outside the run's scope" else None)
             return ValidationResult(self.name, "skipped", finding.vulnerability_class,
                                     summary=f"sqlmap not launched: {refusal}", guardrail=_as_dict(held))
+        terms = run.target_policy.terms if run is not None else engagement_terms.current()
+        if terms is not None and (listed := terms.listed_login_denial(exchange.url)):
+            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
+                                    summary=f"sqlmap not launched: {listed}",
+                                    limitation=f"skipped: {listed}; not a negative result")
         method = exchange.method.upper()
         if method in NO_SCAN_WRITE_METHODS:
             why = (f"{method} {urlsplit(exchange.url).path} is not scanned: "

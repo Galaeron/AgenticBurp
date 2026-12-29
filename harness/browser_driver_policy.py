@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from harness import masked_values
+from harness import masked_values, request_meaning
 from harness.run_context_scope import ScopePolicy
 
 if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import cost
@@ -45,13 +45,24 @@ class BrowserRequestDecision:
     reason: str
 
 
+def _policy_denial(policy: "TargetRequestPolicy", url: str, method: str, headers: dict | None, own_login: bool) -> str:
+    """Why the run's target policy refuses this request, or ""."""
+    try:
+        denial = policy.denial_reason(url, headers)
+        if not denial and not own_login and request_meaning.writes(request_meaning.asked_methods(method, url, headers)):
+            denial = policy.listed_login_denial(url)
+    except Exception as e:  # boundary: a policy that cannot be evaluated blocks
+        denial = f"the target policy could not be evaluated ({type(e).__name__})"
+    return denial
+
+
 def evaluate_browser_request(*, url: str, method: str, resource_type: str,
                               is_navigation: bool, run_origin: str,
                               scope: ScopePolicy,
                               gate: "SafetyGate | None" = None,
                               budget: "RequestBudget | None" = None,
                               target_policy: "TargetRequestPolicy | None" = None,
-                              headers: dict | None = None,
+                              headers: dict | None = None, own_login: bool = False,
                               ) -> "BrowserRequestDecision":
     """Decide whether one browser-driven request may proceed, and whether the
     captured identity's credentials (Authorization) may be attached to it.
@@ -70,7 +81,9 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
     excluded paths, engagement terms), the one every other send of the run obeys.
     It is checked on every request whatever its method, right after scope, and a
     policy that cannot be evaluated blocks. `headers` are the request's own, for a path
-    that one of them names. The identity router always passes one.
+    that one of them names. The identity router always passes one. A request that is no read
+    may not go to a login of engagement_terms.password_accounts, whoever asks; `own_login`
+    marks the one login a check declares and types (TunnelSeat.send_own), judged there.
 
     `gate`/`budget` (opt-in): when a `gate` is supplied, a same-origin
     MUTATING (non-GET) subrequest is additionally routed through it, mirroring
@@ -107,11 +120,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
         return blocked(f"origin '{request_origin}' is not in scope")
 
     if target_policy is not None:
-        try:
-            denial = target_policy.denial_reason(url, headers)
-        except Exception as e:  # boundary: a policy that cannot be evaluated blocks
-            denial = f"the target policy could not be evaluated ({type(e).__name__})"
-        if denial:
+        if denial := _policy_denial(target_policy, url, method_u, headers, own_login):
             return blocked(denial)
 
     if masked := masked_values.refusal(url):
