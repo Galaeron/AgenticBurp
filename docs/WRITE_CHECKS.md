@@ -838,6 +838,9 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 |---|---|---|---|---|
 | `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
 | `upload_two_kinds` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_active` | practice targets only | 6 uploads, 6 removals | nothing | 12 |
+| `upload_tools` | practice targets only | 2 uploads, 2 removals; with a call 10 and 10 | nothing | 4, and 20 to confirm |
+| `remote_include` | practice targets only | none, it only reads | nothing | none |
 | `upload_settings` | practice targets marked `resettable` | 7 uploads, 7 removals | nothing | 14 |
 | `upload_archive` | practice targets marked `resettable` | 8 uploads (at most 10), a removal each | the unpacked files, unless they go with their archive | 16 (20 for a TAR) |
 | `upload_race` | practice targets | 4 uploads (at most 6), a removal for each that is kept | nothing | 8 (12 when the application keeps the first kind) |
@@ -854,5 +857,6 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
   that was sent and not found again is named with the words "if the application unpacked it".
 
 Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
-`harness/test_upload_depth_practice.py`, `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,
- `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+`harness/test_upload_depth_practice.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`, `harness/test_remote_include.py`,
+`harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,
+`harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.

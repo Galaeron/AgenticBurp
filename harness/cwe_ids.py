@@ -171,6 +171,10 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # P27, validators.upload_depth.
     "two_kind_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
     "photo_location": CweRef(1230, "Exposure of Sensitive Information Through Metadata", _A01),
+    "active_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
+    "file_tool_fetch": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "remote_file_inclusion": CweRef(98, "Improper Control of Filename for Include/Require Statement in PHP Program "
+                                        "('PHP Remote File Inclusion')", _A03),
     "upload_server_settings": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
     "archive_path_traversal": CweRef(22, "Improper Limitation of a Pathname to a Restricted Directory "
                                          "('Path Traversal')", _A01),

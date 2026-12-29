@@ -117,6 +117,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | Class | AC | PR | UI | S | Default C/I/A | Base C/I/A | If confirmed |
 |---|---|---|---|---|---|---|---|
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
+| active_upload | L | L | N | U | H/H/H | L/L/N | 8.8 high |
 | archive_path_traversal | L | N | N | U | N/H/L | N/L/N | 8.2 high |
 | argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
@@ -135,6 +136,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | deserialization | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | dom_clobbering | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
+| file_tool_fetch | L | L | N | U | L/N/N | L/N/N | 4.3 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
 | format_string | L | N | N | U | L/L/N | L/N/N | 6.5 medium |
 | formula_injection | H | L | R | U | L/L/N | N/L/N | 3.7 low |
@@ -172,6 +174,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
 | refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| remote_file_inclusion | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
 | reset_account_swap | L | L | N | U | H/H/N | L/L/N | 8.1 high |
 | reset_link_poisoning | L | N | R | U | H/H/N | L/L/N | 8.1 high |

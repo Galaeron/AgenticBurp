@@ -193,6 +193,7 @@ PER_PARAMETER_LOCATIONS = {
     "format_string": frozenset({"query", "body_form", "body_json"}),
     "argument_option": frozenset({"query", "body_form", "body_json"}),
     "page_directives": frozenset({"query", "body_form", "body_json"}),
+    "remote_include": frozenset({"query"}),
 }
 # Legs whose request-level attempt also tests an input that no parameter case
 # names, by the case location that input has: path traversal injects into the

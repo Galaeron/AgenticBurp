@@ -88,6 +88,10 @@ class Case:
     unsteady: bool = False      # it failed its repeats: the page answers by turns or by chance
 
 
+def is_get(exchange: HttpExchange) -> bool:
+    return (exchange.method or "GET").upper() == "GET"
+
+
 class Stop(Exception):
     """This input cannot be examined further."""
 

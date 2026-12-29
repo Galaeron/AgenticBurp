@@ -235,6 +235,7 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # validators.upload_depth (P27)
     "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
+    "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
     "upload_server_settings", "upload server settings", "archive_path_traversal", "archive path traversal", "zip slip",
     "upload_race", "upload race",
     "parameter pollution",
@@ -378,6 +379,7 @@ PROVISIONAL_MARKERS = frozenset({
     # validators.upload_depth (P27)
     "two_kind_upload", "two kind upload",
     "photo_location", "photo location",
+    "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
     "upload_server_settings", "upload server settings", "archive_path_traversal", "archive path traversal", "zip slip",
     "upload_race", "upload race",
     "parameter pollution",

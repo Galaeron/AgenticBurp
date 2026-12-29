@@ -224,6 +224,7 @@ class Uploads:
     async def find(self, stored: Stored, fits: Callable[[Any], bool]) -> bool:
         """The address that serves the file, judged by `fits`."""
         places = self.places(stored)
+        served: tuple[str, Any] | None = None
         for url in places:
             got = await self.read(url)
             if got.status < 400 and fits(got):
@@ -231,6 +232,10 @@ class Uploads:
                 if url != places[0]:
                     self._place = places.index(url)
                 return True
+            if not served and got.status < 400 and stored.data in bytes_of(got):
+                served = (url, got)
+        # It is there, though not as the check hoped: the read after its removal asks this address.
+        stored.url, stored.got = served or (stored.url, stored.got)
         stored.sought = True
         return False
 

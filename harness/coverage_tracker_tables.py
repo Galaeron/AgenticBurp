@@ -345,6 +345,9 @@ _LEG_CONFIRMATIONS = {
     # validators.upload_depth (P27): each uploads and removes, so it needs the write gate and its own ceiling entry.
     "upload_two_kinds",
     "upload_photo",
+    "upload_active", "upload_tools",
+    # Practice targets only, a captured GET of a PHP application.
+    "remote_include",
     "upload_settings", "upload_archive", "upload_race",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,

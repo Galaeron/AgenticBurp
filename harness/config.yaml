@@ -1822,10 +1822,10 @@ validators:
   upload_depth:
     photo_location: false          # a picture shown to visitors with the place it was taken (upload_photo: 4), CWE-1230
     two_kinds: false               # a picture that is also a page (upload_two_kinds: 4), CWE-434; needs the browser
-    active_content: false          # practice: a file the server computes (upload_active)
+    active_content: false          # practice: a file the server computes (upload_active: 12), CWE-434
     server_settings: false         # practice: a settings file for one folder (upload_settings: 14), CWE-434; resettable targets only
-    file_tools: false              # practice: a picture tool that fetches an address (upload_tools)
-    remote_include: false          # practice: a page included from our listener (remote_include)
+    file_tools: false              # practice: a picture tool that fetches an address (upload_tools: 4 for a lead, 20 to confirm), CWE-918
+    remote_include: false          # practice: a page included from our listener (remote_include: reads only), CWE-98
     archive_paths: false           # practice: an archive entry one folder up (upload_archive: 16), CWE-22; resettable targets only
     upload_race: false             # practice: a refused file that is there for a moment (upload_race: 8), CWE-367
     max_files: 12                  # files each check uploads in one run; 12 is also the most

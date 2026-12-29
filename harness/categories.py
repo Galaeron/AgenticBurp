@@ -96,6 +96,7 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # P27, what an upload really does (validators.upload_depth):
     "two_kind_upload",
     "photo_location",
+    "active_upload", "file_tool_fetch", "remote_file_inclusion",
     "upload_server_settings", "archive_path_traversal", "upload_race",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
@@ -406,6 +407,16 @@ _SYNONYMS: dict[str, str] = {
     "photo location": "photo_location",
     "picture_metadata": "photo_location",
     "picture metadata": "photo_location",
+    "active_upload": "active_upload",
+    "active upload": "active_upload",
+    "executable_upload": "active_upload",
+    "executable upload": "active_upload",
+    "file_tool_fetch": "file_tool_fetch",
+    "file tool fetch": "file_tool_fetch",
+    "svg_fetch": "file_tool_fetch",
+    "svg fetch": "file_tool_fetch",
+    "remote_file_inclusion": "remote_file_inclusion",
+    "remote file inclusion": "remote_file_inclusion",
     "upload_server_settings": "upload_server_settings", "upload server settings": "upload_server_settings",
     "htaccess upload": "upload_server_settings", "web.config upload": "upload_server_settings",
     "archive_path_traversal": "archive_path_traversal", "archive path traversal": "archive_path_traversal",

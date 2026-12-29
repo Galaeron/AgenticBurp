@@ -78,7 +78,7 @@ class TheWayBack(unittest.TestCase):
             stored = await up.put("probe-a.txt", b"text", "text/plain")
             assert await up.find(stored, lambda got: bytes_of(got) == b"text")
         shown = FolderWorld()
-        upload, delete = shown.captures()
+        upload, delete, *_ = shown.captures()
         by_id = [upload, delete, upload.model_copy(update={"response_body": '{"id": 101}'})]
         by_address = [upload, delete, shown.capture("GET", "/list", answer='<a href="/site/up/probe-a.txt">')]
         read = [upload, delete, shown.capture("GET", "/site/up/probe-a.txt")]
