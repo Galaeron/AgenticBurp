@@ -5,6 +5,7 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 from harness.browser_driver import PlaywrightDriver
 from harness.models import Finding, HttpExchange
@@ -73,11 +74,12 @@ def capture(target: Target, path: str, token: str = "") -> HttpExchange:
                         response_status=answer.status, response_headers={"Content-Type": answer.kind}, response_body=answer.body)
 
 
-async def check(target: Target, part: str, kind: str, *, driver=None, more=(), config=None, login=True, headers=None, **options):
+async def check(target: Target, part: str, kind: str, *, driver=None, more=(), config=None, login=True, headers=None, query=None, **options):
     options = {"parts": frozenset(CLASSES.values()), "wait_ms": 120, "max_pages": 100, "page_seconds": 15.0} | options
     validator = bs.BrowserStorageValidator(allowed_hosts=["127.0.0.1"], driver=driver or PlaywrightDriver(launch_timeout_ms=60_000),
                                            **options)
-    exchange = capture(target, sp.address(part, kind), target.shop.new_session() if part in ("stored", "logout") else "")
+    address = sp.address(part, kind) if query is None else sp.PATHS[part] + kind + query
+    exchange = capture(target, address, target.shop.new_session() if part in ("stored", "logout") else "")
     if headers is not None:
         exchange.request_headers = headers
     gate = {"active_enabled": True, "allow_mutating_replay": True, "allowed_hosts": ["127.0.0.1"],
@@ -97,33 +99,61 @@ def run_check(*args, **kw):
     return asyncio.run(check(*args, **kw))
 
 
-@unittest.skipUnless(_CHROMIUM, NOT_INSTALLED)
-class PageTests(unittest.TestCase):
+class PartCases:
+    """The flaws and the look-alikes of some parts; test_browser_storage_scripts has the others."""
     MORE = ("/api/items?callback=show",)
 
     def judge(self, part: str, kind: str, flawed: bool, **kw):
         with Target(sp.Shop(flawed)) as target:
-            result = run_check(target, part, kind, more=self.MORE if kind == "jsonp" else (), **kw)
-            return result, target
+            return run_check(target, part, kind, more=self.MORE if kind == "jsonp" else (), **kw), target
 
-    def test_each_flaw_is_confirmed(self):
-        for part, kinds in sp.FLAWS.items():
-            for kind in kinds:
-                with self.subTest(part=part, kind=kind):
-                    result, target = self.judge(part, kind, True)
-                    self.assertEqual(result.status, "confirmed", (result.summary, result.evidence))
-                    self.assertEqual(result.finding_class, CLASSES[part])
-                    self.assertLessEqual(target.writes(), {("POST", "/login"), ("POST", "/logout")})
-                    told = json.dumps([result.summary, result.evidence, result.raw_output or ""])
-                    for token in target.shop.sessions:
-                        self.assertNotIn(token, told)
+    def flaws(self, part: str) -> None:
+        for kind in sp.FLAWS[part]:
+            with self.subTest(part=part, kind=kind):
+                result, target = self.judge(part, kind, True)
+                self.assertEqual(result.status, "confirmed", (result.summary, result.evidence))
+                self.assertEqual(result.finding_class, CLASSES[part])
+                own = {("POST", "/login"), ("POST", "/logout")} if part in ("logout", "cached") else set()
+                self.assertLessEqual(target.writes(), own)
+                self.assertFalse([p for _, p, _ in target.sent if "agb" in urlsplit(p).path], "our own address was sent")
+                told = json.dumps([result.summary, result.evidence, result.raw_output or ""])
+                for token in target.shop.given:
+                    self.assertNotIn(token, told)
 
-    def test_no_look_alike_is_confirmed(self):
-        for part, kinds in sp.SAFE.items():
-            for kind in kinds:
-                with self.subTest(part=part, kind=kind):
-                    result, _ = self.judge(part, kind, False)
-                    self.assertIn(result.status, ("not_confirmed", "supported"), (result.summary, result.evidence))
+    def look_alikes(self, part: str) -> None:
+        for kind in sp.SAFE[part]:
+            with self.subTest(part=part, kind=kind):
+                result, _ = self.judge(part, kind, False)
+                self.assertIn(result.status, ("not_confirmed", "supported"), (result.summary, result.evidence))
+
+
+@unittest.skipUnless(_CHROMIUM, NOT_INSTALLED)
+class PageTests(PartCases, unittest.TestCase):
+    def test_a_working_credential_that_stays(self):
+        self.flaws("stored")
+
+    def test_stored_texts_that_are_no_credential(self):
+        self.look_alikes("stored")
+
+    def test_session_storage_is_an_observation(self):
+        with Target(sp.Shop()) as target:
+            result = run_check(target, "stored", "session")
+        self.assertEqual(result.status, "supported", result.summary)
+        self.assertIn("until the tab is closed", result.summary)
+
+    def test_what_a_logout_leaves(self):
+        self.flaws("logout")
+
+    def test_a_logout_that_works(self):
+        self.look_alikes("logout")
+
+    def test_the_operators_session_is_never_signed_out(self):
+        with Target(sp.Shop()) as target:
+            kept = target.shop.new_session()
+            result = run_check(target, "logout", "ended", headers={"Cookie": f"sid={kept}"})
+            self.assertIn(kept, target.shop.sessions)
+            self.assertEqual((target.shop.logins, target.shop.logouts), (1, 1), result.summary)
+            self.assertNotIn(kept, {h.get("cookie", "").removeprefix("sid=") for m, _, h in target.sent if m == "POST"})
 
 
 if __name__ == "__main__":

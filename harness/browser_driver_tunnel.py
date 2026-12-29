@@ -153,6 +153,7 @@ class BrowserTunnel:
         self._handle, self._keys = handle, keys
         self.mark = keys.mark
         self.refused: list[str] = []
+        self.working = 0                 # requests that are being answered now
         self.workers_seen = 0            # requests for a service worker's own script
         self._server: asyncio.Server | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -224,7 +225,11 @@ class BrowserTunnel:
         request = TunnelRequest(method, base + target, headers, await self._body(reader, headers))
         self.workers_seen += request.for_worker
         route = TunnelRoute(writer, method == "HEAD")
-        await self._handle(route, request)
+        self.working += 1
+        try:
+            await self._handle(route, request)
+        finally:
+            self.working -= 1
 
     @staticmethod
     async def _head(reader: asyncio.StreamReader) -> tuple[str, str, dict[str, str]]:

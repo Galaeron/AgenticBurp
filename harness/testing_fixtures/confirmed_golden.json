@@ -112,8 +112,8 @@
   "by_status": {
    "confirmed": 3,
    "detected": 3,
-   "not_applicable": 542,
-   "pending": 340
+   "not_applicable": 552,
+   "pending": 370
   },
   "capability_schema_version": 1,
   "conclusive": 6,
@@ -122,13 +122,13 @@
   "detected": 3,
   "error": 0,
   "inconclusive": 0,
-  "not_applicable": 542,
+  "not_applicable": 552,
   "not_detected": 0,
-  "pending": 340,
+  "pending": 370,
   "running": 0,
   "skipped": 0,
   "tested": 6,
-  "total_cells": 888
+  "total_cells": 928
  },
  "finding_json": [
   {

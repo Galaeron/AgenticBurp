@@ -39,6 +39,7 @@ from harness.run_context_scope import ScopePolicy
 _MAX_LINES = 400
 _MAX_STORED = 400
 _LOGOUT_SECONDS = 5.0
+_ANSWER_SECONDS = 5.0
 _PLAIN_NAME = re.compile(r"[A-Za-z_/][\w.:/-]{0,60}|\[\]")
 _LONG_WORD = re.compile(r"[A-Za-z0-9]{17,}|\d{5,}")
 _LOGOUT = re.compile(r"log[-_ ]?(?:out|off)|sign[-_ ]?out|abmelden|revoke|sessions?/(?:end|destroy)", re.I)
@@ -327,11 +328,14 @@ class TunnelContext:
             await steps(page, obs, seat)
 
     async def settle(self, page) -> None:
+        """Let the page work, and longer while an answer it asked for is on its way (at most _ANSWER_SECONDS)."""
         await page.wait_for_timeout(self.probe.wait_ms)
-        try:
-            await page.wait_for_load_state("networkidle", timeout=3000)
-        except Exception:  # boundary: a page that never rests is read as it is
-            pass
+        until = asyncio.get_running_loop().time() + _ANSWER_SECONDS
+        late = bool(self.tunnel.working)
+        while self.tunnel.working and asyncio.get_running_loop().time() < until:
+            await asyncio.sleep(0.05)
+        if late:
+            await page.wait_for_timeout(min(self.probe.wait_ms, 200))
 
     async def read(self, page, obs: StorageObservation) -> None:
         obs.lines = await self.shown(page)
@@ -357,7 +361,7 @@ class TunnelContext:
         return page
 
     async def workers_say(self, page) -> list[dict]:
-        return await page.evaluate(_ASK_WORKERS_JS, [self.probe.key, 1500])
+        return await page.evaluate(_ASK_WORKERS_JS, [self.probe.key, 1000])
 
     # -- a logout, and what is left ----------------------------------------------------
 

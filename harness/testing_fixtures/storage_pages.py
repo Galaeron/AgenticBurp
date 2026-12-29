@@ -8,7 +8,6 @@ from __future__ import annotations
 import itertools
 import json
 import secrets
-from collections.abc import Callable
 from typing import NamedTuple
 from urllib.parse import parse_qsl, urlsplit
 
@@ -26,7 +25,7 @@ FLAWS = {
 }
 SAFE = {
     "stored": ("nothing", "public_key", "csrf", "refused", "encrypted", "bound", "cleared", "echo"),
-    "logout": ("emptied", "ended"),
+    "logout": ("emptied", "ended", "tab"),
     "cached": ("no_store", "cleared", "no_account_text", "clock"),
     "policy": ("strict", "nonce", "base", "jsonp", "loader", "unsafe_inline", "none"),
     "worker": ("fixed", "fixed_value", "checked", "jsonp", "none"),
@@ -45,24 +44,25 @@ def _put(key: str, value: str) -> str:
 
 
 class Shop:
-    """`flawed` decides which of two pages of the same name is served."""
+    """`flawed` decides which of two pages of the same name is served; `root` is the path the shop stands under."""
 
-    def __init__(self, flawed: bool = True, *, coin: Callable[[], bool] | None = None) -> None:
-        self.flawed = flawed
+    def __init__(self, flawed: bool = True, *, root: str = "") -> None:
+        self.flawed, self.root = flawed, root
         self.sessions: set[str] = set()
+        self.given: set[str] = set()        # every token it ever gave out
         self.logins = self.logouts = 0
         self.count = itertools.count(1)
-        self.coin = coin            # a site that lets a request in by chance
 
     def new_session(self) -> str:
         token = "tk" + secrets.token_hex(16)
         self.sessions.add(token)
+        self.given.add(token)
         return token
 
     # -- one request -------------------------------------------------------------------
 
     def answer(self, method: str, target: str, headers: dict[str, str], body: str = "") -> Answer:
-        split = urlsplit(target)
+        split = urlsplit(target.removeprefix(self.root))
         query = dict(parse_qsl(split.query, keep_blank_values=True))
         token = self._token(headers)
         if split.path == "/login" and method == "POST":
@@ -87,7 +87,7 @@ class Shop:
         return next((v for n, _, v in pairs if n == "sid"), "")
 
     def _knows(self, token: str) -> bool:
-        return self.coin() if self.coin is not None else token in self.sessions
+        return token in self.sessions
 
     def _login(self, body: str) -> Answer:
         given = json.loads(body or "{}")
@@ -101,14 +101,14 @@ class Shop:
         if "/signed/left" not in came_from:
             self.sessions.discard(token)
         more = (("Clear-Site-Data", '"cache"'),) if came_from.endswith("/cached/cleared") else ()
-        return Answer("", status=303, headers=(("Location", "/bye/now"), *more))
+        return Answer("", status=303, headers=(("Location", f"{self.root}/bye/now"), *more))
 
     @staticmethod
     def _bye(kind: str, query: dict[str, str], token: str, headers: dict[str, str]) -> Answer:
         return Answer("<!doctype html><title>Bye</title><p>You are signed out.")
 
     def _page(self, token: str, inner: str = "", script: str = "", *, headers: tuple[tuple[str, str], ...] = (), out: str = "") -> Answer:
-        out = out or "<form method=post action=/logout><button>Log out</button></form>"
+        out = out or f"<form method=post action={self.root}/logout><button>Log out</button></form>"
         shown = f"<h1>Hello {NAME}</h1><p>{MAIL}</p>{inner}{out}" if self._knows(token) else "<p>Please sign in"
         return Answer(f"<!doctype html><title>Shop</title><body>{shown}<script>{script}</script>", headers=headers)
 
@@ -138,8 +138,10 @@ class Shop:
         if kind == "client_only":       # the page forgets who it shows, and asks the server for nothing
             return self._page(token, script=put, out="<button id=logout onclick=\"document.querySelector('h1').remove();"
                                                      "document.querySelector('p').remove()\">Leave</button>")
-        wipe = " onsubmit=\"localStorage.clear()\"" if kind == "emptied" else ""
-        return self._page(token, script=put, out=f"<form method=post action=/logout{wipe}><button>Log out</button></form>")
+        if kind == "tab":               # nothing outlives the tab, and the logout takes it away before that
+            put = put.replace("localStorage", "sessionStorage")
+        wipe = " onsubmit=\"localStorage.clear();sessionStorage.clear()\"" if kind in ("emptied", "tab") else ""
+        return self._page(token, script=put, out=f"<form method=post action={self.root}/logout{wipe}><button>Log out</button></form>")
 
     def _signed(self, kind: str, query: dict[str, str], token: str, headers: dict[str, str]) -> Answer:
         return self._logout_page(kind, token) if self._knows(token) else self._page(token)
@@ -149,7 +151,7 @@ class Shop:
         said = (("Cache-Control", rule),) if rule else ()
         if kind in ("no_account_text", "clock"):
             text = f"It is tick {next(self.count)}" if kind == "clock" else "Our offers"
-            return Answer(f"<!doctype html><title>Shop</title><body><p>{text}<form method=post action=/logout><button>Log out"
+            return Answer(f"<!doctype html><title>Shop</title><body><p>{text}<form method=post action={self.root}/logout><button>Log out"
                           f"</button></form>", headers=said)
         return self._page(token, headers=said)
 
@@ -164,11 +166,11 @@ class Shop:
             "jsonp": "script-src 'self'; base-uri 'none'",
             "loader": f"script-src 'nonce-{nonce}' 'strict-dynamic'; base-uri 'none'"}.get(kind, "")
         loader = {"loader": "const at = document.querySelector('[data-main]'); if (at) { const s = document.createElement('script');"
-                            f"s.src = {'at.dataset.main' if flawed else repr('/assets/app.js?m=') + ' + encodeURIComponent(at.dataset.main)'};"
+                            f"s.src = {'at.dataset.main' if flawed else repr(self.root + '/assets/app.js?m=') + ' + encodeURIComponent(at.dataset.main)'};"
                             "document.head.append(s); }"}.get(kind, "")
         found = query.get("q", "")
         return Answer(f"<!doctype html><title>Search</title><body><p>Results for {found}</p>"
-                      f"<script nonce=\"{nonce}\" src=\"/assets/app.js\"></script><script nonce=\"{nonce}\">{loader}</script>",
+                      f"<script nonce=\"{nonce}\" src=\"{self.root}/assets/app.js\"></script><script nonce=\"{nonce}\">{loader}</script>",
                       headers=(("Content-Security-Policy", rule),) if rule else ())
 
     @staticmethod
@@ -183,10 +185,11 @@ class Shop:
         return Answer(f'{name}({{"items":[1,2]}})', JS, headers=(("Service-Worker-Allowed", "/"),))
 
     def _worker(self, kind: str, query: dict[str, str], token: str, headers: dict[str, str]) -> Answer:
+        app = f"{self.root}/assets/app.js"
         register = {
-            "link": "'/sw/import?lib=' + encodeURIComponent(new URL(location).searchParams.get('lib') || '/assets/app.js')",
-            "import": "'/sw/import?lib=/assets/app.js'", "fixed_value": "'/sw/fixed?v=12'", "checked": "'/sw/checked?lib=/assets/app.js'",
-            "none": ""}.get(kind, "'/sw/fixed'")
+            "link": f"'{self.root}/sw/import?lib=' + encodeURIComponent(new URL(location).searchParams.get('lib') || '{app}')",
+            "import": f"'{self.root}/sw/import?lib={app}'", "fixed_value": f"'{self.root}/sw/fixed?v=12'",
+            "checked": f"'{self.root}/sw/checked?lib={app}'", "none": ""}.get(kind, f"'{self.root}/sw/fixed'")
         script = f"navigator.serviceWorker.register({register});" if register else ""
         return Answer(f"<!doctype html><title>App</title><body><p>An app<script>{script}</script>")
 
