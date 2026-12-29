@@ -12,7 +12,7 @@ Branch `claude/p19-oauth-flows`, from `923d5e9a`. All six parts are built. The s
   `coverage_model_catalog_oauth.py`, because the catalog module is at its 1,200 lines.
 - `RunObservations.redirects_to(host)`: the client's open redirects confirmed in this run.
 - Reused: `probe_leg.Sender`, `owned_login`, `random_order.follows` and `shuffled`, `session_owner`'s view of a page, `access_shown.refusal`.
-- Eight pages in the clean twin (group `oauth`), and `{base}` in a twin capture for the page's own address.
+- Six pages in the clean twin (group `oauth`), and `{base}` in a twin capture for the page's own address.
 
 ## How a case is decided
 - Redirect address: `Location` carries a new code or token to the changed address, which the client was not seen to use. The control asks
@@ -49,11 +49,17 @@ Measured on the test server, which asks for consent every time; the writes are t
 | scope | 75 | 10 + 12 + 16 |
 | account link | 57 | 8 + 6 + 4 |
 
+The most it can cost, in writes: 20 in one examination and 20 in one proof (the gate's own limit; 14 and 15 measured);
+`validators.oauth.max_writes`, 60, for one client in one run over its examination and all its proofs; 120 for a run with its 2 clients.
+Revocations come on top: 2 for each token the check was issued, 20 at most after the examination and after each proof. The total is
+kept on the run, so another finding on the same client does not start it again. When it is used up, the open proofs end as leads.
+
 One sign-in an account and run. The first dispatch of a client examines it; the other classes read that and send only their own proof.
 
 ## Deviations and choices
-- **Write budget.** The gate allows at most 20 writes a finding. One finding cannot pay for the examination, its proof and the revocations, so
-  each of the three is counted under a key of its own, and each stays within 20. See the questions.
+- **Write budget**, agreed with the orchestrating session: the examination belongs to a client and a revocation is an undo, so each is
+  counted under a key of its own beside the finding's. The gate's 20 is unchanged. An undo of an account link is sent even when the
+  client's total is used up. Under the revocations' key nothing goes out but the tokens this flow was issued, twice each at most.
 - "At most 4 flows a client to examine" counts codes that were issued. Where a refused redemption ends the code, 4 do not cover every way;
   a class nothing is known about goes first, and the result names the rest as not tested. `max_flows` can be raised to 8.
 - `oauth_flow` is a leg of its own, so that `oauth_validator`'s results stay as they are. It has no `enabled` of its own.
@@ -69,8 +75,21 @@ One sign-in an account and run. The first dispatch of a client examines it; the 
 - Changed tests: pinned counts and lists for the new rows and classes; the exception list of `test_safety_gate` has `oauth_known.py` (a
   comparison with `"POST"`, no send). Golden files: only additions; every earlier decision and route is the same.
 
+## Two repairs beside the batch
+- `oauth_validator`'s redirect_uri probe: the finding, its stored proof and the evidence of the exchange name the address and which values
+  were there, never the values. Test: `test_oauth_probe_evidence.py` (failed before).
+- `security.install_privacy_log_filters`: records of `httpx`, `httpcore`, `websockets` and every logger below them are cleaned where they
+  are made (a log record factory), so it does not matter which logger or handler listens, or since when. Headers are also recognised
+  in the form these clients print. No level changes. Test: `test_wire_log_privacy.py` (failed before).
+
 ## Checks
-Smoke and the full suite are running on `c47f18ff`; their results follow in the next commit.
+Linux, Python 3.14.6, `harness/requirements.lock`, a clean worktree.
+- Smoke and the full suite are running on `c4694497`; results follow in the next commit.
+- `ruff check .`, `mypy`, `tools/import_rules.py`, `tools/error_policy.py`, `tools/history_refs.py`, `harness.config_settings_gen --check`: no findings.
+- `python -m unittest harness.test_orchestrator_precondition`: 74, OK. Each touched test module ran in its own process, OK.
+- 32 deliberate breaks, one at a time. In the first round 5 survived; tests were added for them, one led to a stricter rule (no
+  proof of a wider scope without a read the ordinary token opens). Then all were caught. They ran before the write total was added.
+- Off: a whole engagement against the test server sends the same requests as the base commit's.
 
 ## Not tested
 Windows; a live target; a real authorization server or library; a server on another host than its client; https; a login page that needs
@@ -82,9 +101,9 @@ script; a server that asks for consent in another language than English.
   (CWE-294), from another client or for another address (CWE-863), or widens the scope in the token request (CWE-863), and a client whose
   callback links a login to somebody else's account (CWE-352). Needs `mutating_ceiling_by_check.oauth_flow: 20`.
 - Codes and tokens of these flows are kept out of evidence, ledger and logs (`private_sends`).
+- The OAuth redirect_uri probe's evidence names the address and which values it carried, no longer the values.
+- Log records of the HTTP and WebSocket clients are cleaned for every logger and handler, also ones added later.
 
 ## Questions for the owner
-- Is one write budget each for the examination, the proof and the revocations right, or should the three share 20? Shared, the proofs of the
-  verifier, the second redemption and the scope no longer fit.
 - May the check use the server's user-info address (from its document) as a read, when no captured read tells a working token from none?
   Built: no, captured reads only, as the brief says.
