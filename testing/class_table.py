@@ -31,7 +31,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "public_backend_exposure", "script_inclusion", "cross_site_leak", "stored_credential", "oauth_redirect_address",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade", "reset_account_swap",
         "computable_identifier",
-        "photo_location"),
+        "photo_location",
+        "archive_path_traversal"),
     "A02:Cryptographic-Failures": ("crypto", "insecure_transport"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
@@ -42,7 +43,8 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
-        "type_confusion", "repeated_parameter", "framed_action", "cached_account_page", "script_policy_gap"),
+        "type_confusion", "repeated_parameter", "framed_action", "cached_account_page", "script_policy_gap",
+        "upload_server_settings", "upload_race"),
     "A05:Security-Misconfiguration": (
         "misconfig", "missing_headers", "cors", "csp", "open_redirect", "info_disclosure",
         "metrics_exposure", "graphql", "xxe", "web_cache_poisoning", "subdomain_takeover"),

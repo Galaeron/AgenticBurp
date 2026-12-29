@@ -24,7 +24,7 @@ def _ask(words: str, **more):
 
 class ArchivePaths(unittest.TestCase):
     def test_an_entry_that_climbs_is_confirmed(self):
-        for words, uploads in (("unzips climbs", 8), ("untars climbs", 9), ("unzips climbs own", 8), ("unzips climbs own_folder", 8),
+        for words, uploads in (("unzips climbs", 8), ("untars climbs", 9), ("unzips untars climbs zip_safe", 10), ("unzips climbs own", 8), ("unzips climbs own_folder", 8),
                                ("unzips climbs renames", 8)):
             with self.subTest(words=words):
                 result, world, run = _ask(words + " tidy")

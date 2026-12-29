@@ -17,4 +17,27 @@ UPLOAD_ROWS: tuple[Check, ...] = (
           "File upload vulnerabilities",
           external_refs=(_ref(1230, "Exposure of Sensitive Information Through Metadata"),),
           specific_classes=("photo_location", "photo location", "picture_metadata", "picture metadata")),
+    Check("AV-UPLOAD-SETTINGS-01", "A settings file for one folder among the uploads", Phase.ENDPOINT, "upload_server_settings",
+          _is_file_upload_write, "upload_settings",
+          "On a practice target: upload a settings file that gives one made-up extension the type plain text with a random "
+          "parameter, and the same text under a harmless name; confirm only when each of 3 settings files shows its own parameter "
+          "on a file beside it, which is gone after the removal, and none of 3 harmless ones does, in a random order.",
+          "File upload vulnerabilities",
+          external_refs=(_ref(434, "Unrestricted Upload of File with Dangerous Type"),),
+          specific_classes=("upload_server_settings", "upload server settings", "htaccess upload", "web.config upload")),
+    Check("AV-UPLOAD-ARCHIVE-01", "An archive entry that leaves its folder", Phase.ENDPOINT, "archive_path_traversal",
+          _is_file_upload_write, "upload_archive",
+          "On a practice target that can be reset: upload a ZIP or TAR whose one entry goes one level up under a random name; "
+          "confirm only when each of 3 lands there, at an address that did not serve it before, and none of 3 archives without "
+          "../ does though it was unpacked, in a random order.",
+          "File upload vulnerabilities",
+          external_refs=(_ref(22, "Improper Limitation of a Pathname to a Restricted Directory"),),
+          specific_classes=("archive_path_traversal", "archive path traversal", "zip slip", "zip_slip", "tar slip")),
+    Check("AV-UPLOAD-RACE-01", "A forbidden upload that is served for a moment", Phase.ENDPOINT, "upload_race",
+          _is_file_upload_write, "upload_race",
+          "On a practice target: upload files that end like a script or a page and hold random words, and read their address during "
+          "the upload; confirm only when 2 of 3 are served then, and neither before nor in any of 8 reads after.",
+          "File upload vulnerabilities",
+          external_refs=(_ref(367, "Time-of-check Time-of-use (TOCTOU) Race Condition"),),
+          specific_classes=("upload_race", "upload race", "upload race condition")),
 )

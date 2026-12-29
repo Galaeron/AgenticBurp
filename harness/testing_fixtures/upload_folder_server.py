@@ -12,7 +12,8 @@ Settings files
   iis          the server says IIS, reads web.config
 Archives
   unzips, untars   an archive's entries land in the folder       own   in a folder of the archive's name
-  climbs       `../` in an entry's name is followed    strict     an archive with `../` in it is refused
+  climbs       `../` in an entry's name is followed    zip_safe    `climbs` for a TAR only
+  strict       an archive with `../` in it is refused
   silent       such an entry is left out               links      a TAR's links are made
   everywhere   each entry also lands one level up      tidy       a removed archive takes its entries along
 Races (a script or a page is a forbidden file)
@@ -22,7 +23,7 @@ Races (a script or a page is a forbidden file)
 Both
   one_id       every upload is given the id 100
   own_folder   each upload has a folder of its own     at_root    the folder is the site's root
-  no_delete, lying_delete, renames, refuses, mixed     as in upload_server
+  keeps, no_delete, lying_delete, renames, refuses, mixed     as in upload_server
 """
 from __future__ import annotations
 
@@ -78,6 +79,8 @@ class FolderWorld(World):
         number = json.loads(text)["id"]
         name, data = self.files.pop(number)
         self.top += 1
+        if "keeps" not in self.words and data[2:4] == b"\xff\xe1":      # a picture loses its EXIF block
+            data = data[:2] + data[4 + int.from_bytes(data[4:6], "big"):]
         number = 100 if "one_id" in self.words else 100 + self.top
         self.files[number] = (name, data)
         at = f"{self.folder}/{number}/{name}" if "own_folder" in self.words else f"{self.folder}/{name}"
@@ -125,12 +128,13 @@ class FolderWorld(World):
     def _unpack(self, number: int, at: str, data: bytes) -> None:
         above, _, name = at.rpartition("/")
         folder = at.rpartition(".")[0] if "own" in self.words else above
+        climbs = "climbs" in self.words and not ("zip_safe" in self.words and name.endswith(".zip"))
         for entry, content in self._entries(name, data).items():
             bare = entry.removeprefix("../")
             if bare != entry and "silent" in self.words:
                 continue
             up = folder.rpartition("/")[0]
-            places = [up if bare != entry and "climbs" in self.words else folder, *([up] if "everywhere" in self.words else [])]
+            places = [up if bare != entry and climbs else folder, *([up] if "everywhere" in self.words else [])]
             for place in places:
                 self.disk[f"{place}/{bare}"] = (number, content)
                 self.made.setdefault(number, []).append(f"{place}/{bare}")
@@ -178,7 +182,7 @@ class FolderWorld(World):
 
 
 def _run(check: Any, world: FolderWorld, **more: Any) -> RunContext:
-    gate = {"mutating_ceiling_by_check": {check.name: 30}, **(more.pop("gate", None) or {})}
+    gate = {"mutating_ceiling_by_check": {check.name: 20}, **(more.pop("gate", None) or {})}
     return context(world, gate=gate, **more)
 
 

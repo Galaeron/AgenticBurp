@@ -593,6 +593,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "mail_header": ("mail_header_injection",), "mail_command": ("mail_command_injection",),
     "export_formula": ("formula_injection",), "format_string": ("format_string",),
     "upload_photo": ("photo_location",),
+    "upload_settings": ("upload_server_settings",), "upload_archive": ("archive_path_traversal",),
+    "upload_race": ("upload_race",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1100,6 +1102,9 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "formula_injection": "A stored value must reach a spreadsheet as text, never as a formula.",
     "format_string": "User input must be an argument of an output function, never its format.",
     "photo_location": "A picture shown to others must not say where it was taken.",
+    "upload_server_settings": "An uploaded file must never be read by the web server as its settings.",
+    "archive_path_traversal": "An entry of an archive must never be written outside the folder the archive is unpacked in.",
+    "upload_race": "An uploaded file must be judged before it lies where it is served.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",
 }

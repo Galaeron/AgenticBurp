@@ -586,6 +586,9 @@ validators:
 | Switch | Check | What it asks | What proves it |
 |---|---|---|---|
 | `photo_location` | `upload_photo` | Does a picture still say where it was taken (CWE-1230)? | a visitor without a session reads both made-up coordinates, and none in a picture without them |
+| `server_settings` (practice) | `upload_settings` | Does a settings file among the uploads change the server (CWE-434)? | a made-up extension gets the type with a new random parameter, 3 of 3 times, and loses it with the file; the same text under a harmless name does nothing |
+| `archive_paths` (practice, resettable) | `upload_archive` | Does an entry named `../` leave its folder (CWE-22)? | the entry is served one level up, 3 of 3 times; one without `../` stays in the folder |
+| `upload_race` (practice) | `upload_race` | Is a forbidden file served until it is removed (CWE-367)? | 2 of 3 are read during their upload, and never before or after it |
 
 - Every file is small and harmless: a random word, or the product of two random numbers. It is removed again, and a read shows that it
   is gone. One that stays is named with its address in the first line of the result (`LEFT CHANGED`), and nothing more is uploaded.

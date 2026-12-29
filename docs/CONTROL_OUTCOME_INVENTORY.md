@@ -97,6 +97,7 @@ or no-leg classes) or return a passive "held" audit:
 - `mail_header`, `export_formula` (never `control_held`; `partial_coverage` when a field was left out, `not_run` when nothing could be
   judged; `inconclusive` for the observation that only the author exports), `mail_command`, `format_string` (as `code_eval`)
 - `upload_photo` (never `control_held`; `not_run` when nothing could be judged)
+- `upload_settings`, `upload_archive`, `upload_race` (the same)
 - `reset_flow` (never `control_held`; `partial_coverage` for a lead, or when headers or the plain flow were not tested
   for want of mails; `not_run` when it is undecided)
 - `oauth_flow` (never `control_held`: a negative covers the ways that were tried; `partial_coverage` when one was not,

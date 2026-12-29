@@ -198,7 +198,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
     "ai_llm": ("ai_llm",),
     "recon": ("recon",),
     "subdomain_takeover": ("subdomain_takeover",),
-    "file_upload": ("file_upload", "photo_location",),
+    "file_upload": ("file_upload", "photo_location", "upload_server_settings", "archive_path_traversal", "upload_race"),
 }
 
 

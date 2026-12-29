@@ -238,6 +238,11 @@ PROFILES: dict[str, Profile] = {
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
     # P27, validators.upload_depth.
     "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
+    "upload_server_settings": _p("H", "H", "N", _NLN,
+                                 note="a changed type proves that the file is followed; making another file run was not tried"),
+    "archive_path_traversal": _p("N", "H", "L", _NLN,
+                                 note="a new file one level up proves it; that an existing one is replaced was not tried"),
+    "upload_race": _p("L", "L", "N", _NLN, ac="H", ac_basis="class default: the file is there for a moment only"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

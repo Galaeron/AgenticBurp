@@ -813,9 +813,17 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 | Check | Where | Writes | What stays | Entry needed |
 |---|---|---|---|---|
 | `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_settings` | practice targets | 7 uploads, 7 removals | nothing | 14 |
+| `upload_archive` | practice targets marked `resettable` | 8 uploads (at most 10), a removal each | the unpacked files, unless they go with their archive | 16 (20 for a TAR) |
+| `upload_race` | practice targets | 4 uploads (at most 6), a removal for each that is kept | nothing | 8 (12 when the application keeps the first kind) |
 
 - A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
   `resettable`. An id that the captured uploads were given, or one that was given twice, is never deleted.
 - A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded.
 
-Tests: `harness/test_upload_photo.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+- `upload_settings` cannot put back a settings file that was there before. It never writes over one that can be read. Where the address
+  answers anything but 404, and always on IIS, it needs `resettable`.
+- `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards.
+
+Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
+`harness/test_upload_depth_practice.py`, `harness/test_upload_photo.py`, `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.

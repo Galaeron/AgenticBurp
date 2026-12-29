@@ -342,6 +342,7 @@ _LEG_CONFIRMATIONS = {
     "mail_header", "mail_command", "export_formula", "format_string",
     # validators.upload_depth (P27): each uploads and removes, so it needs the write gate and its own ceiling entry.
     "upload_photo",
+    "upload_settings", "upload_archive", "upload_race",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

@@ -6,7 +6,7 @@ entry of this check goes one level up, never to an absolute path, has a random n
 First a harmless archive shows where entries are served. Confirmed when each of ROUNDS archives with `../<name>` put its file one
 level above that folder, at an address that did not serve it before, and none of ROUNDS archives with `<name>` did, though their
 entry was unpacked; in a secret random order. The folder must not be the root of the site: one level above it would be outside.
-At most eleven uploads.
+At most ten uploads.
 
 A captured DELETE does not reach a file one level up, so the target must be marked resettable. What stays is named first.
 A TAR that is unpacked is also asked whether its symbolic link is made; the link points at the run's own file in the same archive.

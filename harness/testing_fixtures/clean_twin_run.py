@@ -40,6 +40,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey "
            "mail_header mail_command export_formula format_string upload_photo "
+           "upload_settings upload_archive upload_race "
            "browser_storage").split()
 
 
@@ -145,6 +146,8 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         config.setdefault("engagement_terms", {})["one_session_per_account"] = any(p.group == "one_session" for p in known)
         validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
         validators["upload_depth"].update({k: True for k, v in validators["upload_depth"].items() if v is False})
+        if any(p.group == "upload_folders" for p in known):
+            config["engagement"]["practice_targets"] = [{"host": HOST, "resettable": True}]
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)

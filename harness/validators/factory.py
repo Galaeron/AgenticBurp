@@ -122,7 +122,8 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
 
 
 # leg -> its switch in validators.upload_depth.
-UPLOAD_DEPTH = {"upload_photo": "photo_location"}
+UPLOAD_DEPTH = {"upload_photo": "photo_location",
+                "upload_settings": "server_settings", "upload_archive": "archive_paths", "upload_race": "upload_race"}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
                     **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
@@ -185,6 +186,9 @@ SPECS: dict[str, _Spec] = {
     "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
     # P27, what an uploaded file really does; each has its switch in validators.upload_depth. Default off.
     "upload_photo": (".upload_photo_validator:UploadPhotoValidator", _upload_depth),
+    "upload_settings": (".upload_settings_validator:UploadSettingsValidator", _upload_depth),
+    "upload_archive": (".upload_archive_validator:UploadArchiveValidator", _upload_depth),
+    "upload_race": (".upload_race_validator:UploadRaceValidator", _upload_depth),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),

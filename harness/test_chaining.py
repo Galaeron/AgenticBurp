@@ -248,6 +248,7 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
         # P27, validators.upload_depth: standalone classes, no chain rule yet.
         "photo_location",
+        "upload_server_settings", "archive_path_traversal", "upload_race",
         # Finished OAuth flows: standalone classes, no chain rule yet.
         "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",
