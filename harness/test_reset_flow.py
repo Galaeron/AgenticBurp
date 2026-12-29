@@ -7,12 +7,15 @@ import unittest
 from unittest import mock
 
 from harness import evidence
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.testing_fixtures.reset_runs import context, raw, run_flow
 from harness.testing_fixtures.reset_server import CASE_WORDS, PASSWORDS, World, smtp_to
 from harness.validators.reset_flow import HOST_HEADERS, LEG, NO_TOKEN, OUTLIVES, POISON, REUSE, SWAP, Settings
 from harness.validators.reset_flow_validator import CWES
 from harness.validators.reset_known import code_in, made_up, stated_expiry, token_link
+
+setUpModule, tearDownModule = module_temp_store()
 
 
 class FlawTests(unittest.TestCase):
