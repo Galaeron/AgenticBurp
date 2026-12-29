@@ -300,17 +300,18 @@ class LdapModeVerdictTests(_Standalone):
         self.assertIn("jndi:ldap", result.summary)
         self.assertIn("'User-Agent'", result.summary)
         self.assertIn("LDAP detection listener", result.evidence)
-        # 5 points x 2 modes x (lookup + control); only the 4 header ldap lookups connect.
-        # Plus the proof's baseline replay, sent only after a confirmation.
-        self.assertEqual(len(target.seen), 20 + 1)
-        self.assertEqual(len(looked_up), 4)
+        # 5 points x 2 modes x (lookup + control); only the 4 header ldap lookups connect, and
+        # the 8 closing repeats. Plus the other side of the closing proof and the baseline
+        # replay, sent only before and after a confirmation.
+        self.assertEqual(len(target.seen), 20 + 16 + 1)
+        self.assertEqual(len(looked_up), 4 + 8)
         self.assertEqual(self.listener._ldap.connections, len(looked_up),
                          "the inert controls drew no connection")
         controls = [m.group(3) for v in self._sent_values(target)
                     for m in _ANY_LDAP.finditer(v) if "${jndi:" not in v]
         self.assertTrue(controls)
         self.assertFalse(any(self.listener.was_hit(t) for t in controls))
-        self.assertEqual(len(replies), 8)
+        self.assertEqual(len(replies), 2 * len(looked_up))
         for reply in replies:
             self.assertIn(reply, (collaborator.ldap_result(1, 0x61, 0),
                                   collaborator.ldap_result(2, 0x65, 32)))
@@ -552,8 +553,8 @@ class LdapRunCallerTests(_RunProofBase):
                                                 _finding("jndi_injection"), _ex(url))
         self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
         self._assert_counted(run_id, self._stored_proof(proofs), url, "jndi_injection")
-        self.assertEqual(len(target.seen), 11)
-        self.assertEqual(len(looked_up), 4)
+        self.assertEqual(len(target.seen), 10 + 16 + 1)
+        self.assertEqual(len(looked_up), 4 + 8)
 
 
 if __name__ == "__main__":

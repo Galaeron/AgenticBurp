@@ -21,10 +21,15 @@ inconclusive, never a negative.
 
 Confirmation is the collaborator's record of THIS attempt's attack token, nothing
 else: a callback carrying a token from another attempt, or a name that is no
-registered token, is never seen as a hit. Held control: every injection point is
-also sent an inert value -- the same collaborator address and a fresh control token
-with no lookup expression. A target that queries that control too resolves text it
-was given, not a JNDI lookup, so the point does not confirm.
+registered token, is never seen as a hit. Held control: on a read every injection
+point is also sent an inert value -- the same collaborator address and a fresh control
+token with no lookup expression. A target that queries that control too resolves text it
+was given, not a JNDI lookup, so the point does not confirm. One lookup is only the start:
+before it confirms, the lookup and the same address where nothing can be looked up (its
+words without the signs, its signs without the keyword) go out as often in a secret random
+order, and every lookup and none of the others must be recorded (call_proof.py): 16 more
+reads, or 6 more writes. A write counts against the finding's ceiling, so the leg tests as many
+points as the ceiling pays for beside that proof and sends nothing when it pays for none.
 
 Injection points, bounded per request: the commonly logged headers
 (`_LOGGED_HEADERS`, at most `max_headers`) and the captured query/body parameters
@@ -44,15 +49,20 @@ from urllib.parse import urlsplit
 
 import harness.collaborator as _collab
 from harness import guardrails
+from harness.control_outcome import CONTROL_FAILED, INCONCLUSIVE
 from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import SentAnswer, Validator, ValidationResult
-from .call_proof import wait_for_any as _wait_for_any
+from .call_proof import (ANY_ADDRESS, PROVEN, UNSENT, WRITE_CALL_REPEATS, CallProof, closing_calls, repeats_for,
+                         wait_for_any as _wait_for_any)
 from .injection_targets import (PARTIAL_COVERAGE, coverage_note, mutate, param_targets,
                                 replay_headers, select_targets, tested_inputs)
 from .readiness import Refusal
+from .send_failures import ceiling_guardrail
 
 VULN_CLASS = "jndi_injection"
+# On a write, beside one lookup a mode and point: the closing proof, and the captured request once more.
+CLOSING_WRITES = 2 * WRITE_CALL_REPEATS + 1
 CWE = "CWE-917"
 # Request headers web servers and frameworks commonly write to their logs.
 _LOGGED_HEADERS = ("User-Agent", "Referer", "X-Forwarded-For", "X-Api-Version")
@@ -172,6 +182,98 @@ def readiness_reason(*, oob_enabled: bool, settings, target_url: str, modes) -> 
     return ""
 
 
+class _ModeListener:
+    """The callback listener as the closing proof reads it: an address of one lookup mode."""
+
+    def __init__(self, collab, host: str, port: int):
+        self._collab, self._at = collab, f"{host}:{port}"
+        self.token = collab.token
+
+    def url(self, token: str) -> str:
+        return f"{self._at}/{token}"
+
+    async def wait_for_any(self, tokens: list[str], timeout: float) -> str | None:
+        return await _wait_for_any(self._collab, tokens, timeout)
+
+
+class _Lookups:
+    """The sends of one validate call and what came of them. A read sends an inert control beside
+    every lookup; a write leaves that to the closing proof, since each send counts."""
+
+    def __init__(self, leg: "JndiInjectionValidator", finding: Finding, exchange: HttpExchange, collab):
+        from .transport import bind_session
+        self.leg, self.run_context, self.exchange, self.collab = leg, leg.run_context, exchange, collab
+        self.case_ref = finding.finding_id or ""
+        self.method = (exchange.method or "GET").upper()
+        self.read_only = self.method in ("GET", "HEAD")
+        self.session_ref, self.headers = bind_session(leg.run_context, replay_headers(exchange))
+        self.unsent: list[tuple[str, str]] = []
+        self.sends = 0
+        self.held: list[dict] = []   # the guardrail of each refused send, first one reported
+        # attack token -> (location, name, mode, its answer, control token, the control's answer)
+        self.probes: dict[str, tuple[str, str, str, Any, str, Any]] = {}
+
+    def request_for(self, loc: str, name: str, value: str) -> tuple[str, dict, str]:
+        headers = dict(self.headers)
+        url, body = self.exchange.url, self.exchange.request_body or ""
+        if loc == HEADER:
+            for key in [k for k in headers if k.lower() == name.lower()]:
+                del headers[key]
+            headers[name] = value
+        else:
+            url, body = mutate(self.exchange, loc, name, value)
+        return url, headers, body
+
+    async def send(self, url: str, headers: dict, body: str, label: str):
+        """("ok", text) when answered; otherwise recorded in `unsent` and the
+        state is "refused" (scope, gate or budget), or "error" (may have been
+        delivered: still waited on)."""
+        from harness.run_context import TypedRequest
+        self.sends += 1
+        outcome = await self.run_context.executor().execute(
+            TypedRequest(self.method, url, headers=headers, body=body or None),
+            capability=self.leg.name, session_ref=self.session_ref,
+            case_ref=self.case_ref, max_redirects=0)
+        if not outcome.executed:
+            self.unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
+                                + (f": {outcome.error})" if outcome.error else ")")))
+            self.held.extend(filter(None, [guardrails.from_outcome(outcome)]))
+            return "refused", ""
+        if outcome.outcome == "error":
+            self.unsent.append(("error", f"{label}: {outcome.error or 'transport error'}"))
+            return "error", ""
+        return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
+
+    async def place(self, points: list, endpoints: dict) -> None:
+        """Every probe first, each with its own token, so that one wait covers them all."""
+        for loc, name in points:
+            for mode, (host, port) in endpoints.items():
+                token, control_token, control = self.collab.token(), "", None
+                where = f"{loc} {name!r}"
+                attack = await self.send(*self.request_for(loc, name, lookup_payload(host, port, token, mode)),
+                                         f"{mode} lookup via {where}")
+                if attack[0] == "refused":
+                    return
+                if self.read_only:
+                    control_token = self.collab.token()
+                    control = await self.send(
+                        *self.request_for(loc, name, inert_value(host, port, control_token, mode)),
+                        f"inert {mode} control via {where}")
+                self.probes[token] = (loc, name, mode, attack, control_token, control)
+                if control is not None and control[0] == "refused":
+                    return
+
+    async def close(self, loc: str, name: str, mode: str, host: str, port: int) -> CallProof:
+        """The lookup that was seen against the same address where nothing can be looked up."""
+        async def again(value: str):
+            answer = await self.send(*self.request_for(loc, name, value), f"closing repeat via {loc} {name!r}")
+            return None if answer[0] == "refused" else answer
+        return await closing_calls(
+            _ModeListener(self.collab, host, port), again, lambda at: "${jndi:%s://%s}" % (mode, at),
+            lambda at: "(jndi:%s://%s)" % (mode, at), lambda at: "${%s://%s}" % (mode, at),
+            timeout=self.leg.timeout, repeats=repeats_for(self.method))
+
+
 class JndiInjectionValidator(Validator):
     name = "jndi_injection"
     finding_classes = {"jndi_injection", "jndi injection", "jndi lookup injection",
@@ -285,146 +387,124 @@ class JndiInjectionValidator(Validator):
         if not endpoints:
             return self._unavailable("; ".join(skipped), ldap_held)
 
-        method = (exchange.method or "GET").upper()
-        base_headers = replay_headers(exchange)
-        from .transport import bind_session
-        session_ref, base_headers = bind_session(self.run_context, base_headers)
-        unsent: list[tuple[str, str]] = []
-        sends = 0
-        held: list[dict] = []   # G2b: the guardrail of each refused send, first one reported
-
-        def request_for(loc: str, name: str, value: str):
-            headers = dict(base_headers)
-            url, body = exchange.url, exchange.request_body or ""
-            if loc == HEADER:
-                for key in [k for k in headers if k.lower() == name.lower()]:
-                    del headers[key]
-                headers[name] = value
-            else:
-                url, body = mutate(exchange, loc, name, value)
-            return url, headers, body
-
-        async def send(url: str, headers: dict, body: str, label: str):
-            """("ok", text) when answered; otherwise recorded in `unsent` and the
-            state is "refused" (scope, gate or budget), or "error" (may have been
-            delivered: still waited on)."""
-            nonlocal sends
-            sends += 1
-            from harness.run_context import TypedRequest
-            outcome = await self.run_context.executor().execute(
-                TypedRequest(method, url, headers=headers, body=body or None),
-                capability=self.name, session_ref=session_ref,
-                case_ref=finding.finding_id or "", max_redirects=0)
-            if not outcome.executed:
-                unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
-                               + (f": {outcome.error})" if outcome.error else ")")))
-                held.extend(filter(None, [guardrails.from_outcome(outcome)]))
-                return "refused", ""
-            if outcome.outcome == "error":
-                unsent.append(("error", f"{label}: {outcome.error or 'transport error'}"))
-                return "error", ""
-            return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
-
-        # Every probe first -- per point the lookup, then its inert control, each
-        # with its own token -- then one wait for the attack tokens.
-        probes: dict[str, tuple[str, str, str, Any, str, Any]] = {}
-        refused = False
-        for loc, name in points:
-            for mode, (cb_host, cb_port) in endpoints.items():
-                attack_token, control_token = collab.token(), collab.token()
-                where = f"{loc} {name!r}"
-                url, headers, body = request_for(
-                    loc, name, lookup_payload(cb_host, cb_port, attack_token, mode))
-                attack = await send(url, headers, body, f"{mode} lookup via {where}")
-                if attack[0] == "refused":
-                    refused = True
-                    break
-                url, headers, body = request_for(
-                    loc, name, inert_value(cb_host, cb_port, control_token, mode))
-                control = await send(url, headers, body, f"inert {mode} control via {where}")
-                probes[attack_token] = (loc, name, mode, attack, control_token, control)
-                if control[0] == "refused":
-                    refused = True
-                    break
-            if refused:
-                break
-
-        def incomplete() -> ValidationResult:
-            answered = sends - len(unsent)
-            blocked = any(kind == "blocked" for kind, _ in unsent)
-            return ValidationResult(
-                self.name, "blocked" if blocked and not answered else "inconclusive", VULN_CLASS,
-                confidence=0.0, 
-                summary=f"JNDI lookup check incomplete: {len(unsent)} of {sends} send(s) got no "
-                        f"response ({'; '.join(w for _, w in unsent[:4])}); not a negative result",
-                evidence=f"Placed a detection-only JNDI lookup ({', '.join(endpoints)}) in "
-                         f"{len(points)} point(s); {answered} "
-                         f"answered send(s) drew no attributable lookup, but a send that never "
-                         f"reached the target cannot call back.", guardrail=held[0] if held else None)
-
-        remaining = list(probes)
-        hit = await _wait_for_any(collab, remaining, self.timeout) if remaining else None
-        resolved_inert: list[str] = []
+        job = _Lookups(self, finding, exchange, collab)
+        points, cut, refusal = self._affordable(job, points, len(endpoints))
+        if refusal is not None:
+            return refusal
+        coverage = coverage or cut
+        inputs = tested_inputs(finding, [p for p in points if p[0] != HEADER])
+        await job.place(points, endpoints)
+        hit = await _wait_for_any(collab, list(job.probes), self.timeout) if job.probes else None
+        doubtful: list[tuple[str, CallProof | None]] = []
         while hit is not None:
-            loc, name, mode, attack, control_token, control = probes[hit]
-            where = f"{loc} {name!r}"
-            if control[0] != "ok":
-                resolved_inert.append(f"{where}: its inert control got no response")
-            elif await _wait_for_any(collab, [control_token], min(2.0, self.timeout)):
-                resolved_inert.append(f"{where}: the inert control was looked up too")
-            else:
-                proof = await self._proof(exchange, base_headers, attack, control, send)
-                return ValidationResult(
-                    self.name, "confirmed", VULN_CLASS, confidence=0.95, 
-                    summary=f"JNDI lookup injection ({CWE}) confirmed: a ${{jndi:{mode}:...}} "
-                            f"lookup placed in the {where} was evaluated by the server.",
-                    evidence=f"Placed `${{jndi:{mode}://<collaborator>/<token>}}` in the {where}; "
-                             f"{_MODE_EVIDENCE[mode]}. The same request with an inert value (the "
-                             f"address and a fresh token, no lookup expression) drew no "
-                             f"{'query' if mode == 'dns' else 'connection naming it'}. The lookup "
-                             f"is detection only; nothing is served or loaded.",
-                    tested_parameters=tested_inputs(finding, [p for p in points if p[0] != HEADER]),
-                ).with_artifacts(**proof)
-            remaining.remove(hit)
-            hit = await _wait_for_any(collab, remaining, 0.05) if remaining else None
-        if resolved_inert:
-            return ValidationResult(
-                self.name, "inconclusive", VULN_CLASS, confidence=0.0, 
-                summary="JNDI lookup check inconclusive: a lookup token was queried but its "
-                        "held control did not hold; not a confirmation",
-                evidence="; ".join(resolved_inert[:4]) + ". A target that queries a value "
-                         "without a lookup expression resolves text, which a JNDI lookup does "
-                         "not explain.")
-        if unsent or refused:
-            return incomplete()
+            confirmed, closing, why = await self._judge(job, hit, endpoints, inputs)
+            if confirmed is not None:
+                return confirmed
+            doubtful.append((why, closing))
+            del job.probes[hit]
+            if closing is not None and closing.verdict == UNSENT:
+                break
+            hit = await _wait_for_any(collab, list(job.probes), 0.05) if job.probes else None
+        if doubtful:
+            return self._doubtful(job, doubtful)
+        placed = f"Placed a detection-only JNDI lookup ({', '.join(endpoints)}) in {len(points)} point(s); "
+        if job.unsent:
+            return self._incomplete(job, placed)
         if skipped:
             return ValidationResult(
-                self.name, "inconclusive", VULN_CLASS, confidence=0.0, 
+                self.name, "inconclusive", VULN_CLASS, confidence=0.0,
                 summary=f"JNDI lookup check incomplete: no {', '.join(endpoints)} lookup observed, "
                         f"but a configured mode did not run ({'; '.join(skipped)}); not a "
                         f"negative result",
-                evidence=f"Placed a detection-only lookup ({', '.join(endpoints)}) in "
-                         f"{len(points)} point(s); no attempt token was recorded.",
+                evidence=placed + "no attempt token was recorded.",
                 guardrail=ldap_held.to_dict() if ldap_held else None)
         unavailable = _collab.unavailable_result(collab, exchange.url, self.name, VULN_CLASS)
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", VULN_CLASS, confidence=0.0, 
+            self.name, "not_confirmed", VULN_CLASS, confidence=0.0,
             summary="No JNDI lookup observed -- the tested headers and parameters do not "
                     "appear to be evaluated by a JNDI-capable logger",
-            evidence=f"Placed a detection-only lookup ({', '.join(endpoints)}) in {len(points)} "
-                     f"point(s); no DNS query or LDAP request for any attempt token within one "
-                     f"wait of {self.timeout:g} s."
-                     + coverage_note(coverage, finding),
-            control_outcome=coverage, tested_parameters=tested_inputs(
-                finding, [p for p in points if p[0] != HEADER]))
+            evidence=placed + f"no DNS query or LDAP request for any attempt token within one "
+                              f"wait of {self.timeout:g} s."
+                     + (f" {cut}" if cut else "") + coverage_note(coverage, finding),
+            control_outcome=PARTIAL_COVERAGE if cut else coverage, tested_parameters=inputs)
 
-    async def _proof(self, exchange: HttpExchange, headers: dict, attack, control, send) -> dict:
-        """Ticket 6 proof exchanges: the hit lookup, its inert control and the
-        captured request replayed last (baseline). Outside a run only the attack."""
-        if self.run_context is None:
-            return {"attack": attack}
-        baseline = await send(exchange.url, dict(headers), exchange.request_body or "",
-                              "proof baseline")
+    def _affordable(self, job: _Lookups, points: list, modes: int) -> tuple[list, str, ValidationResult | None]:
+        """(the points whose lookups the write ceiling pays for beside the closing proof, what was
+        left out, the refusal when not one is). Decided before the first send."""
+        if job.read_only or not self.run_context.gate.config.allow_mutating_replay:
+            return points, "", None
+        left, used, ceiling = self.run_context.gate.mutating_headroom(job.case_ref or None, self.name)
+        need = modes + CLOSING_WRITES
+        if left < need:
+            why = (f"a lookup in a {job.method} and its proof need {need} writes and {left} of {ceiling} are left "
+                   f"(validators.mutating_ceiling_by_check.{self.name} >= {need})")
+            return [], "", self._unavailable(f"{why}; nothing was sent", ceiling_guardrail(
+                self.run_context.gate, job.case_ref or None, self.name, need, why))
+        kept = points[:(left - CLOSING_WRITES) // modes]
+        rest = ", ".join(f"{loc} {name!r}" for loc, name in points[len(kept):])
+        return kept, f"Not tested, the write ceiling ({ceiling}) does not pay for it: {rest}." if rest else "", None
+
+    async def _judge(self, job: _Lookups, hit: str, endpoints: dict, inputs
+                     ) -> tuple[ValidationResult | None, CallProof | None, str]:
+        """What a recorded lookup is worth: (the confirmation, the closing proof, else why not)."""
+        loc, name, mode, attack, control_token, control = job.probes[hit]
+        where = f"{loc} {name!r}"
+        if control is not None:
+            if control[0] != "ok":
+                return None, None, f"{where}: its inert control got no response"
+            if await _wait_for_any(job.collab, [control_token], min(2.0, self.timeout)):
+                return None, None, f"{where}: the inert control was looked up too"
+        closing = await job.close(loc, name, mode, *endpoints[mode])
+        if closing.verdict != PROVEN:
+            return None, closing, f"{where}: {closing.why}"
+        proof = await self._proof(job, attack, control or closing.controls[0])
+        return ValidationResult(
+            self.name, "confirmed", VULN_CLASS, confidence=0.95,
+            summary=f"JNDI lookup injection ({CWE}) confirmed: a ${{jndi:{mode}:...}} "
+                    f"lookup placed in the {where} was evaluated by the server.",
+            evidence=f"Placed `${{jndi:{mode}://<collaborator>/<token>}}` in the {where}; "
+                     f"{_MODE_EVIDENCE[mode]}, and again for each of {len(closing.attacks)} repeats with an "
+                     f"address of its own. The same address without the expression's signs or without its "
+                     f"keyword, sent as often in a random order, drew no "
+                     f"{'query' if mode == 'dns' else 'connection naming it'}. The lookup "
+                     f"is detection only; nothing is served or loaded.",
+            tested_parameters=inputs).with_artifacts(**proof), closing, ""
+
+    def _doubtful(self, job: _Lookups, doubtful: list) -> ValidationResult:
+        """A lookup token was queried and the controls did not bear it out."""
+        reasons = [why for why, _ in doubtful]
+        proofs = [closing.verdict for _, closing in doubtful if closing is not None]
+        fetched = ANY_ADDRESS in proofs or len(proofs) < len(doubtful)
+        return ValidationResult(
+            self.name, "inconclusive", VULN_CLASS, confidence=0.0,
+            summary="JNDI lookup check inconclusive: a lookup token was queried but its "
+                    "held control did not hold; not a confirmation" if fetched else
+                    "JNDI lookup check inconclusive: a lookup token was queried, but the closing repeats "
+                    "did not bear it out; not a confirmation",
+            control_outcome=CONTROL_FAILED if fetched else INCONCLUSIVE, limitation="; ".join(reasons[:4]),
+            evidence="; ".join(reasons[:4]) + ". " + (
+                "A target that queries a value without a lookup expression resolves text, which a JNDI "
+                "lookup does not explain." if fetched else
+                "A server that evaluates the expression looks up every address it is given."),
+            guardrail=job.held[0] if job.held else None)
+
+    def _incomplete(self, job: _Lookups, placed: str) -> ValidationResult:
+        answered = job.sends - len(job.unsent)
+        blocked = any(kind == "blocked" for kind, _ in job.unsent)
+        return ValidationResult(
+            self.name, "blocked" if blocked and not answered else "inconclusive", VULN_CLASS,
+            confidence=0.0,
+            summary=f"JNDI lookup check incomplete: {len(job.unsent)} of {job.sends} send(s) got no "
+                    f"response ({'; '.join(w for _, w in job.unsent[:4])}); not a negative result",
+            evidence=placed + f"{answered} answered send(s) drew no attributable lookup, but a send that "
+                              f"never reached the target cannot call back.",
+            guardrail=job.held[0] if job.held else None)
+
+    async def _proof(self, job: _Lookups, attack, control) -> dict:
+        """Ticket 6 proof exchanges: the hit lookup, an inert control and the
+        captured request replayed last (baseline)."""
+        baseline = await job.send(job.exchange.url, dict(job.headers), job.exchange.request_body or "",
+                                  "proof baseline")
         return {"baseline": baseline, "attack": attack, "controls": [control]}

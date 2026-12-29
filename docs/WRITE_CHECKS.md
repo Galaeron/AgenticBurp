@@ -115,6 +115,17 @@ own), 19 for an object (always 8 repeats a side), 1 more for each payload that w
 same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
 could not be sent again, the finding says `RESIDUAL STATE`.
 
+# What a check needs in the write ceiling
+
+A request that is not a GET, HEAD or OPTIONS counts against the ceiling of its finding
+(`validators.mutating_ceiling_by_check.<check>`, else `max_mutating_requests_per_finding`, 1 as shipped; the gate
+allows 20 at most). A check that needs more than is left says so before its first request, with the entry to set, and
+sends nothing. Where it has more inputs than the ceiling pays for, it tests the first ones and names the rest.
+
+| Check | Least on a write | Made up of |
+|---|---|---|
+| `jndi_injection` | 8; 9 with both `modes` | one lookup a mode; 3 repeats and 3 controls before a confirmation; the captured request. Each further input: 1 a mode |
+
 # Multi-step business flows (`business_flow`, R11-7)
 
 `harness/validators/business_flow_validator.py` replays the run's own captured
