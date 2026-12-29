@@ -476,6 +476,22 @@ signed in; a frame or a script tag is signed in with `SameSite=None; Secure` alo
 seen a `Set-Cookie` for the login: in the capture, in an answer of this run (a declared login gives one) or in the
 page's own answer. Without one, and for a login in a header, the result is "not tested" with that reason.
 
+For a site whose `Set-Cookie` no run sees (a single sign-on, a login by hand), you can state how the login cookie is set; the
+browser's developer tools show it. Only names and attributes, never a value:
+
+```yaml
+validators:
+  browser_isolation:
+    enabled: true
+    stated_cookies:
+      "https://shop.example":                 # scheme, host and port, no path
+        session: {same_site: "None", secure: true}      # "Strict", "Lax", "None", or "" when the site does not say it
+```
+
+`secure` and `partitioned` are false unless stated; a combination no browser keeps is refused when the configuration is read. What a
+run saw always wins: where it differs, the statement is not used and the result says so. What rests on the statement is a lead, never
+confirmed, and a page that shows nothing is then "not decided", not a pass.
+
 Each proof takes 8 loads with and 8 without the login, in random order, each in a fresh browser context, and the
 address must answer on its own site as it did when it was captured. At most 6 loads to examine an address and 18
 for a proof; `max_pages` (40, at most 100) counts them for the run and covers about two findings. It counts
@@ -490,6 +506,15 @@ the gate and the budget there, and what does not pass is not sent.
 - `stored_credentials`: opens the page, closes the browser, starts it again on the same profile and reads localStorage,
   IndexedDB and Cache Storage. Confirmed when a text found there, sent alone, reads the account's text on a captured page 8 of 8
   times and with four characters changed 0 of 8 times. One in sessionStorage, which a closed tab forgets, stays an observation.
+- `login_form`: many single-page applications store their token only when somebody fills in the login form. This part types the login an
+  identity of the run declares into the page's own form, once for a site in a run, and then judges what is stored as above. Name the
+  page in the declaration (`role.login.page`, for example `"/signin"` or `"/#/login"`); without it a captured page whose HTML holds a password
+  field is used, which a page drawn by script does not. The form must be on the login's own origin, with one user and one password
+  field. "Not tested", and nothing sent: a captcha, a field for a second factor, several such forms, a page that speaks of a locked
+  account, a form that sends the password to another address than the declared login, into an address, or changed (hashed). After a
+  refusal nothing is tried again, and this check makes no other login on that site in the run. The password is in no log,
+  result or evidence. The session it made stays signed in, and the result says so. It is one write: `allow_mutating_replay` and
+  `mutating_ceiling_by_check: {browser_storage: 1}`, or the higher number the other parts need.
 - `logout`: signs in, uses the page's own logout, and looks at what is left. Confirmed when a credential is still in
   the browser and still works, after two logins and two logouts.
 - `cached_pages`: signs in, uses the logout, and opens the page again by the back button or in a new tab. Confirmed when the
@@ -600,8 +625,9 @@ What it needs:
 - a captured page of each account (such as `/me`) or `transport.session_probe.path`, so that a session can be told to be its account's.
 
 The passwords are changed and put back, and the login is checked. If that fails, the result begins with `PASSWORD NOT RESTORED` and names
-the account; nothing more is sent. All classes together can need more than the 12 mails of `mail_sink.max_mails` (25 where the
-account page is captured): the result names what was left out. The `reset_token` check reads its samples from the same mailbox when its
+the account; nothing more is sent. All five classes and the mail header check fit in the 25 mails of `mail_sink.max_mails`: 15 and 7
+on a sound application. Where a flaw is proven more are needed (17 for all five classes, 8 to 17 for the header check); what then does not
+fit is left out, and the result names it. The `reset_token` check reads its samples from the same mailbox when its
 captured request asks for a declared address. With a listener on another address than 127.0.0.1, others in that network can reach it.
 
 ### Finished OAuth and OpenID Connect flows (off by default)

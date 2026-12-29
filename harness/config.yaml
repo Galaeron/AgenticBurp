@@ -1679,17 +1679,28 @@ validators:
   # browser. At most 6 loads to examine an address and 18 more to prove a hit. max_pages: the loads
   # of a run (at most 100), counted apart from the other browser checks. page_timeout: 15 s is also the most it
   # accepts. wait_ms: how long a page may work. Off by default.
+  # stated_cookies: how a site sets its login cookie, for a site whose Set-Cookie no run sees (a single sign-on). Per
+  # origin and cookie name, never a value: {"https://shop.example": {session: {same_site: "None", secure: true}}}.
+  # same_site ("Strict", "Lax", "None", or "" when the site does not say it) is needed; secure and partitioned are false
+  # unless stated. What a run saw always wins. A result that rests on a statement is a lead or "not decided", never
+  # confirmed and never a pass.
   browser_isolation:
     enabled: false
     max_pages: 40
     page_timeout: 15.0
     wait_ms: 800
+    stated_cookies: {}
   # What a page keeps in the browser, and whether its script policy holds, shown in a real browser whose
   # only way out is a port of the harness: its cache, its stores and its service workers work, and every request
   # they make still passes scope, gate and budget. Needs active_enabled and a local browser (not one over CDP).
   # Each part has a switch of its own, and `enabled` has to be on as well:
   # stored_credentials (WSTG-CLNT-12, CWE-922): a credential in localStorage, IndexedDB or Cache Storage that is still
   #   there after the browser was closed and, sent alone, reads the account. 1 page load, at most 35 reads.
+  # login_form (the same row): for an application that stores its token only when somebody fills in the login form.
+  #   Types the login an identity of the run declares (role.login) into the page's own form, once in a run, on that login's
+  #   own origin: 1 login, 1 page load. role.login.page names the page; else a captured page with a password field is
+  #   used. Needs allow_mutating_replay and mutating_ceiling_by_check: {browser_storage: 1}. A captcha, a second
+  #   factor, a form that is not one user and one password field, or one that posts elsewhere is "not tested".
   # logout (AV-CLNT-LOGOUT-01, CWE-613): such a credential is left, and good, after the page's own logout. 2 logins and
   #   2 logouts at most.
   # cached_pages (WSTG-ATHN-06, CWE-525): after the logout the browser shows the account's page without asking the
@@ -1705,6 +1716,7 @@ validators:
   browser_storage:
     enabled: false
     stored_credentials: false
+    login_form: false
     logout: false
     cached_pages: false
     script_policy: false
@@ -1833,7 +1845,7 @@ mail_sink:
   connection_seconds: 30.0
   # Requests that make the target send a mail: at most max_mails in one run, all checks together, and one
   # every seconds_between_mails. wait_seconds: how long a mail may take to arrive.
-  max_mails: 12
+  max_mails: 25
   seconds_between_mails: 3.0
   wait_seconds: 15.0
 
