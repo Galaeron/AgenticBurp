@@ -176,9 +176,9 @@ class Uploads:
             raise Stopped("a file stayed on the target, so nothing more is uploaded")
         if len(data) > settings.max_bytes:
             raise Stopped(f"the file is larger than validators.{SECTION}.max_bytes")
-        files: set[Any] = sender.run.probed_inputs.setdefault(SECTION, set())
+        files: set[Any] = sender.run.probed_inputs.setdefault(f"{SECTION}:{self.leg.name}", set())
         if len(files) >= settings.max_files:
-            raise Stopped(f"the run already uploaded {settings.max_files} files (validators.{SECTION}.max_files)")
+            raise Stopped(f"this check already uploaded {settings.max_files} files in this run (validators.{SECTION}.max_files)")
         url, part, extra = await self._form()
         built = httpx.Request("POST", url, data=extra, files={part: (name, data, kind)})
         headers = {k: v for k, v in sender.headers.items() if k.lower() not in ("content-type", "content-length")}

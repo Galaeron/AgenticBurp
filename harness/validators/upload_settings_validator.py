@@ -8,8 +8,8 @@ Confirmed when, for a file of the run with that extension, each of ROUNDS settin
 type and the parameter was gone after the removal, and none of ROUNDS files with the same text under a harmless name did, in a
 secret random order. At most seven uploads and seven removals.
 
-A settings file that was there before cannot be put back by a DELETE. So unless its address answers 404 before, the target must
-be marked resettable; IIS answers 404 for one that is there, so it always must. One that can be read is never written over.
+A settings file that was there before cannot be put back by a DELETE, and servers hide them: the address can answer 403 or 404 for
+one that is there. So the target must be marked resettable, whatever the address answers. One that can be read is never written over.
 """
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlsplit
-
-from harness import guardrails
 
 from . import effects as fx
 from .base import ValidationResult, artifact_id_of
@@ -40,6 +38,7 @@ class _Folder:
     server: str
     at: str             # the address without the last slash
     watched: Stored
+    written: bool = False       # whether the application took a settings file
     before: int = 404   # what the settings file's address answered before
 
     @property
@@ -70,6 +69,7 @@ class UploadSettingsValidator(UploadLeg):
     finding_classes = {"upload_server_settings", "upload server settings", "htaccess upload", "web.config upload"}
     effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
+    needs_reset = True
     least_writes = 14       # seven uploads, seven removals
 
     async def examine(self, up: Uploads) -> ValidationResult:
@@ -86,10 +86,11 @@ class UploadSettingsValidator(UploadLeg):
         folder.before = (await up.read(folder.settings_at)).status
         if folder.before < 400:
             return self._not_tested("the folder already serves a settings file, or something else, at that address")
-        if not up.resettable and (folder.server == "iis" or folder.before != 404):
-            why = "whether the folder already has a settings file cannot be told, and the target is not marked resettable"
-            return self._not_tested(why, guardrails.make("policy_other", reason=why))
-        return await self._rounds(folder, extension)
+        result = await self._rounds(folder, extension)
+        if folder.written:
+            result.evidence += (f" The address of the settings file answered {folder.before} before, which does not tell whether the "
+                                "folder had one: reset the target.")
+        return result
 
     async def _rounds(self, folder: _Folder, extension: str) -> ValidationResult:
         order = out_of_step(ROUNDS)
@@ -108,14 +109,12 @@ class UploadSettingsValidator(UploadLeg):
                 controls.append(got)
         up, name = folder.up, folder.settings_at.rpartition("/")[2]
         at = urlsplit(up.exchange.url).path
-        note = "" if folder.before == 404 and folder.server != "iis" else (
-            f" The address of {name} answered {folder.before} before, so whether the folder had one cannot be told: reset the target.")
         return self._result(
             "confirmed", f"A settings file uploaded at {at} changes how the server treats the folder ({self.cwe})", confidence=0.9,
             raw={"upload": at, "file": name},
             evidence=f"Each of {ROUNDS} files named {name} gave a made-up extension a type with a new random parameter; it was gone "
                      f"after the removal. The same text under a harmless name changed nothing, {ROUNDS} of {ROUNDS} times (in a "
-                     f"random order).{note}"
+                     "random order)."
         ).with_artifacts(baseline=artifact_id_of(folder.watched.got), attack=artifact_id_of(attack),
                          controls=tuple(map(artifact_id_of, controls)))
 
@@ -126,7 +125,7 @@ class UploadSettingsValidator(UploadLeg):
         stored = await up.put(name, text.encode(), "text/plain")
         if stored is None:
             return None, f"the application refuses a file named {name}"
-        effect = False
+        effect, folder.written = False, True
 
         async def gone() -> bool:
             """The address may answer the same whether the file is there or not; the watched file tells."""

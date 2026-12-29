@@ -27,7 +27,7 @@ UPLOAD_ROWS: tuple[Check, ...] = (
           specific_classes=("two_kind_upload", "two kind upload", "polyglot upload", "polyglot_upload")),
     Check("AV-UPLOAD-SETTINGS-01", "A settings file for one folder among the uploads", Phase.ENDPOINT, "upload_server_settings",
           _is_file_upload_write, "upload_settings",
-          "On a practice target: upload a settings file that gives one made-up extension the type plain text with a random "
+          "On a practice target that can be reset: upload a settings file that gives one made-up extension the type plain text with a random "
           "parameter, and the same text under a harmless name; confirm only when each of 3 settings files shows its own parameter "
           "on a file beside it, which is gone after the removal, and none of 3 harmless ones does, in a random order.",
           "File upload vulnerabilities",

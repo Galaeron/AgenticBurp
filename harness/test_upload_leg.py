@@ -94,6 +94,17 @@ class TheWayBack(unittest.TestCase):
         self.assertNotEqual(_place("http://a/get?f=1"), _place("http://a/get?f=2"))
         self.assertEqual(_place("http://a/x%20y/"), _place("/x y", "http://a/b"))
 
+    def test_the_number_of_files_is_each_checks_own(self):
+        async def steps(up: Any) -> None:
+            files = up.sender.run.probed_inputs
+            files["upload_depth:upload_other"] = {str(n) for n in range(12)}
+            for n in range(13):
+                sent.append(await up.put(f"probe-{n}.txt", b"text", "text/plain"))
+        sent: list[Any] = []
+        result, _ = _go(steps)
+        self.assertEqual(len(sent), 12)
+        self.assertIn("this check already uploaded 12 files", result.summary)
+
     def test_not_after_one_that_did_nothing(self):
         async def steps(up: Any) -> None:
             stored = await up.put("probe-1.txt", b"text", "text/plain")

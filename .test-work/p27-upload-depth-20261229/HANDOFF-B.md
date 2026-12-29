@@ -11,11 +11,12 @@ by default and need their own entry in `mutating_ceiling_by_check`.
 | `upload_archive` | `archive_paths` | `archive_path_traversal`, 22 | 1 + 3 entries named `../` are served one level up, where nothing was before; 3 without `../` stay in the folder. ZIP first, then TAR. A TAR's link to our own file is a lead |
 | `upload_race` | `upload_race` | `upload_race`, 367 (medium at most) | 2 of 3 forbidden files are read during their upload (10 reads each), never before, nor in 8 reads after; a kept text file is served 8 of 8 times |
 
-- `upload_settings`: a settings file that can be read is never written over. Without `resettable` the address has to answer 404 before; IIS always needs `resettable`.
+- `upload_settings`: needs `resettable`, whatever the address answers (decided by the orchestrating session; replaces the 404 exception of decision 2). A
+  settings file that can be read is never written over.
 - `upload_race`: the reads are spread over the time the upload before took. Its files hold two random words, no code.
 - **`validators/upload_leg.py`, a commit of its own**: `Stored.mark` (a file with a fixed name is recognised by its whole name); `Stored.gone` (a check
   says itself how a removal shows); an id or name is free again after a removal that was seen; a file no DELETE reaches is read before it is
-  called left.
+  called left. A second commit: an id or address that the captures name, or that two kept files share, is never deleted; the file is named as left.
 - Fixtures: `testing_fixtures/upload_folder_server.py` (one shared folder; one word a flaw), clean twin group `upload_folders`.
 
 ## Requests and writes (on the fixture; without a form token)
@@ -26,7 +27,7 @@ by default and need their own entry in `mutating_ceiling_by_check`.
 | `upload_archive` unpacked safely | 37 | 6 |
 | `upload_race` refused / removed after a yes / kept, no race | 83 / 89 / 52 | 5 / 8 / 6 |
 
-Ceiling entries: 14, 16 (20 for a TAR), 8 (12 where the application keeps the first kind). Files a run (`max_files`, all checks together, 12): 7, 8 to 10, 4 to 5.
+Ceiling entries: 14, 16 (20 for a TAR), 8 (12 where the application keeps the first kind). Files a run (`max_files`, 12 for each check): 7, 8 to 10, 4 to 5.
 
 ## Results (Python 3.14.6, Linux)
 - On the merged tree: 32 test modules, each in its own process, 4 at a time or fewer. 31 exit 0, among them every upload module, the clean twin group
@@ -44,7 +45,7 @@ Ceiling entries: 14, 16 (20 for a TAR), 8 (12 where the application keeps the fi
 Real IIS, a real race in a real application, a real unpacking library, Windows, the full suite, a live target.
 
 ## Deviations
-1. `max_files: 12` covers all checks of one run, so a run with all of them on stops early with "the run already uploaded 12 files".
+1. `max_files: 12` counts for each check, not for the run as the brief said (decided by the orchestrating session).
 2. `upload_race` reads up to 8 times after an upload, and once before; the limit of 10 is for the reads during it.
 3. The labels "archive path traversal" and "upload race condition" also reach the `path_traversal` and `race_condition` checks, by their words.
 4. `test_upload_depth_drive.py` got a parameter for the practice targets; `test_upload_depth_practice.py` uses it.

@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from harness.testing_fixtures.fake_store import module_temp_store
-from harness.testing_fixtures.upload_folder_server import FolderWorld, ask, in_process
+from harness.testing_fixtures.upload_folder_server import FolderWorld, ask as ask_any, in_process
 from harness.testing_fixtures.upload_runs import RESETTABLE, writes
 from harness.validators import random_order
 from harness.validators.upload_settings_validator import UploadSettingsValidator as Check
@@ -19,6 +19,10 @@ async def _always(self, folder, extension, value):
     return folder.watched.got, ""
 
 
+def ask(check, words="", **more):
+    return ask_any(check, words, **{"practice": RESETTABLE, **more})
+
+
 class SettingsFiles(unittest.TestCase):
     def test_a_folder_that_obeys_an_uploaded_file_is_confirmed_and_cleaned(self):
         for words in ("obeys", "obeys at_root", "obeys token"):
@@ -26,7 +30,7 @@ class SettingsFiles(unittest.TestCase):
                 result, world, run = ask(Check, words)
                 self.assertEqual(result.status, "confirmed", result.summary)
                 self.assertIn("CWE-434", result.summary)
-                self.assertNotIn("reset the target", result.evidence)
+                self.assertIn("reset the target", result.evidence)
                 self.assertEqual((writes(world).count("POST"), writes(world).count("DELETE"), world.own_files()), (7, 7, []))
                 self.assertEqual(run.gate.mutating_headroom("f-upload_settings", "upload_settings")[1], 14)
                 self.assertLessEqual(len(world.log), 57)
@@ -58,20 +62,34 @@ class SettingsFiles(unittest.TestCase):
         result, _, _ = ask(Check, "hidden")
         self.assertTrue(result.summary.startswith("LEFT CHANGED: .htaccess"), result.summary)
 
-    def test_a_settings_file_that_may_be_there_already(self):
-        for words in ("obeys guarded", "obeys iis"):
-            result, world, _ = ask(Check, words)
-            self.assertEqual((result.status, writes(world)), ("inconclusive", ["POST", "DELETE"]), result.summary)
+    def test_a_target_that_cannot_be_put_back_gets_no_file(self):
+        """Whatever the address answers: a server can hide a settings file that is there."""
+        for words in ("obeys", "obeys hidden", "obeys hidden has_one", "obeys guarded", "obeys iis"):
+            result, world, _ = ask(Check, words, practice=("127.0.0.1",))
+            self.assertEqual((result.status, world.log), ("skipped", []), result.summary)
             self.assertIn("resettable", result.summary)
-            result, world, _ = ask(Check, words, practice=RESETTABLE)
+
+    def test_a_server_that_hides_its_settings_files(self):
+        for words in ("obeys guarded", "obeys hidden", "obeys iis"):
+            result, world, _ = ask(Check, words)
             self.assertEqual((result.status, world.own_files()), ("confirmed", []), result.summary)
             self.assertIn("reset the target", result.evidence)
-        for practice in (("127.0.0.1",), RESETTABLE):           # one that can be read is never written over
-            result, world, _ = ask(Check, "obeys has_one", practice=practice)
-            self.assertEqual((result.status, world.disk["/site/up/.htaccess"][1]), ("inconclusive", b"Options -Indexes\n"))
+
+    def test_a_result_that_is_no_finding_says_it_too(self):
+        for words, said in (("denied", True), ("", True), ("no_dots", False)):
+            self.assertEqual("reset the target" in ask(Check, words)[0].evidence, said, words)
+
+    def test_without_a_captured_delete_one_file_goes_out_and_is_named(self):
+        result, world, _ = ask(Check, "obeys", captures=[])
+        self.assertEqual((result.status, writes(world)), ("not_confirmed", ["POST", "POST"]))
+        self.assertTrue(result.summary.startswith("LEFT CHANGED: http://127.0.0.1:"), result.summary)
+
+    def test_one_that_can_be_read_is_never_written_over(self):
+        result, world, _ = ask(Check, "obeys has_one")
+        self.assertEqual((result.status, world.disk["/site/up/.htaccess"][1]), ("inconclusive", b"Options -Indexes\n"))
 
     def test_nothing_is_sent_elsewhere_or_without_the_gates(self):
-        for more in ({"practice": ()}, {"practice": ("example.test",)}, {"captures": []}, {"gate": {"active_enabled": False}},
+        for more in ({"practice": ()}, {"practice": ("example.test",)}, {"gate": {"active_enabled": False}},
                      {"gate": {"allow_mutating_replay": False}}, {"gate": {"mutating_ceiling_by_check": {Check.name: 13}}}):
             result, world, _ = ask(Check, "obeys", **more)
             self.assertEqual((result.status, world.log), ("skipped", []), more)
@@ -95,7 +113,7 @@ class SettingsFiles(unittest.TestCase):
             count = 0
             for seed in range(seeds):
                 with mock.patch.object(random_order.secrets, "SystemRandom", return_value=random.Random(seed)):
-                    count += (await in_process(Check, words, seed))[0].status == "confirmed"
+                    count += (await in_process(Check, words, seed, practice=RESETTABLE))[0].status == "confirmed"
             return count
         self.assertEqual(asyncio.run(go("any_name mixed", 200)), 0)
         with mock.patch.object(Check, "_harmless", _always):        # without the control it would be

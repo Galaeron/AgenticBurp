@@ -831,14 +831,14 @@ Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_cache.py
 # What an uploaded file really does (`validators.upload_depth`)
 
 All are off by default, each behind its own switch, and need `active_enabled`, `allow_mutating_replay` and an entry of their own in
-`mutating_ceiling_by_check`; without it nothing is sent. An upload is a write and so is its removal. All checks together upload at most
+`mutating_ceiling_by_check`; without it nothing is sent. An upload is a write and so is its removal. Each check uploads at most
 `max_files` files in one run.
 
 | Check | Where | Writes | What stays | Entry needed |
 |---|---|---|---|---|
 | `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
 | `upload_two_kinds` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
-| `upload_settings` | practice targets | 7 uploads, 7 removals | nothing | 14 |
+| `upload_settings` | practice targets marked `resettable` | 7 uploads, 7 removals | nothing | 14 |
 | `upload_archive` | practice targets marked `resettable` | 8 uploads (at most 10), a removal each | the unpacked files, unless they go with their archive | 16 (20 for a TAR) |
 | `upload_race` | practice targets | 4 uploads (at most 6), a removal for each that is kept | nothing | 8 (12 when the application keeps the first kind) |
 
@@ -846,8 +846,8 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
   `resettable`. An id or address that the captures name, or that two files of the run share, is never deleted.
 - A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded.
 
-- `upload_settings` cannot put back a settings file that was there before. It never writes over one that can be read. Where the address
-  answers anything but 404, and always on IIS, it needs `resettable`.
+- `upload_settings` cannot put back a settings file that was there before, and a server can hide that one is there, whatever its address
+  answers. So it needs `resettable`, and it never writes over one that can be read. Reset the target afterwards.
 - `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards.
 
 Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
