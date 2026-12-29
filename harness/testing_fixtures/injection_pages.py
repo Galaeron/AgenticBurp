@@ -119,7 +119,7 @@ POLLUTION_SAFE = {
     "map": _page(_OUT, _MAPS + "parse(location.search, new Map()); parse(location.hash, new Map());"),
     "flat": _page(_OUT, "const all = Object.fromEntries(new URLSearchParams(location.search));"),
     # Gives every object any name that stands in its address, whatever is around it.
-    "any_name": _page(_OUT, "for (const w of (location.search + location.hash).match(/agb[0-9a-f]+/g) || [])\n"
+    "any_name": _page(_OUT, "for (const w of (location.search + location.hash).match(/agb[0-9a-f]+z/g) || [])\n"
                       "  Object.prototype[w] = (location.href.split(w + ']=')[1] || '').split('&')[0];"),
 }
 
