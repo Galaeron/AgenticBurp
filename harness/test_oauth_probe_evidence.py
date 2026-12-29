@@ -47,7 +47,7 @@ class ProbeEvidenceTests(_CallerCase):
                 places = {"store": rows, "export": json.dumps(export_issues_for_host(app.base), default=str),
                           "result": response.model_dump_json()}
                 for place, text in places.items():
-                    self.assertIn("/authorize" if place == "export" else "oauth-validator-probe", text, place)
+                    self.assertIn("oauth-validator-probe" if place == "store" else "/authorize", text, place)
                     self.assertEqual([k for k, v in VALUES.items() if v in text], [], place)
 
     def test_the_evidence_names_the_address_and_what_was_there(self):

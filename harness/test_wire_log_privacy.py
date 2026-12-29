@@ -84,7 +84,7 @@ class WireLogTests(unittest.TestCase):
     def test_a_message_that_does_not_format_is_still_reported_by_logging(self):
         self.listen("httpcore.http11")
         with redirect_stderr(io.StringIO()):
-            logging.getLogger("httpcore.http11").debug("%s and %s", "one")      # must not raise
+            logging.getLogger("httpcore.http11").debug(*("%s and %s", "one"))      # must not raise
 
 
 if __name__ == "__main__":
