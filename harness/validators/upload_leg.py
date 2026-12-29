@@ -2,9 +2,9 @@
 and the way it goes away.
 
 A check starts only when the way back is known: a captured DELETE of one object of the collection the upload goes to, or a
-practice target its operator can put back (practice_targets.can_be_reset). An id that the captured uploads were given, or one
-that was given twice, is never deleted: such an upload replaces somebody's object. After a removal a read shows that the file is
-gone. A file that stays is named with its address in the first line of the result, and nothing more is uploaded.
+practice target its operator can put back (practice_targets.can_be_reset). An id or address that the captures name, or that two
+files of the run share, is never deleted: such an upload may have replaced somebody's object. After a removal a read shows that
+the file is gone. A file that stays is named with its address in the first line of the result, and nothing more is uploaded.
 
 Every upload and every removal is a write of the check's own ceiling. Reads are not.
 """
@@ -57,6 +57,15 @@ def _path(url: str) -> str:
     return urlsplit(url).path.rstrip("/")
 
 
+def _place(url: str, base: str = "") -> str:
+    """One spelling of an address: its path and its query."""
+    try:
+        at = urlsplit(urljoin(base, url))
+    except ValueError:
+        return ""
+    return unquote(at.path.rstrip("/")) + (f"?{unquote(at.query)}" if at.query else "")
+
+
 def _same_site(a: str, b: str) -> bool:
     return ScopePolicy.origin_of(a) == ScopePolicy.origin_of(b)
 
@@ -94,6 +103,7 @@ class Stored:
     url: str = ""           # where it was found again
     got: Any = None         # the read that found it
     gone: Callable[[], Awaitable[bool]] | None = None       # shows that it is gone, where a read of its address cannot
+    shared: bool = False    # its id or address is also another object's, so no DELETE may name it
 
     @property
     def mark(self) -> str:
@@ -133,12 +143,17 @@ class Uploads:
     kept: list[Stored] = field(default_factory=list)
     left: list[str] = field(default_factory=list)
     _given: set[str] = field(default_factory=set)
+    _taken: set[str] = field(default_factory=set)      # addresses the captures name: somebody's objects
     _place: int = 0         # which of the possible addresses held the last file that was found
 
     def __post_init__(self) -> None:
         for c in captured(self.sender.run):
             if (c.method or "").upper() in ("POST", "PUT") and _path(c.url) == _path(self.exchange.url):
                 self._given.add(_created_id(SimpleNamespace(body=c.response_body, headers=c.response_headers)))
+            if c.response_status is not None and c.response_status < 400:
+                named = [c.url, *_NAMED.findall((c.response_body or "").replace("\\/", "/")),
+                         *(v for k, v in (c.response_headers or {}).items() if k.lower() == "location")]
+                self._taken |= {_place(word, c.url) for word in named if "/" in word}
         self._given.add(_created_id(SimpleNamespace(body=self.exchange.response_body, headers=self.exchange.response_headers)))
 
     async def _form(self) -> tuple[str, str, dict[str, str]]:
@@ -217,7 +232,7 @@ class Uploads:
 
     def _address(self, stored: Stored) -> str:
         """What the captured DELETE is asked for this file; "" when it cannot be said for certain."""
-        if self.shape is None:
+        if self.shape is None or stored.shared:
             return ""
         above, _, last = self.shape.url.rpartition("/")
         by_name = "." in unquote(last)
@@ -227,8 +242,11 @@ class Uploads:
             return ""
         if _path(above) != _path(self.exchange.url) and stored.mark not in (stored.out.body or ""):
             return ""           # beside the upload's address: only an object whose answer names our file
+        url = f"{above}/{quote(key, safe='')}"
+        if _place(url) in self._taken:
+            return ""
         self._given.add(key)
-        return f"{above}/{quote(key, safe='')}"
+        return url
 
     async def _is_gone(self, stored: Stored, url: str) -> bool:
         if stored.gone is not None:
@@ -241,6 +259,9 @@ class Uploads:
         """Take one file away and read that it is gone; else its address is noted. A file no DELETE reaches may have gone with
         another one, or the application took it away itself: a read of the address that served it says so."""
         self.kept = [s for s in self.kept if s is not stored]
+        twins = [s for s in self.kept if s.id and s.id == stored.id or s.url and s.url == stored.url]
+        for s in (stored, *twins):
+            s.shared = s.shared or bool(twins) or bool(s.url) and _place(s.url) in self._taken
         try:
             if url := self._address(stored):
                 assert self.shape is not None

@@ -843,7 +843,7 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 | `upload_race` | practice targets | 4 uploads (at most 6), a removal for each that is kept | nothing | 8 (12 when the application keeps the first kind) |
 
 - A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
-  `resettable`. An id that the captured uploads were given, or one that was given twice, is never deleted.
+  `resettable`. An id or address that the captures name, or that two files of the run share, is never deleted.
 - A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded.
 
 - `upload_settings` cannot put back a settings file that was there before. It never writes over one that can be read. Where the address

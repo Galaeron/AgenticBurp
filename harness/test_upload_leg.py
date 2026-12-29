@@ -8,7 +8,7 @@ from typing import Any
 
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.upload_folder_server import FolderWorld, in_process
-from harness.validators.upload_leg import Stored, UploadLeg, bytes_of
+from harness.validators.upload_leg import Stored, UploadLeg, _place, bytes_of
 
 setUpModule, tearDownModule = module_temp_store()
 
@@ -61,6 +61,38 @@ class TheWayBack(unittest.TestCase):
                 result, world = _go(steps, words, captures)
                 self.assertEqual((len(_deletes(world)), world.own_files()), (2, []), result.summary)
                 self.assertNotIn("LEFT CHANGED", result.summary)
+
+    def test_an_id_two_kept_files_share_is_never_deleted(self):
+        async def steps(up: Any) -> None:
+            for name in ("probe-a.txt", "probe-b.txt"):
+                stored = await up.put(name, name.encode(), "text/plain")
+                if find:
+                    assert await up.find(stored, lambda got, name=name: bytes_of(got) == name.encode())
+        for find in (True, False):
+            result, world = _go(steps, "one_id")
+            self.assertEqual((_deletes(world), len(world.own_files())), ([], 2))
+            self.assertRegex(result.summary, r"\ALEFT CHANGED: .*probe-a\.txt.*, .*probe-b\.txt")
+
+    def test_the_id_or_the_address_of_somebodys_object_is_never_deleted(self):
+        async def steps(up: Any) -> None:
+            stored = await up.put("probe-a.txt", b"text", "text/plain")
+            assert await up.find(stored, lambda got: bytes_of(got) == b"text")
+        shown = FolderWorld()
+        upload, delete = shown.captures()
+        by_id = [upload, delete, upload.model_copy(update={"response_body": '{"id": 101}'})]
+        by_address = [upload, delete, shown.capture("GET", "/list", answer='<a href="/site/up/probe-a.txt">')]
+        read = [upload, delete, shown.capture("GET", "/site/up/probe-a.txt")]
+        by_delete = [upload, delete, shown.capture("GET", "/files/101")]
+        for captures in (by_id, by_address, read, by_delete):
+            result, world = _go(steps, "", captures)
+            self.assertEqual((_deletes(world), world.own_files()), ([], ["/site/up/probe-a.txt"]))
+            self.assertTrue(result.summary.startswith("LEFT CHANGED: http://127.0.0.1:9/site/up/probe-a.txt."), result.summary)
+        refused = [upload, delete, shown.capture("GET", "/site/up/probe-a.txt", status=404)]
+        self.assertEqual(len(_deletes(_go(steps, "", refused)[1])), 1)
+
+    def test_two_addresses_that_differ_in_the_query_only_are_two(self):
+        self.assertNotEqual(_place("http://a/get?f=1"), _place("http://a/get?f=2"))
+        self.assertEqual(_place("http://a/x%20y/"), _place("/x y", "http://a/b"))
 
     def test_not_after_one_that_did_nothing(self):
         async def steps(up: Any) -> None:
