@@ -822,11 +822,30 @@ public final class ValidationExecutor {
         Set<String> ids = new HashSet<>();
         for (OobPayloadObservation p : o.payloads) if (p.sent) ids.add(p.payload_id);
         if (ids.isEmpty()) return;
-        List<Interaction> all = client.getAllInteractions();
-        for (int round = 0; round < 5 && all.stream().noneMatch(i -> ids.contains(i.id().toString())); round++) {
-            try { Thread.sleep(2000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
-            all = client.getAllInteractions();
+        poll(client, seen -> seen.stream().anyMatch(ids::contains));
+        keepInteractions(client, o);
+    }
+
+    /** Polls up to 5x2s until `enough` holds of the payload ids that were called. */
+    private static void poll(CollaboratorClient client, java.util.function.Predicate<Set<String>> enough) {
+        for (int round = 0; round <= 5; round++) {
+            Set<String> seen = new HashSet<>();
+            for (Interaction i : client.getAllInteractions()) seen.add(i.id().toString());
+            if (enough.test(seen) || round == 5) return;
+            try { Thread.sleep(2000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
         }
+    }
+
+    /** Every interaction the client holds (at most 200); each payload's first ones come first,
+     *  so that a chatty resolver cannot push another payload's out. */
+    private static void keepInteractions(CollaboratorClient client, CollaboratorObservation o) {
+        o.interactions.clear();
+        List<Interaction> all = new ArrayList<>(), rest = new ArrayList<>();
+        Set<String> counted = new HashSet<>();
+        for (Interaction i : client.getAllInteractions()) {
+            (counted.add(i.id().toString() + i.type().name()) ? all : rest).add(i);
+        }
+        all.addAll(rest);
         for (Interaction i : all) {
             if (o.interactions.size() >= 200) break;
             OobInteractionObservation x = new OobInteractionObservation();
@@ -1675,8 +1694,43 @@ public final class ValidationExecutor {
                 payload.sent = true;
             } catch (Exception ignored) {}
             collectInteractions(client, o);
+            if (o.interactions.stream().anyMatch(i -> i.payload_id.equals(payload.payload_id))) {
+                xxeClosingProof(plan, req, client, o);
+            }
         }
         if (client != null || !o.applicable || !o.active_mode) postCollaborator(plan, source, o);
+    }
+
+    /** The entity against the same address where no parser fetches anything, as often and in a
+     *  random order. All are sent first, then waited for: up to ~10s for the entity's calls and
+     *  ~10s more for a control's. Not started unless the plan's request budget pays for all. */
+    private void xxeClosingProof(TestPlan plan, HttpRequest req, CollaboratorClient client, CollaboratorObservation o) {
+        HarnessClient.PlaneDispatch dispatch = dispatches.get(plan.id);
+        int repeats = XxeCollaboratorLogic.repeats(req.method());
+        if (dispatch == null || !dispatch.policy.affords(2 * repeats)) return;
+        Set<String> entities = new HashSet<>(), controls = new HashSet<>();
+        for (XxeCollaboratorLogic.Document document
+                : XxeCollaboratorLogic.closingOrder(repeats, new java.security.SecureRandom())) {
+            OobPayloadObservation p;
+            try {
+                p = oobPayload(client.generatePayload(), "");
+            } catch (IllegalStateException e) {
+                break;
+            }
+            p.role = document.isControl() ? "control" : "repeat";
+            o.payloads.add(p);
+            p.sent_at_ms = System.currentTimeMillis();
+            try {
+                send(plan, req.withBody(document.build(p.payload_host)));
+                p.sent = true;
+            } catch (Exception e) {
+                break;
+            }
+            (document.isControl() ? controls : entities).add(p.payload_id);
+        }
+        poll(client, seen -> seen.containsAll(entities));
+        poll(client, seen -> seen.stream().anyMatch(controls::contains));
+        keepInteractions(client, o);
     }
 
     // ---------------------------------------------------------------

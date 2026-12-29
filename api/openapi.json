@@ -631,7 +631,7 @@
             "items": {
               "$ref": "#/components/schemas/OobPayloadObservation"
             },
-            "maxItems": 10,
+            "maxItems": 20,
             "title": "Payloads",
             "type": "array"
           }
@@ -2903,7 +2903,7 @@
         "type": "object"
       },
       "OobPayloadObservation": {
-        "description": "One Collaborator payload placed in the request: its interaction id and\nhost name, the parameter it went into (\"\" = the XML body), whether the send went out and\nwhen (epoch ms).",
+        "description": "One Collaborator payload placed in the request: its interaction id and\nhost name, the parameter it went into (\"\" = the XML body), its role in the closing\nproof of xxe_validation (\"repeat\" = the external entity again, \"control\" = the same\naddress where no parser fetches anything; \"\" = the first probe), whether the send went\nout and when (epoch ms).",
         "properties": {
           "parameter": {
             "default": "",
@@ -2921,6 +2921,12 @@
             "default": "",
             "maxLength": 200,
             "title": "Payload Id",
+            "type": "string"
+          },
+          "role": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Role",
             "type": "string"
           },
           "sent": {
