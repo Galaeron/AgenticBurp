@@ -45,7 +45,12 @@ patterns that recognise a product (title, cookie, header). RabbitMQ and ActiveMQ
 - A login with a one-time value (CSRF field) or a captcha is not tried. Only POST logins with a name and a password field.
 - "Not tested" where no page names whoever is signed in; a JWT's own claims are not taken as proof.
 - A listed account that is a run identity with a declared login is not guessed.
-- The unsafe agent and other tools: a test pins which modules read the list or the file. The agent's rules were not changed.
+- A test pins which modules read the list or the file. The unsafe agent gets neither; its rules leave passwords to this check.
+- One rule for all senders (`harness/listed_accounts.py`): a request to a listed login that names a listed account goes out for this
+  check only, in `run_context_send.admit_hop`, `wire_raw` and the agent's page tool. A run identity's declared login goes out with its
+  own password; another password for a listed account does not, the run's own accounts included.
+- A declared login body given as a mapping goes out as its `content_type` says, in `owned_login` and in `session_freshness` (the same
+  declaration). Without a `content_type` it is JSON, as before; tested.
 - The off state is tested by the switch and by the clean twin at the shipped defaults (0 requests), not by comparing a whole
   engagement request by request.
 
@@ -58,7 +63,11 @@ All labels compared before and after: only new ones (`default_credentials`, `def
 forms). Goldens hold additions only: capability 28,427 rows unchanged, 217 new; routing 0 moved, 33 new.
 
 ## Results (Linux, Python 3.14.6, 4 processors)
-On the merged commit `3d360bc`:
+After the review, on `993cbb3`: 80 touched modules, one process each, all pass (the run context, `auth_*`, `rate_limit*`, all of the
+unsafe agent, wire, ratchets, facade, goldens); smoke 302 tests OK; ruff, mypy, import rules clean. Six more conditions broken on
+purpose, all noticed. `test_proof_class_binding` was not in this run.
+
+Before it, on the merged commit `3d360bc`:
 - 69 touched, pinned and neighbouring modules, one process each: 68 pass, every module the brief names among them, also
   `test_orchestrator_precondition`, `test_api_contract`, both ratchets, `test_runtime_split_facade`, `test_security_and_changelog`.
 - `test_proof_class_binding` fails, in `test_every_declared_label_is_a_class_or_listed`: labels P21 declares (`guessable_captcha`,
@@ -75,6 +84,8 @@ A live target, a real product of the table, a real lockout or mail service, Wind
   accounts in `engagement_terms.password_accounts`, at most five tries each for good, and stops at the first sign of a lockout.
 - `engagement_terms.password_accounts`: the accounts that check may use.
 
+- Logins of a listed account belong to the password check: every other check reports "not tested" for them.
+- A declared login body given as a mapping is sent form-encoded where its `content_type` says so.
+
 ## Questions
-- Should the terms name an engagement, so that a new one starts at five again? Today there is one count for good.
-- Other checks that log in or send bursts (`auth_sequence`, `rate_limit`) do not count here. Should they skip listed accounts?
+None open: one count for good was decided.
