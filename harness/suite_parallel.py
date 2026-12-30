@@ -7,9 +7,10 @@ loopback servers), so the default is twice as many workers as CPUs. Windows gets
 twice as many tripled the modules' total time on the 4-CPU CI runner. The RUN_ALONE modules
 run after the others, one at a time.
 
-A module fails on a non-zero exit, which includes one that ran no test, and on the time limit.
-Nothing is retried. A module's output is printed only when it fails. All modules write their
-coverage evidence under the one COVERAGE_RUN_ID that harness.suite sets.
+A module fails on a non-zero exit, which includes one that ran no test, and on the time limit;
+shortly before the limit it writes where each of its threads stands. Nothing is retried. A
+module's output is printed only when it fails. All modules write their coverage evidence under
+the one COVERAGE_RUN_ID that harness.suite sets.
 
 `--part K/N` runs the K-th of N parts: every module is in exactly one, and the slow ones are spread.
 CI runs the parts side by side, each on a machine of its own.
@@ -101,7 +102,8 @@ def run_module(module: str, timeout: float = MODULE_TIMEOUT_SECONDS) -> ModuleRe
     try:
         done = subprocess.run([sys.executable, *suite_skips.unittest_command([module])], cwd=ROOT,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL, timeout=timeout)
+                              stdin=subprocess.DEVNULL, timeout=timeout,
+                              env={**os.environ, suite_skips.STACKS_AFTER_ENV: str(timeout * 0.95)})
         code, raw = done.returncode, done.stdout
     except subprocess.TimeoutExpired as error:
         code = 124

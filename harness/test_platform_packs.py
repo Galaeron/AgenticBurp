@@ -323,11 +323,13 @@ class ManyTurnsTests(unittest.TestCase):
     SEEDS = 300
 
     def tries(self, answer, item="go-expvar", pack="go", seen=(), status="confirmed") -> int:
-        confirmed = 0
         spec = next(i for i in PACKS[pack].items if i.id == item)
-        for seed in range(self.SEEDS):
-            confirmed += asyncio.run(self.one(answer(random.Random(seed)), spec, PACKS[pack], list(seen), status))
-        return confirmed
+
+        async def every() -> int:
+            # In one event loop: on Windows each opens a pair of local connections, and thousands of loops use them up.
+            return sum([await self.one(answer(random.Random(seed)), spec, PACKS[pack], list(seen), status)
+                        for seed in range(self.SEEDS)])
+        return asyncio.run(every())
 
     async def one(self, answer, item, pack, seen, wanted) -> bool:
         class Quick:
