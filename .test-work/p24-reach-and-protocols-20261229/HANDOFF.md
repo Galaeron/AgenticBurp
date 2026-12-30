@@ -57,7 +57,7 @@ marker refused every analysis; the header check judged WebSocket messages by hea
 | controls weakened one at a time (six) | a test fails each time; for one the test was added |
 | `ruff check`, `mypy`, `tools/import_rules.py`, the settings stub | clean |
 | golden fixtures | additions only: 651 capability rows, 45 registry routes, 24 cells |
-| `python -m harness.suite full --strict-skips` on b6de94d | running when this was written |
+| `python -m harness.suite full --strict-skips` on b6de94d | 794 modules, 12,110 tests, 10 skipped, 55 minutes; exit 1 for one module, `test_coverage_split`: the new catalog file was missing from the list of its parts. Listed since; that module and `test_message_checks_drive`, the only files changed after b6de94d besides this one, pass alone |
 
 Not run: Windows, Python 3.14, the smoke tier alone, any live target.
 

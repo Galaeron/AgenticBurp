@@ -8,7 +8,7 @@ covered live/manually); these prove the wiring, not the network behavior.
 import asyncio
 import unittest
 
-from harness import global_throttle
+from harness import global_throttle, socket_messages
 from harness.browser_driver import ExecutionObservation
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
@@ -144,6 +144,16 @@ class PlantMappingTests(unittest.TestCase):
                           response_status=200, response_headers={}, response_body="")
         cands = v._source_page_candidates(ex)
         self.assertIn("https://shop.test/blog?postId=7", cands)
+
+
+class SocketMessageTests(unittest.TestCase):
+    def test_a_message_on_a_socket_is_left_out(self):
+        finding = Finding(vulnerability_class="stored_xss", confidence=0.5, severity="medium", summary="s", evidence="", suggested_test="",
+                          basis="derived")
+        for path, expected in (("/notes", True), (socket_messages.MARK + "3", False)):
+            exchange = HttpExchange(url="http://127.0.0.1" + path, method="POST", request_headers={"Content-Type": "application/json"},
+                                    request_body='{"text": "good morning"}')
+            self.assertIs(StoredXssValidator(allowed_hosts=["127.0.0.1"]).applies(finding, exchange), expected, path)
 
 
 class RegistryTests(unittest.TestCase):
