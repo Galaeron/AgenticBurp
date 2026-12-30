@@ -6,7 +6,7 @@ import random
 import time
 import unittest
 from unittest import mock
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from harness import engagement_terms, reach_addresses
 from harness.collaborator import Collaborator
@@ -204,6 +204,12 @@ class SenderTests(unittest.TestCase):
                         for url, body in self.forms(value[:at] + gap + value[at:]):
                             with self.subTest(value=value, at=at, leg=leg, body=body):
                                 self.assertTrue(self.refused(url, body, leg))
+
+    def test_percent_escapes_are_undone_as_urllib_does(self):
+        dice = random.Random(3)
+        for _ in range(5000):
+            text = "".join(dice.choice(("%", "%4", "%41", "%e3", "%80", "%82", "%C3%A9", "%ff", "a", "1", "g", "\u00e9", "\u3002", "\n")) for _ in range(12))
+            self.assertEqual(reach_addresses._unquoted(text), unquote(text), text)
 
     def test_an_address_cannot_hide_in_the_form_of_the_body(self):
         self.assertTrue(self.refused("http://127.0.0.1/", '{"u": "http://2852039166/", "u": "x"}'))        # the first of two members

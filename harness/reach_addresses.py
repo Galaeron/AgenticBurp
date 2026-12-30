@@ -113,6 +113,7 @@ _SCHEME = re.compile(r"(?<![a-z0-9+.-])[a-z0-9+.-]+:", re.I)
 _REST = re.compile(f"[^{_END}]*")
 _MAX_READ = 4_000_000       # characters read for the addresses of one text, which may stand inside each other
 _WORDS = re.compile(f"[^{_END}]+")
+_MARKED = re.compile(r"[./\\:]")       # a word without any of these holds no address
 _PARTS = re.compile(r"([^/\\?#]*)([/\\]+|[?#]|\Z)")
 _PIECES = re.compile(r"([@:=&,;()\[\]])")
 _NUMBERS = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+)){0,3}\Z")
@@ -259,6 +260,14 @@ def _folded(text: str) -> str:
     return text.translate(table)
 
 
+_PERCENT = re.compile(r"(?:%[0-9a-f]{2})+", re.I)
+
+
+def _unquoted(text: str) -> str:
+    """urllib's unquote, which takes seconds for a long text that is not ASCII: it cuts it at every such character."""
+    return _PERCENT.sub(lambda m: bytes.fromhex(m[0].replace("%", "")).decode("utf-8", "replace"), text)
+
+
 _BREAKS = re.compile(r"[\t\r\n]+")
 
 
@@ -268,7 +277,7 @@ def _spellings(text: str, joined: bool = False) -> list[str]:
     now = _BREAKS.sub("", text) if joined else text
     found = [now]
     for _ in range(4):
-        now = _WIDE_ESCAPE.sub(lambda m: chr(int(m[1], 16)), unquote(now)).replace("\\/", "/")
+        now = _WIDE_ESCAPE.sub(lambda m: chr(int(m[1], 16)), _unquoted(now)).replace("\\/", "/")
         now = _folded(_XML_ESCAPE.sub(lambda m: chr(int(m[1], 16) if m[1] else int(m[2])), now))
         now = _BREAKS.sub("", now) if joined else now
         if now in found:
@@ -309,7 +318,7 @@ def _names_metadata(text: str, names: bool = True) -> bool:
     if any(_is_metadata_v6(run.lower().rstrip(".")) for run in set(_V6.findall(text)) if run.count(":") > 1):
         return True
     seen: set[tuple[str, bool, bool]] = set()
-    for token in _WORDS.findall(text):
+    for token in filter(_MARKED.search, _WORDS.findall(text)):
         before, sep = "", ""
         for part, after in _PARTS.findall(token):
             host, to_path = _host_follows(before, sep), after[:1] in _SLASHES and sep[:1] not in _SLASHES
