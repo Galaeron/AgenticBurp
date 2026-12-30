@@ -174,7 +174,13 @@ class RefusalTests(unittest.IsolatedAsyncioTestCase):
 
         async def shot(**kwargs):
             return proof_pictures.PNG + b"x"
-        return SimpleNamespace(locator=lambda s: SimpleNamespace(inner_text=next_text),
+        async def session(page):
+            return SimpleNamespace(send=drawn, detach=count)
+
+        async def drawn(*_):
+            return {"strings": ["BODY", texts[0]], "documents": [{"nodes": {"parentIndex": [-1], "nodeName": [0], "attributes": [[]]},
+                                                                  "layout": {"nodeIndex": [0], "text": [1]}}]}
+        return SimpleNamespace(locator=lambda s: SimpleNamespace(inner_text=next_text), context=SimpleNamespace(new_cdp_session=session),
                                get_by_text=lambda s: SimpleNamespace(count=count), screenshot=shot)
 
     async def test_each_doubt_means_no_picture(self):
@@ -184,6 +190,30 @@ class RefusalTests(unittest.IsolatedAsyncioTestCase):
                 picture, said = await proof_pictures._covered_picture(self.page(list(texts), found=found), {SECRET}, 100)
                 self.assertEqual(bool(picture), not why)
                 self.assertIn(why, said)
+
+    @unittest.skipUnless(chromium_available(), NOT_INSTALLED)
+    async def test_a_secret_the_page_draws_in_another_way(self):
+        """A real page each. The control: the same page with another word gives a picture."""
+        from playwright.async_api import async_playwright
+        half = len(SECRET) // 2
+        shadow = "<div id=h></div><script>h.attachShadow({mode:'%s'}).innerHTML='<p>WORD</p>'</script>"
+        pages = {"open shadow": shadow % "open", "closed shadow": shadow % "closed", "style": "<style>p::before{content:'WORD'}</style><p>a</p>",
+                 "list sign": "<style>li::marker{content:'WORD'}</style><ul><li>a</li></ul>", "missing picture": "<img src=x alt='WORD' width=300 height=40>"}
+        covered = {"text": "<p>WORD</p>", "field": "<input value='WORD'>", "unseen sign": "<p>HALF&#8203;REST</p>", "parts": "<p><b>HALF</b><i>REST</i></p>"}
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            try:
+                page = await browser.new_page()
+                for name, text in (pages | covered).items():
+                    for word in (SECRET, "x" * len(SECRET)):
+                        with self.subTest(page=name, word=word):
+                            await page.set_content(text.replace("WORD", word).replace("HALF", word[:half]).replace("REST", word[half:]))
+                            picture, said = await proof_pictures._covered_picture(page, {SECRET}, 10**6)
+                            self.assertEqual(bool(picture), name in covered or word != SECRET, said)
+                            if name in covered and word == SECRET:
+                                self.assertNotEqual(picture, await page.screenshot(type="png", full_page=False))
+            finally:
+                await browser.close()
 
     def test_the_parts_of_a_credential_are_known(self):
         import base64
