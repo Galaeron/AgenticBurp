@@ -776,6 +776,7 @@ class ValidatorsMailHeaderSettings(BaseModel):
 class ValidatorsMessagesSettings(BaseModel):
     soap: bool
     event_streams: bool
+    grpc_web: bool
     websocket: bool
     read_messages: list[Any]
     max_messages: int

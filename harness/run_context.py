@@ -43,7 +43,7 @@ import httpcore
 import httpx
 
 from harness import evidence
-from harness import answer_limits, event_streams, global_throttle, message_settings, private_sends, socket_messages
+from harness import answer_limits, event_streams, global_throttle, grpc_web, message_settings, private_sends, socket_messages
 from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
 from harness import form_prerequisites
@@ -494,8 +494,8 @@ class TargetTransport:
                         else:
                             ask = (functools.partial(event_streams.request, client) if message_settings.current().event_streams
                                    else client.request)
-                            resp = await ask(method, hop.url, headers=hop.send_headers or None,
-                                             content=wire_content(request, hop.body))
+                            resp = grpc_web.readable(await ask(method, hop.url, headers=hop.send_headers or None,
+                                                               content=wire_content(request, hop.body)))
                             elapsed_ms = (time.perf_counter() - started) * 1000.0
             except Exception as e:  # boundary: transport error (or DestinationBlocked: refused at connect) -> honest artifact, never a crash
                 return send_failed(self, call, url, e)

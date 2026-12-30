@@ -665,6 +665,29 @@ validators:
 - On a write, 15 is the least a ceiling has to allow; with less the check sends nothing. `other_protocols` needs a listener on this
   machine for all but `file:`; a name for `filter_ways` needs `collaborator.dns_zone`.
 
+### Messages that are no plain request (off by default)
+
+```yaml
+validators:
+  active_enabled: true
+  allow_mutating_replay: true             # a message is a POST, and counts as a write unless it certainly only reads
+  messages: {soap: true, grpc_web: true, event_streams: true, websocket: true}
+```
+
+These switches are no checks. They let the existing checks read and change more kinds of traffic.
+
+| Switch | What becomes an input | What is left out, and named as untested |
+|---|---|---|
+| `soap` | the text of each field in a captured SOAP 1.1 or 1.2 body | header, attributes, empty elements, a message with a document type |
+| `grpc_web` | each text of a captured message in the text form (`application/grpc-web-text`), named by its number: `field_1`, `/field_3/field_2` | numbers, bytes, a field that could be a text or a message, compressed and binary messages |
+| `event_streams` | nothing: a stream is read for `connection_seconds`, so the access checks can compare it | |
+| `websocket` | each field of a captured JSON, GraphQL or socket.io message (HAR recordings) | binary messages |
+
+- A changed message differs from the captured one in the one value, and in gRPC-web in the lengths around it.
+- gRPC reports an error with HTTP status 200. The checks see the status that stands for it (7 as 403, 16 as 401, 5 as 404), and the
+  answer as text, a line for each field.
+- Proofs by delay and synchronised bursts read a gRPC-web answer as it came.
+
 ### The password-reset flow, with a mailbox of the run (off by default)
 
 ```yaml

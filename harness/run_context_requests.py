@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 
 import httpx
 
-from harness import answer_limits
+from harness import answer_limits, grpc_web
 
 if TYPE_CHECKING:
     from harness import evidence
@@ -211,7 +211,7 @@ def _case_bound_class(cls):
         members: dict = {}
         if callable(getattr(cls, "validate", None)):
             async def validate(self, *args, **kw):
-                result = await cls.validate(self, *args, **kw)
+                result = await cls.validate(self, *map(grpc_web.as_read, args), **{k: grpc_web.as_read(v) for k, v in kw.items()})
                 return answer_limits.judged(result, self._case_view.cut_answers[-1])
             members["validate"] = validate
         sub = type(cls.__name__, (cls,), {

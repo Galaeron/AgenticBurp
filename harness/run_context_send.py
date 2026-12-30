@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import (adaptive_pacing, answer_limits, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
+from harness import (adaptive_pacing, answer_limits, global_throttle, grpc_web, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
                      practice_targets, private_sends, reach_addresses, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
@@ -301,7 +301,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         return call.refuse(transport, "blocked", url, "blocked", reason,
                            guardrail=_guardrails.make("target_policy", reason=reason))
     # 1a. a placeholder the model repeated (masked_values) is never sent as a value.
-    masked = masked_values.refusal(url, headers, body)
+    read = grpc_web.for_policy(headers, body)
+    masked = masked_values.refusal(url, headers, read)
     if masked:
         return call.refuse(transport, "blocked", url, "masked_value", masked,
                            guardrail=_guardrails.make("policy_other", reason=masked))
@@ -310,7 +311,7 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         return call.refuse(transport, "blocked", url, "blocked", why, guardrail=_guardrails.make("policy_other", reason=why))
     # 1a. an address inside the request: never one of a cloud's credentials, and for the checks of what an SSRF
     #     reaches only one of a fixed list.
-    if why := reach_addresses.refusal(ctx, capability, url, headers, body):
+    if why := reach_addresses.refusal(ctx, capability, url, headers, read):
         return call.refuse(transport, "blocked", url, "blocked", why, guardrail=_guardrails.make("policy_other", reason=why))
     # 1b. withheld values -- a request built from a sanitised capture gets the session's
     #     live values; one whose withheld field the session has no value for is not sent.
@@ -323,7 +324,7 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     # A body that is no text goes out as its own bytes, or not at all: policy must have read their text.
     if call.raw_body is not None and isinstance(body, str) and body != call.raw_body.decode("utf-8", "replace"):
         return call.refuse(transport, "blocked", url, "body_changed", "not sent: the text policy read is not that of the request's bytes")
-    if listed := listed_accounts.refusal(ctx, capability, url, body):
+    if listed := listed_accounts.refusal(ctx, capability, url, grpc_web.for_policy(headers, body)):
         return call.refuse(transport, "blocked", url, "listed_account", listed, guardrail=_guardrails.make("policy_other", reason=listed))
     # 1c. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request

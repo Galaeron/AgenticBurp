@@ -1839,6 +1839,7 @@ validators:
   messages:
     soap: false                    # the values of a captured SOAP body are inputs (a POST counts as a write unless the gate calls it a read)
     event_streams: false           # an answer that is a stream of events is read for a while instead of until it ends
+    grpc_web: false                # the texts of a captured gRPC-web message in its text form (application/grpc-web-text) are inputs, and its answers are read
     websocket: false               # a captured JSON, GraphQL or socket.io message is sent again on a connection of our own (recordings: HAR)
     read_messages: []              # names of messages that only read, e.g. ["getOrder"]; every other one is a write, but for GraphQL queries
     max_messages: 2000             # WebSocket messages a run may send, the ones that open a conversation included

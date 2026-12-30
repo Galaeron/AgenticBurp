@@ -39,6 +39,7 @@ harness.events*
 harness.evidence
 harness.evidence_audit
 harness.event_streams
+harness.grpc_web
 harness.socket_messages
 harness.evidence_redaction
 harness.masked_values

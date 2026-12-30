@@ -381,6 +381,7 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Messages: more inputs for the checks, and streams that are read for a while.
     "validators.messages.soap",
     "validators.messages.event_streams",
+    "validators.messages.grpc_web",
     "validators.messages.websocket",
     # What an SSRF reaches: requests the target makes to itself, its cloud and its network.
     "validators.ssrf.cloud_metadata",
