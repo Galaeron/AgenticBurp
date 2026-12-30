@@ -266,6 +266,11 @@ def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
     return False, "runs only from a declared workflow's misuse block, not per endpoint"
 
 
+def _outside_application_only(_endpoint: dict) -> tuple[bool, str]:
+    """service_exposure and leaked_key run once per engagement, on the host's ports and at the keys' issuers."""
+    return False, "runs once per engagement on the host's ports or at a key's issuer, not per endpoint"
+
+
 def _platform_only(_endpoint: dict) -> tuple[bool, str]:
     """platform_packs runs once per engagement on the application's origin: no endpoint has a cell for it."""
     return False, "runs once per engagement on the application's origin, not per endpoint"

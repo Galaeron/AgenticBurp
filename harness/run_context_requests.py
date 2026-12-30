@@ -36,7 +36,7 @@ def split_set_cookie(value: str) -> list[str]:
 WITHHOLDING_CAPABILITIES = frozenset({
     "public_backends", "oauth_flow", "reset_flow", "session_puzzling", "parallel_sessions", "computable_ids",
     "lookalike_name", "captcha_bypass", "passkey", "password_checks",
-    "browser_storage", "platform_packs", "reach_metadata", "reach_services", "reach_protocols", "reach_filter"})
+    "browser_storage", "platform_packs", "service_exposure", "reach_metadata", "reach_services", "reach_protocols", "reach_filter"})
 
 
 @dataclass

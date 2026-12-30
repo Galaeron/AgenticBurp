@@ -240,6 +240,8 @@ class EngagementTermsSettings(BaseModel):
     target: str | None
     operator: str | None
     internal_addresses: list[str]
+    key_issuers: list[str]
+    outside_services: list[str]
     one_session_per_account: bool
     password_accounts: list[dict[str, str]]
 
@@ -834,6 +836,12 @@ class ValidatorsJwtForgeSettings(BaseModel):
     key_sources: bool
 
 
+class ValidatorsLeakedKeySettings(BaseModel):
+    enabled: bool
+    max_keys: int
+    pause_seconds: int | float
+
+
 class ValidatorsMailCommandSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -1020,6 +1028,15 @@ class ValidatorsSamlSignatureSettings(BaseModel):
     wrapping: bool
 
 
+class ValidatorsServiceExposureSettings(BaseModel):
+    enabled: bool
+    ports: list[int]
+    pause_seconds: int | float
+    wait_seconds: int | float
+    max_hosts: int
+    max_requests: int
+
+
 class ValidatorsSessionIdentitySettings(BaseModel):
     puzzling: bool
     parallel_sessions: bool
@@ -1076,6 +1093,8 @@ class ValidatorsSettings(BaseModel):
     identity_drift: ValidatorsIdentityDriftSettings
     workflow_misuse: ValidatorsWorkflowMisuseSettings
     public_backends: ValidatorsPublicBackendsSettings
+    service_exposure: ValidatorsServiceExposureSettings
+    leaked_key: ValidatorsLeakedKeySettings
     platform_packs: ValidatorsPlatformPacksSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
@@ -1664,6 +1683,10 @@ def validator_section(validators: ValidatorsSettings, name: Literal['identity_dr
 def validator_section(validators: ValidatorsSettings, name: Literal['workflow_misuse']) -> ValidatorsWorkflowMisuseSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['public_backends']) -> ValidatorsPublicBackendsSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['service_exposure']) -> ValidatorsServiceExposureSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['leaked_key']) -> ValidatorsLeakedKeySettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['platform_packs']) -> ValidatorsPlatformPacksSettings: ...
 @overload

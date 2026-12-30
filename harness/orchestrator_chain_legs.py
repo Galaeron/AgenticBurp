@@ -241,7 +241,27 @@ class ChainLegsMixin:
         await self._legs_step_public_backends(args, disc, legs, bound)
         await self._legs_step_platform_packs(args, disc, legs, bound)
         await self._legs_step_outside_tools(args, disc, legs, bound)
+        await self._legs_step_extras(args, disc, legs, bound)
         return legs
+
+    async def _legs_step_extras(self, args, disc, legs, bound) -> None:
+        """Ports and services, leaked keys and names seen from outside (engagement_extras, each off by
+        default). Their findings lie beside the application and go to the result as they are."""
+        legs.engagement_extras = None
+        from harness import engagement_extras
+        try:
+            reports, found = {}, []
+            for leg, (report, records) in (await engagement_extras.run(
+                    args, legs._all_captured, lambda cls, exchange: bound.case(cls, exchange).case_id)).items():
+                reports[leg] = report
+                for finding, res, exchange in records:
+                    if res is not None:
+                        await bound.apply(finding, res, leg, 0.9, exchange)
+                    found.append(finding)
+            if reports:
+                legs.engagement_extras = {"reports": reports, "findings": found}
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "engagement_extras", "error": type(e).__name__})
 
     async def _legs_step_outside_tools(self, args, disc, legs, bound) -> None:
         """Other people's scanners in containers (outside_tools, off by default). Each lead of

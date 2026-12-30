@@ -381,6 +381,18 @@ run other people's scanners in containers and give what they report to the harne
 - The tools always run behind the egress proxy, whatever `security.tool_egress_proxy` says.
 - `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`. The report is under `crawl_loop.outside_tools`.
 
+**Ports and services.** `validators.service_exposure.enabled: true` (off as shipped; needs `active_enabled`) connects to
+`ports` of the target's host and of captured hosts in scope, one at a time with `pause_seconds` between. An open port has to
+accept twice and is an observation. A finding is a service that carried out a read without a login twice and refused a
+command that does not exist: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
+Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
+
+**Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
+`privacy.external_lookups`) looks for keys of GitHub, GitLab, Slack, Stripe and AWS in captured answers. It uses a key only
+when `engagement_terms.key_issuers` names its issuer (`github`, `gitlab`, `slack`, `stripe`, `aws`): one read that says whose
+key it is, and once an issuer the same read with a made-up key. The owner of the key can see that read in the issuer's log.
+Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
+
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
 shops: `drupal`, `joomla`, `magento`, `moodle`, `prestashop`, `wordpress`; operations: `github_enterprise`, `gitlab`,

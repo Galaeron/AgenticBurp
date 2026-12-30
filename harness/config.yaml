@@ -1627,6 +1627,22 @@ validators:
   # used), API descriptions, source maps, published example keys, settings files (names of keys, no values). Runs once
   # a run, on the tested application's own origin, as a visitor without a login; GET only. A pack that is on sends
   # nothing until its platform is recognised. OFF by default; needs active_enabled and at least one pack below.
+  # P37. OFF. Ports of the target's host and of captured hosts in scope: one connection at a
+  # time, each open port seen twice. Finding: a service that answers without a login.
+  service_exposure:
+    enabled: false
+    ports: [21, 22, 25, 110, 143, 445, 1433, 1521, 2375, 3306, 3389, 5432, 5900, 6379, 8080, 8443, 9200, 11211, 27017]
+    pause_seconds: 0.5             # between two connections
+    wait_seconds: 3                # for a connection, and for a greeting
+    max_hosts: 3
+    max_requests: 150              # connections and requests, all hosts together
+  # P37. OFF. Keys in captured answers: asked at their issuer, once each, whether they work. Only
+  # issuers named in engagement_terms.key_issuers (github, gitlab, slack, stripe, aws); needs
+  # privacy.external_lookups. The key is never kept.
+  leaked_key:
+    enabled: false
+    max_keys: 10
+    pause_seconds: 1
   platform_packs:
     enabled: false
     max_requests_per_pack: 160       # also the most; an item that is there takes 17

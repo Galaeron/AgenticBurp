@@ -191,6 +191,12 @@ def _password_checks(section, factory) -> dict:
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
 
 
+def _service_limits(s) -> Any:
+    from .service_exposure_validator import Limits
+    return Limits(ports=tuple(dict.fromkeys(s.ports)), pause_seconds=s.pause_seconds, wait_seconds=s.wait_seconds,
+                  max_hosts=s.max_hosts, max_requests=s.max_requests)
+
+
 def _platform_packs(switches) -> list:
     """The packs whose own switch is on, in the order of their names."""
     from harness.platform_packs import load
@@ -429,6 +435,12 @@ SPECS: dict[str, _Spec] = {
     "platform_packs": (".platform_packs_validator:PlatformPacksValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "packs": _platform_packs(s.packs),
         "limits": _platform_limits(s.max_requests_per_pack, s.max_requests)}),
+    # Open ports and unprotected services; leaked keys at their issuers. Each runs once, from the
+    # engagement's legs stage (engagement_extras). Default off.
+    "service_exposure": (".service_exposure_validator:ServiceExposureValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "limits": _service_limits(s)}),
+    "leaked_key": (".leaked_key_validator:LeakedKeyValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_keys": s.max_keys, "pause_seconds": s.pause_seconds}),
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
@@ -506,6 +518,7 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
+    "service_exposure", "leaked_key",
     "prompt_canary", "public_backends", "platform_packs", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
