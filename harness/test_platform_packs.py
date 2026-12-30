@@ -7,6 +7,8 @@ import random
 import unittest
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
+from unittest import mock
 
 from harness import global_throttle, platform_packs
 from harness.models import HttpExchange
@@ -321,6 +323,14 @@ class RecognitionTests(unittest.TestCase):
 class ManyTurnsTests(unittest.TestCase):
     """Servers that answer by chance, by turns or fail: over several hundred seeds nothing is confirmed."""
     SEEDS = 300
+
+    def setUp(self):
+        # The check's secret orders, drawn from a seed: a server that takes turns fits one order in 12,870, and over this
+        # many servers a new draw each run would meet it now and then.
+        orders = random.Random("orders")
+        patcher = mock.patch("harness.validators.random_order.secrets", SimpleNamespace(SystemRandom=lambda: orders))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tries(self, answer, item="go-expvar", pack="go", seen=(), status="confirmed") -> int:
         spec = next(i for i in PACKS[pack].items if i.id == item)

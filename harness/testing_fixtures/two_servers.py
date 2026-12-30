@@ -85,7 +85,11 @@ class _Upstream:
                 self.reader = _Reader(socket.create_connection(("127.0.0.1", self.port), timeout=3))
             self.reader.sock.sendall(raw)
             head = self.reader.until(b"\r\n\r\n")
-            return head + self.reader.exactly(_length(_head(b"X " + head)[2]))
+            headers = _head(b"X " + head)[2]
+            answer = head + self.reader.exactly(_length(headers))
+            if ("connection", "close") in headers:      # announced: a request sent before it is seen would be lost
+                self.close()
+            return answer
 
     def close(self) -> None:
         if self.reader is not None:
