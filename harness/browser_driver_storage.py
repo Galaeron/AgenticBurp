@@ -441,16 +441,16 @@ class TunnelContext:
     async def _back(self, page) -> bool:
         """One step back; False when the browser shows its own error page there. It does so for the answer of a POST, the
         logout, that it did not keep and does not ask for twice; the account's page lies behind it."""
-        for left in range(9, -1, -1):
-            try:
-                await page.go_back(timeout=self.probe.page_seconds * 1000, wait_until="load")
-                return True
-            except Exception as e:  # boundary: any other error goes on to the visit's own handler
-                if "ERR_CACHE_MISS" in str(e):
-                    return False
-                if "Not attached to an active page" not in str(e) or not left:
-                    raise
-                await asyncio.sleep(0.1)        # that error page is still on its way
+        try:
+            await page.go_back(timeout=self.probe.page_seconds * 1000, wait_until="load")
+            return True
+        except Exception as e:  # boundary: any other error goes on to the visit's own handler
+            if "ERR_CACHE_MISS" not in str(e):
+                raise
+        # Until its error page is there the browser still stands on the page we came from: a step from there leads here again.
+        until = asyncio.get_running_loop().time() + self.probe.page_seconds
+        while page.url.startswith("http") and asyncio.get_running_loop().time() < until:
+            await asyncio.sleep(0.02)
         return False
 
     async def _open_again(self, page, obs: StorageObservation, url: str) -> None:
