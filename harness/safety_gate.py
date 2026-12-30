@@ -414,7 +414,7 @@ class SafetyGate:
         # so no probe (read-only or mutating) can be sent to a host outside the
         # engagement scope. Empty active scope fails closed; standalone passive
         # compatibility is retained, independently of malformed URL rejection.
-        from harness import masked_values, scope_lock
+        from harness import masked_values, scope_lock, socket_messages
         if not scope_lock.host_in_scope(url, self.config.allowed_hosts,
                                        active_mode=self.config.active_enabled):
             decision = AuthorizationDecision(
@@ -426,7 +426,8 @@ class SafetyGate:
             return decision
 
         restriction = self.config.target_policy.denial_reason(url)
-        masked = masked_values.refusal(url, body)
+        masked = masked_values.refusal(url, body) or (
+            "the address stands for a WebSocket message, which only the run's transport sends" if socket_messages.is_message(url) else "")
         if restriction or masked:
             code, setting = (("target_policy", "transport.excluded_path_prefixes") if restriction
                              else ("policy_other", ""))

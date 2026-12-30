@@ -15,6 +15,9 @@ from dataclasses import dataclass
 class MessageSettings:
     soap: bool = False              # the values of a SOAP body are inputs
     event_streams: bool = False     # a stream of events is read for a while instead of to its end
+    websocket: bool = False         # a captured message is sent again on a connection of our own
+    read_messages: frozenset[str] = frozenset()     # message names the operator says only read
+    max_messages: int = 2000        # a run
     connection_seconds: float = 3.0
     max_stream_bytes: int = 262_144
 

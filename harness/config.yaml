@@ -1832,7 +1832,10 @@ validators:
   messages:
     soap: false                    # the values of a captured SOAP body are inputs (a POST counts as a write unless the gate calls it a read)
     event_streams: false           # an answer that is a stream of events is read for a while instead of until it ends
-    connection_seconds: 3.0        # how long a stream is read
+    websocket: false               # a captured JSON, GraphQL or socket.io message is sent again on a connection of our own (recordings: HAR)
+    read_messages: []              # names of messages that only read, e.g. ["getOrder"]; every other one is a write, but for GraphQL queries
+    max_messages: 2000             # WebSocket messages a run may send, the ones that open a conversation included
+    connection_seconds: 3.0        # how long a stream is read, and how long a message waits for its answer
     max_stream_bytes: 262144       # and how much of it
   # What a confirmed SSRF reaches (CWE-918). Each check has its switch; all are off. They run only on an input for which the ssrf
   # check saw a call to our listener in the same run. The addresses are a fixed list in the code (harness/reach_addresses.py),

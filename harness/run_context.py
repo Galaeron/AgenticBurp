@@ -43,7 +43,7 @@ import httpcore
 import httpx
 
 from harness import evidence
-from harness import event_streams, global_throttle, message_settings, private_sends
+from harness import event_streams, global_throttle, message_settings, private_sends, socket_messages
 from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
 from harness import form_prerequisites
@@ -463,6 +463,10 @@ class TargetTransport:
                        max_redirects: int = 5,
                        allow_cancelled_cleanup: bool = False,
                        allow_framing_headers: bool = False) -> ExecutionOutcome:
+        if socket_messages.is_message(request.url):     # it stands for a message over a WebSocket
+            from harness import socket_client
+            return await socket_client.send(self, request, capability=capability, session_ref=session_ref, case_ref=case_ref,
+                                            allow_cancelled_cleanup=allow_cancelled_cleanup)
         # The policy every send passes lives in run_context_send, shared with the
         # synchronised burst (transport_burst): admit the call, then each hop.
         call = await admit_call(self, request, capability=capability, session_ref=session_ref,
@@ -789,6 +793,8 @@ class RunContext:
     review_ledger: object = field(default=None, repr=False, compare=False)
     # Why a request was not sent for want of a withheld value (withheld_values.fill).
     withheld_refusals: list = field(default_factory=list, repr=False, compare=False)
+    # Messages sent over WebSockets in this run (socket_client; validators.messages.max_messages).
+    socket_messages: int = field(default=0, compare=False)
     # Inputs proofs by delay were tried on in this run (validators/timing_case.py): key -> result.
     timing_inputs: dict = field(default_factory=dict, repr=False, compare=False)
     # Inputs execution proofs were tried on in this run (validators/execution_proof.py): key ->

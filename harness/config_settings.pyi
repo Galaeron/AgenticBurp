@@ -774,6 +774,9 @@ class ValidatorsMailHeaderSettings(BaseModel):
 class ValidatorsMessagesSettings(BaseModel):
     soap: bool
     event_streams: bool
+    websocket: bool
+    read_messages: list[Any]
+    max_messages: int
     connection_seconds: int | float
     max_stream_bytes: int
     enabled: bool | None

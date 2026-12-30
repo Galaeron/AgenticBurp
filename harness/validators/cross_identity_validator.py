@@ -66,7 +66,7 @@ log = logging.getLogger(__name__)
 
 from typing import TYPE_CHECKING, Any
 
-from harness import access_control_gate, guardrails, identity_compare, scope_lock
+from harness import access_control_gate, guardrails, identity_compare, scope_lock, socket_messages
 from harness.access_shown import absent_url, refusal
 from harness.models import Finding, HttpExchange
 from . import authz_id_variants as _id_variants, cross_identity_role_header as _role_header, send_failures
@@ -195,7 +195,9 @@ def has_object_identifier(url: str) -> bool:
         return True
     if any(_looks_like_object_slug(prev, seg) for prev, seg in zip(segments, segments[1:])):
         return True
-    return any(k.lower() in _ID_QUERY_KEYS for k in parse_qs(p.query))
+    named = parse_qs(p.query)
+    return any(k.lower() in _ID_QUERY_KEYS for k in named) or (
+        socket_messages.is_message(url) and any(re.search(r"(?:Id|ID|_id|/id)$", k) for k in named))
 
 
 def _auth_signature(headers: dict | None) -> tuple:
