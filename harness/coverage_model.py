@@ -66,7 +66,7 @@ from harness.coverage_model_checks import (  # noqa: F401
     _accepts_xml, _NOT_A_PAGE, _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create, _is_oauth_flow, _is_reset_flow, _is_table_export, _is_webmail, _platform_only, _public_backend_only, _sends_a_mail,
     _is_refresh_grant, _is_second_factor_submit,
     _has_auth_endpoint_or_lookup, _has_client_value_field, _has_cookie_or_session,
-    _has_denied_role, _has_file_path_segment, _has_oauth_params, _has_params, _has_url_param,
+    _seen_statuses, _has_denied_role, _has_file_path_segment, _has_oauth_params, _has_params, _has_url_param,
     _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read,
     _is_authed_read, _is_denied_get, _read_twice, _is_file_upload_write, _is_get, _is_graphql, _is_graphql_endpoint,
     _is_object_scoped, _is_object_update, _is_page_read, _is_registration, _is_saml_acs,
