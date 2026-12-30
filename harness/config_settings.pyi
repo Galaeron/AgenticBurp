@@ -578,6 +578,7 @@ class UnsafeAgentLimitsSettings(BaseModel):
 class UnsafeAgentSettings(BaseModel):
     limits: UnsafeAgentLimitsSettings
     shell_tools: bool
+    scripts: bool
     supervisor: UnsafeAgentSupervisorSettings
 
 

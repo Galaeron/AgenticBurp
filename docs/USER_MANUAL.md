@@ -1063,6 +1063,26 @@ again, and the ordinary request of the endpoint and the pages without a login do
 value anybody can read, or one a request of the run carried first, proves nothing, and
 `planted_secrets.settled` in the result says why.
 
+### Scripts an agent writes, and fuzzing a function
+
+`unsafe_agent.scripts` (off) gives the unsafe agent the tool `script`: a longer Python or shell
+script. It needs unsafe mode, `unsafe_agent.shell_tools`, and a target listed in
+`engagement.practice_targets`. The script runs as a bash command of the agent: the same container,
+proxy, rules, approvals, engagement limits and send budget. What it prints proves nothing. It may
+name requests to repeat, which then go through the gate as the agent's own `http_send`; the harness
+decides with a planted secret those requests showed, or with its own coded check, by sends of its
+own. The run's result keeps under `scripts` each script, what the proxy let through, the repeated
+requests and the decision. The proxy counts a script's requests but does not record their addresses.
+
+Fuzzing one pure function of a source folder, in the sandbox image without any network:
+
+```bash
+python -m harness.function_fuzz --source src --function shop.prices:parse --args str,int --rule "result >= 0" --expected ValueError
+```
+
+A crash, a call that does not end or a broken rule is an observation with the input that made it,
+never a finding. Needs Docker and the `harness/agent-shell:1` image.
+
 ## 5. Data handling (important for client engagements)
 
 **What reaches a model.** Every model call (local Ollama, llama-server, and any

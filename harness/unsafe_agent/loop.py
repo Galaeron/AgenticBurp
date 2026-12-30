@@ -161,7 +161,7 @@ of what you tested, what you found (lead ids, refs) and what is left."""
 def system_prompt(ex: Executor, ctx: StepContext) -> str:
     """The agent's instructions: the shared text, the tools this run has, its
     part in the run and the guides it loaded."""
-    text = SYSTEM_PROMPT.replace("{{tools}}", toolbox.help_text(pool=ex.pool is not None))
+    text = SYSTEM_PROMPT.replace("{{tools}}", toolbox.help_text(pool=ex.pool is not None, script=ex.scripts is not None))
     if ex.pool is not None:
         text += "\n" + (_TASK_TEXT if ctx.own_track else _AGENTS_TEXT)
     if ex.shell:

@@ -147,17 +147,26 @@ def result_of(run: Any) -> dict[str, Any]:
         "settled": list(watch.settled)}}
 
 
-async def judge(run: Any, hit: Hit, ordinary: Any) -> tuple[Any | None, str]:
-    """(the confirmed ValidationResult, "") or (None, why it proves nothing)."""
+async def judge(run: Any, hit: Hit, ordinary: Any, *, session_ref: str | None = None,
+                reads_only: bool = False) -> tuple[Any | None, str]:
+    """(the confirmed ValidationResult, "") or (None, why it proves nothing). The login of the
+    ordinary request is in its headers, or `session_ref` names it. `reads_only`: a request that
+    may change something is not sent again."""
+    from harness.run_context import TypedRequest
     from harness.security import is_identity_credential_header
     from harness.validators.base import ValidationResult
     watch, value = run.planted, hit.planted.value
     if hit.planted.id in watch.carried:
         return None, "a request of this run carried the value, so an answer may only give it back"
+    if reads_only and {hit.method, ordinary.method} - {"GET", "HEAD"}:
+        return None, "the request may change something, so the harness does not send it again"
     transport = run.target_transport()
 
-    async def send(method: str, url: str, headers: dict[str, str], body: str | None) -> Any:
-        return await transport.send_creds(method, url, capability=LEG, headers=headers, body=body)
+    async def send(method: str, url: str, headers: dict[str, str], body: str | None, stranger: bool = False) -> Any:
+        if session_ref is None or stranger:
+            return await transport.send_creds(method, url, capability=LEG, headers=headers, body=body)
+        return await transport.execute(TypedRequest(method, url, headers=headers, body=body), capability=LEG,
+                                       session_ref=session_ref, max_redirects=0)
 
     def without_login(headers: dict[str, str]) -> dict[str, str]:
         return {k: v for k, v in headers.items() if not is_identity_credential_header(k)}
@@ -179,7 +188,7 @@ async def judge(run: Any, hit: Hit, ordinary: Any) -> tuple[Any | None, str]:
         stranger.append(("GET", hit.url, None))         # an ordinary address: is it simply public?
     seen_by = []
     for method, url, sent_body in stranger:
-        answer = await send(method, url, without_login(plain), sent_body)
+        answer = await send(method, url, without_login(plain), sent_body, True)
         if not answer.ok:
             return None, f"a control was not answered ({answer.outcome}), so nothing is proven"
         if value in (answer.body or ""):

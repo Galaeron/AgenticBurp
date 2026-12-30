@@ -280,6 +280,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The unsafe agent's bash and browser tools (unsafe_agent.shell): off. On, they
     # also need a passing live egress proof recorded on this machine.
     "unsafe_agent.shell_tools": (StrictBool, False),
+    # Longer scripts the agent writes, on engagement.practice_targets only (unsafe_agent.tools_script): off.
+    # They run by the shell tools, so shell_tools must be on too.
+    "unsafe_agent.scripts": (StrictBool, False),
     # A second prompt that reviews an unsafe agent the harness measures as stuck
     # (unsafe_agent.supervisor): off. An empty model means the agent's own.
     "unsafe_agent.supervisor.enabled": (StrictBool, False),
