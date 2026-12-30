@@ -349,16 +349,21 @@ The server-error ledger itself is passive and on by default. The result's
 sent. `passive-only` forces both opt-ins off.
 
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
-pack under `packs` (`aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`) look once
-a run, on the tested origin and without a login, for settings that show too much: a debug mode, an open console, an API
-description, source maps, a settings file, a session cookie signed with a key from the documentation, a login check that a
-header switches off. Only `GET`; a console is seen and never used; no key is sent.
+pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
+shops: `drupal`, `joomla`, `magento`, `moodle`, `prestashop`, `wordpress`; operations: `github_enterprise`, `gitlab`,
+`grafana`, `jenkins`, `prometheus`, `spring_actuator`, `vault`) look once a run, on the tested origin and without a login, for
+settings that show too much: a debug mode, an open console or installer, a settings file or a copy of it, a list of accounts,
+a draft, a memory dump, a session cookie signed with a key from the documentation, a login check that a header switches off.
+Only `GET`; a console or an installer is seen and never used; no key is sent and no login is tried.
 
 - A pack sends nothing until its platform is recognised by two kinds of signs in the captures (a header, a cookie, the form of an
   address, the text of a page), or by one and a harmless fixed address. The result names them.
 - An item confirms when its page has every marker 8 of 8 times and its controls never do, in a random order. That takes 17
   requests; an item that is not there takes one for each address. At most 80 a pack and 240 a run.
 - No answer is stored. Of a settings file the evidence has the names of the keys, never a value.
+- An API description, an open sign-up and a version are observations. A version is compared with your own advisory file
+  (`github_advisories.snapshot_path`) by its number alone; nothing is looked up outside for it.
+- When a pack reaches its 80 requests, the result says so; its most serious items come first.
 - The report is under `crawl_loop.platform_packs`. A pack is a data file: see `harness/platform_packs/__init__.py`.
 
 **Databases and file stores the page talks to itself.** Many pages read a hosted database or

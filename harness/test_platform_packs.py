@@ -102,9 +102,11 @@ class EveryItemTests(unittest.TestCase):
                     self.assertEqual((result.status, finding["severity"]), ("confirmed", item.severity))
                 for text in (json.dumps([report.to_dict(), finding, vars(result) if result else {}], default=str), stored):
                     self.assertNotIn(pages.SECRET, text)
-                with pages.server(pack.name) as app:
-                    report, found, _, _ = run(app, pack)
-                    self.assertEqual([f for f, _, _ in found], [], report.to_dict())
+        for pack in PACKS.values():
+            with self.subTest(patched=pack.name), pages.server(pack.name) as app:
+                report, found, _, _ = run(app, pack)
+                self.assertEqual({t.item.id for p in report.packs for t in p.tried}, {i.id for i in pack.items})
+                self.assertEqual([f for f, _, _ in found], [], report.to_dict())
 
     def test_a_control_that_answers_the_same_way_stops_every_item(self):
         """Fails for an item whose control is not asked: here every address answers as the item's own."""
