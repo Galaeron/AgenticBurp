@@ -114,7 +114,7 @@ class AgentFilesTests(unittest.TestCase):
         # the model literally. Only the sections their callers fill through
         # prompts.render/render_section may hold placeholders.
         templates = {("coordinator.md", "routing_user"), ("coordinator.md", "routing_cloud_user"),
-                     ("coordinator.md", "respin_user"), ("iterative_agent.md", "system")}
+                     ("coordinator.md", "respin_user"), ("iterative_agent.md", "system"), ("source_fix.md", "user")}
         for rel in PROMPT_FILES:
             rel = rel.removeprefix("harness/prompts/")
             if rel in ("user_prompt.md", "family_prompt.md"):
@@ -133,6 +133,7 @@ class AgentFilesTests(unittest.TestCase):
             ("coordinator.md", "routing_cloud_user"): {"available_agents", "projection"},
             ("coordinator.md", "respin_user"): {"available_agents", "already_tried", "projection"},
             ("iterative_agent.md", "system"): {"specialty", "fence_rule"},
+            ("source_fix.md", "user"): {"kind", "input", "places", "source"},
         }
         for (rel, name), wanted in expected.items():
             with self.subTest(file=rel, section=name):

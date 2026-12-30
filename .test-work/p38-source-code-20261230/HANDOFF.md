@@ -1,6 +1,15 @@
 # Handoff: P38, P39 and P40 (branch `claude/r10b-source-code`)
 
-All three parts are built and off as shipped. The full suite was still running on `ce3ff13` when this was written; its result follows here.
+All three parts are built and off as shipped.
+
+**Full suite**, once, on the merge `ce3ff13` (Linux, Python 3.14, 65 minutes): 824 modules, 12,611 tests, 10 skipped, **3 modules failed, one test each**;
+the evaluation tests (445 and 60) passed. All three came from these parts and are repaired in the commit after `a1a7418`:
+- `test_prompt_files`: `source_fix.md` was not in the register of templates. It is now, and it is filled in one pass by `prompts.render_section`.
+- `test_password_checks`: `source_stage.py` was not in the register of the modules that know the listed logins (it keeps paths away from them).
+- `test_execution_proof_table`: a pattern of the source map was written like a payload form the table alone may hold; it is written otherwise now.
+
+The three modules pass since then, and so do the parts' own tests and the register tests. The whole suite was not run again after `ce3ff13`; what changed since is
+the image `trivy-source` and these three repairs.
 
 ## Commits
 P38 `beef283`, P39 `cbd0ba5`, repairs of P38 after its check `d49fa81`, P40 `f0794ff`, repairs of P39 `dcf518b`, repairs
