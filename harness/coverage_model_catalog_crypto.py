@@ -1,5 +1,5 @@
 """Catalog rows of the checks for encrypted values (validators.padding_oracle, validators.weak_cipher)
-and for addresses two servers read differently (validators.pseudo_headers).
+and for addresses two servers read differently (validators.pseudo_headers), and for requests two parsers read differently (validators.parser_disagreement).
 
 Part of harness.coverage_model_catalog; import CHECK_CATALOG from harness.coverage_model.
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from harness.coverage_model_catalog_outputs import _ref
 from harness.coverage_model_cells import Phase
-from harness.coverage_model_checks import Check, _accepts_input, _is_denied_get
+from harness.coverage_model_checks import Check, _accepts_input, _is_denied_get, _read_twice
 
 CRYPTO_ROWS: tuple[Check, ...] = (
     Check("WSTG-CRYP-02", "Padding oracle", Phase.PARAMETER, "padding_oracle", _accepts_input, "padding_oracle",
@@ -28,4 +28,10 @@ CRYPTO_ROWS: tuple[Check, ...] = (
           "random order. Every address the headers name is checked against the scope first.",
           external_refs=(_ref(444, "Inconsistent Interpretation of HTTP Requests"),),
           specific_classes=("pseudo_header_bypass", "pseudo header bypass")),
+    Check("AV-PARSER-01", "Two parsers that read one request differently", Phase.ENDPOINT, "parser_disagreement", _read_twice, "parser_disagreement",
+          "Send the caller's own object and one of another identity of the run in one request: a JSON field twice, two Content-Type headers "
+          "over a body of both kinds, an address that climbs from one object to the other. Confirm only when the other object alone is "
+          "refused, the form gives it, and the same form that names it in both places is refused, each time in a random order.",
+          external_refs=(_ref(436, "Interpretation Conflict"),),
+          specific_classes=("parser_disagreement", "parser disagreement", "interpretation conflict")),
 )

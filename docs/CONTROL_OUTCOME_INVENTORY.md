@@ -107,7 +107,7 @@ or no-leg classes) or return a passive "held" audit:
   for want of mails; `not_run` when it is undecided)
 - `oauth_flow` (never `control_held`: a negative covers the ways that were tried; `partial_coverage` when one was not,
   `not_run` when none was)
-- `type_confusion`, `repeated_parameters` (never `control_held`: a negative covers the types or
+- `type_confusion`, `repeated_parameters`, `parser_disagreement` (never `control_held`: a negative covers the types or
   pairs that were sent; `partial_coverage` when an input was left out, `not_run` when none was decided)
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
   builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;

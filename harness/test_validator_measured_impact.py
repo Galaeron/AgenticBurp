@@ -99,6 +99,7 @@ NOT_MEASURED = {
     "probe_leg": "the shared base of two checks; it judges nothing itself",
     "type_confusion_validator": _FIRST_HIT,
     "repeated_parameters_validator": _FIRST_HIT,
+    "parser_disagreement_validator": _FIRST_HIT,
     "reset_flow_validator": "a password is set or it is not; there is no set to count",
     "session_puzzling_validator": "it is so or it is not; there is no set to count",
     "parallel_sessions_validator": "it is so or it is not; there is no set to count",

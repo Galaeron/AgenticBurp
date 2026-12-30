@@ -106,6 +106,7 @@ _REMEDIATION_HINTS: dict[str, str] = {
     "mail_command_injection": "Refuse line breaks and control characters in folder names, message numbers and search words, and send them to the mail server as quoted strings or literals through a library.",
     "formula_injection": "Write exported values as text: put an apostrophe in front of a value that starts with =, +, -, @, a tab or a carriage return, and set the cell type to text in XLSX files.",
     "padding_oracle": "Use authenticated encryption (AES-GCM, or an HMAC over IV and ciphertext that is checked first) and give one answer to every value that fails.",
+    "parser_disagreement": "Refuse a request that can be read in two ways (a JSON name twice, two Content-Type headers, a path with dot segments or encoded slashes) before access is decided, and check access in the application on the very value it uses.",
     "pseudo_header_bypass": "Refuse HTTP/2 requests whose pseudo-headers are repeated, malformed or differ from Host at the front server, and check access in the application itself.",
     "weak_cipher": "Use authenticated encryption (AES-GCM) with a new random nonce for each value, and an HMAC with a secret key in place of a plain hash.",
     "format_string": "Pass user input as an argument of a fixed format (`printf(\"%s\", value)`), never as the format itself.",

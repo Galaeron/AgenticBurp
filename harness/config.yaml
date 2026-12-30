@@ -1754,6 +1754,13 @@ validators:
   # at least). The same limits. Off by default.
   repeated_parameters:
     enabled: false
+  # One request that two parsers read differently (CWE-436): a JSON field twice, two Content-Type headers over a body of both kinds, a
+  # path that climbs from the caller's own object to another one. Only objects of another identity of the run. GETs (32 requests at most
+  # for an input), and a POST search the capture shows, which also needs allow_mutating_replay and
+  # mutating_ceiling_by_check.parser_disagreement: 20 (all 20 are needed). 20 inputs a run. Off by default.
+  parser_disagreement:
+    enabled: false
+    timeout: 10.0
   # OAuth and OpenID Connect. The first three lines are the old check (one captured request, one changed
   # redirect_uri). complete_flows finishes the flows of the clients the captures show, with accounts the run
   # owns (a declared login or a stored session at the authorization server), and tries what the right client

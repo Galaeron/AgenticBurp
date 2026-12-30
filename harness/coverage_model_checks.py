@@ -466,6 +466,12 @@ def _is_denied_get(endpoint: dict) -> tuple[bool, str]:
         return True, "a role is denied (401/403) a read, so another spelling can be tested"
     return False, "no role is denied (401/403) this read"
 
+def _read_twice(endpoint: dict) -> tuple[bool, str]:
+    """A body, or an object id in the path."""
+    body = _accepts_body(endpoint)
+    return body if body[0] else _is_object_scoped(endpoint)
+
+
 def _is_graphql(endpoint: dict) -> tuple[bool, str]:
     if GRAPHQL_PATH.search(endpoint.get("path") or ""):
         return True, "GraphQL-named path"

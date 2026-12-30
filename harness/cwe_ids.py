@@ -188,6 +188,7 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "padding_oracle": CweRef(649, "Reliance on Obfuscation or Encryption of Security-Relevant Inputs without Integrity Checking", _A02),
     "pseudo_header_bypass": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
                                    "('HTTP Request/Response Smuggling')", _A01),
+    "parser_disagreement": CweRef(436, "Interpretation Conflict", _A01),
     "weak_cipher": CweRef(327, "Use of a Broken or Risky Cryptographic Algorithm", _A02),
     "upload_race": CweRef(367, "Time-of-check Time-of-use (TOCTOU) Race Condition", _A04),
     # type_confusion_validator, repeated_parameters_validator.

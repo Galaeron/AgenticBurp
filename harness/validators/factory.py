@@ -413,6 +413,8 @@ SPECS: dict[str, _Spec] = {
                        lambda s, f: {"allowed_hosts": f.allowed_hosts}),
     "repeated_parameters": (".repeated_parameters_validator:RepeatedParametersValidator",
                             lambda s, f: {"allowed_hosts": f.allowed_hosts}),
+    "parser_disagreement": (".parser_disagreement_validator:ParserDisagreementValidator",
+                            lambda s, f: {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0)}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
@@ -457,7 +459,7 @@ _DEFAULT_OFF = frozenset({
     "client_injection",
     "code_eval", "argument_option", "page_directives",
     "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",
-    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "pseudo_headers", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
+    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "pseudo_headers", "parser_disagreement", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
 
 
 def validator_class(name: str):

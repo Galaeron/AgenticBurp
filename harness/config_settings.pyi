@@ -823,6 +823,11 @@ class ValidatorsPageDirectivesSettings(BaseModel):
     max_inputs: int
 
 
+class ValidatorsParserDisagreementSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+
+
 class ValidatorsPasswordChecksSettings(BaseModel):
     enabled: bool
     max_tries_per_account: int
@@ -956,6 +961,7 @@ class ValidatorsSettings(BaseModel):
     browser_storage: ValidatorsBrowserStorageSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
+    parser_disagreement: ValidatorsParserDisagreementSettings
     oauth: ValidatorsOauthSettings
     session_identity: ValidatorsSessionIdentitySettings
     password_checks: ValidatorsPasswordChecksSettings
@@ -1529,6 +1535,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['browser_sto
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['parser_disagreement']) -> ValidatorsParserDisagreementSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
 @overload

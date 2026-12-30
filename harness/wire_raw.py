@@ -222,11 +222,11 @@ class _Send:
     pseudo: "Pseudo | None" = None
 
     def shown(self) -> dict[str, str]:
-        """The headers for the evidence."""
+        """The headers for the evidence; a name that went out twice shows both values."""
         own: dict[str, str] = {}
-        for k, v in self.pseudo.written(self.request.url) if self.pseudo else []:
+        for k, v in [*self.headers, *(self.pseudo.written(self.request.url) if self.pseudo else [])]:
             own[k] = f"{own[k]} | {v}" if k in own else v
-        return {**dict(self.headers), **own}
+        return own
 
     def artifact(self, outcome: str, **kw):
         return self.transport._artifact(self.request.url, outcome, self.session_ref,

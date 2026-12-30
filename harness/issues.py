@@ -602,6 +602,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "request_capture": ("request_capture",),
     "padding_oracle": ("padding_oracle",),
     "weak_cipher": ("weak_cipher",), "pseudo_headers": ("pseudo_header_bypass",),
+    "parser_disagreement": ("parser_disagreement",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1119,6 +1120,7 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "ignored_length_smuggling": "Every server must read the length of a request, also where it expects no body.",
     "request_capture": "One client's request must never become part of another one's.",
     "padding_oracle": "An encrypted value must pass a check of its signature before it is decrypted.",
+    "parser_disagreement": "The value that was checked must be the value that is used: one parser, or a request that can be read in one way only.",
     "pseudo_header_bypass": "Access must be decided on the address the application uses, and HTTP/2 pseudo-headers that disagree refused.",
     "weak_cipher": "A value must be made with authenticated encryption and a new nonce, or with a keyed hash.",
     "upload_race": "An uploaded file must be judged before it lies where it is served.",

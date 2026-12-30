@@ -160,6 +160,7 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
 INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-CRYPTO-01": ("weak_cipher", "weak_cipher"),
     "AV-H2-PSEUDO-01": ("pseudo_header_bypass", "pseudo_headers"),
+    "AV-PARSER-01": ("parser_disagreement", "parser_disagreement"),
     "AV-EXPOSURE-01": ("info_disclosure", "content_exposure"),
     "AV-EXPOSURE-02": ("info_disclosure", "listing_exposure"),
     "AV-EXPOSURE-03": ("info_disclosure", "metrics_exposure"),
@@ -488,7 +489,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 146)
+        self.assertEqual(rep["totals"]["requirements"], 147)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

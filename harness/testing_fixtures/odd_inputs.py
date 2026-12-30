@@ -80,6 +80,7 @@ class App(LoopbackApp):
     def __init__(self, page: Page) -> None:
         def handle(method: str, path: str, headers: dict[str, str], body: str) -> tuple[int, dict[str, str], str]:
             return written(page(asked(method, path, headers, body)))
+        setattr(handle, "repeated_headers", True)
         super().__init__(handle)
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
 

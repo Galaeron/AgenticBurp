@@ -161,7 +161,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
             "stored_credential", "credential_kept_after_logout", "cached_account_page",
             "script_policy_gap", "service_worker_script"),
     "xxe": ("xxe",),
-    "idor": ("idor", "bfla", "pseudo_header_bypass", "access_control_bypass", "privilege_escalation", "header_identity_trust",
+    "idor": ("idor", "bfla", "pseudo_header_bypass", "parser_disagreement", "access_control_bypass", "privilege_escalation", "header_identity_trust",
              "forged_authorship", "cross_identity_write"),
     "csrf": ("csrf",),
     "oauth": ("oauth", "saml_signature_bypass", "account_identity_confusion",

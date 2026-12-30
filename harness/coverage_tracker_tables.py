@@ -341,7 +341,7 @@ _LEG_CONFIRMATIONS = {
     # P14. AV-MAIL-HEADER-01 and WSTG-INJT-21 write: readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check: {mail_header: 9, export_formula: 20}. WSTG-INJT-10 and -13 are reads, plus captured
     # writes only when the write gates admit them.
-    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "pseudo_headers",
+    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "pseudo_headers", "parser_disagreement",
     # validators.upload_depth (P27): each uploads and removes, so it needs the write gate and its own ceiling entry.
     "upload_two_kinds",
     "upload_photo",

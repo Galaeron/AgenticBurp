@@ -27,23 +27,28 @@ async def _no_wait(*_a, **_kw):
 
 class DriveCase(unittest.TestCase):
     LEG = ""
+    PACE: dict = {"seconds_between_requests": 0.0}
 
     def drive(self, path, answer, on, *, body="", leg_config=None, front=None):
         """(the confirmed classes, the requests that came), for a site that answers with `answer(method, path, headers, body)`."""
         front = dict(front or {})
+        steps = front.pop("steps", 4)
         http2, roles, status = front.pop("http2", False), front.pop("roles", [RoleSession("anonymous", {})]), front.pop("status", 200)
-        pair = TwoServers(answer=answer, **front)
-        self.addCleanup(pair.close)
         config = caller._config()
         config.setdefault("ollama", {}).update(transient_retries=0)     # no model answers here
+        owners = front.pop("owners", None)
         if http2:
             config.setdefault("transport", {})["http2"] = True
+        pair = TwoServers(answer=answer, **front)
+        self.addCleanup(pair.close)
+        if owners:
+            config["authz"] = {**config.get("authz", {}), "owners": {urlsplit(pair.base).netloc: owners}}
         validators = config["validators"]
         for name in SPECS:
             if name != self.LEG:
                 validators.setdefault(name, {})["enabled"] = False
         if on is not None:
-            validators[self.LEG] = {**validators.get(self.LEG, {}), "seconds_between_requests": 0.0, **(leg_config or {}), "enabled": on}
+            validators[self.LEG] = {**validators.get(self.LEG, {}), **self.PACE, **(leg_config or {}), "enabled": on}
         seed = HttpExchange(url=pair.base + path, method="GET", request_headers=roles[0].headers, response_status=status, response_body=body)
 
         async def go():
@@ -53,7 +58,7 @@ class DriveCase(unittest.TestCase):
                 "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
             async with RunContext.create(allowed_hosts=["127.0.0.1"], config=config,
                                          gate_config=per_run_gate_config(config, orch.validator_registry)) as run:
-                return await orch.investigate_engagement(pair.base, roles, max_nodes=0, step_budget=4,
+                return await orch.investigate_engagement(pair.base, roles, max_nodes=0, step_budget=steps,
                                                          max_chain_rounds=0, discovery_max_pages=2, discovery_max_probes=5,
                                                          run_context=run, seed_exchanges=[seed])
         with caller.chain_patch("shape_precondition_legs", return_value=[]), \
@@ -136,6 +141,38 @@ class PseudoHeadersDriveTests(DriveCase):
 
     def test_off_the_same_requests_go_out(self):
         self.off_is_unchanged(self.PATH, self.site, front=self.front(-1))
+
+
+class ParserDisagreementDriveTests(DriveCase):
+    LEG = "parser_disagreement"
+    PACE: dict = {}
+    PATH = "/orders/41"
+    ORDERS = {"41": '{"id": 41, "customer": "kim", "total": 12, "town": "Leeds"}', "42": '{"id": 42, "customer": "ann", "total": 99, "town": "York"}'}
+
+    def front(self):
+        return {"roles": [RoleSession("user", {"Cookie": "s=kim"}, name="kim"), RoleSession("user", {"Cookie": "s=ann"}, name="ann")],
+                "owners": [{"path": "/orders/41", "owner": "kim"}, {"path": "/orders/42", "owner": "ann"}]}
+
+    def site(self, flawed):
+        def answer(method, path, headers, body):
+            if not path.startswith("/orders/4"):
+                return None
+            named, used = path.split("/")[2][:2], re.sub(r"%2f", "/", path).rsplit("/", 1)[-1]
+            who = {k.lower(): v for k, v in headers}.get("cookie")
+            allowed = {"s=kim": "41", "s=ann": "42"}.get(who)
+            if allowed != (named if flawed else used):
+                return 403, '{"error": "forbidden"}'
+            return (200, self.ORDERS[used]) if used in self.ORDERS else (404, '{"error": "none"}')
+        return answer
+
+    def test_on_a_finding_and_none_for_the_look_alike(self):
+        self.assertEqual(self.drive(self.PATH, self.site(True), True, body=self.ORDERS["41"], front=self.front())[0], {"parser_disagreement"})
+        found, sent = self.drive(self.PATH, self.site(False), True, body=self.ORDERS["41"], front=self.front())
+        self.assertEqual(found, set())
+        self.assertTrue(any("..%2f" in path for _, path in sent), sent)
+
+    def test_off_the_same_requests_go_out(self):
+        self.off_is_unchanged(self.PATH, self.site(True), body=self.ORDERS["41"], front=self.front())
 
 
 if __name__ == "__main__":
