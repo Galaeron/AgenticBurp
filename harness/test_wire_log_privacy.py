@@ -86,6 +86,12 @@ class WireLogTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             logging.getLogger("httpcore.http11").debug(*("%s and %s", "one"))      # must not raise
 
+    def test_the_filter_keeps_a_message_that_does_not_format_without_its_arguments(self):
+        record = logging.LogRecord("harness.any", logging.INFO, __file__, 1, "%s and %s", ("only-one-value",), None)
+        self.assertTrue(security.PrivacyLogFilter().filter(record))
+        self.assertIn("%s and %s [arguments withheld", record.getMessage())
+        self.assertNotIn("only-one-value", record.getMessage())
+
 
 if __name__ == "__main__":
     unittest.main()

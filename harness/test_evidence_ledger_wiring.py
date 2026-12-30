@@ -115,6 +115,10 @@ class EvidenceLedgerWiringTests(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.mkdtemp()
         self._orig_db = store._DB_PATH
         store._DB_PATH = Path(self._tmp) / "ledger_wiring_t.db"
+        # Counted for the whole process: another module's failed write is not this one's.
+        failures = patch.object(evidence_ledger, "_PERSISTENCE_FAILURES", 0)
+        failures.start()
+        self.addCleanup(failures.stop)
 
     def tearDown(self):
         store._DB_PATH = self._orig_db
@@ -316,6 +320,10 @@ class EvidenceBlobProducerWiringTests(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.mkdtemp()
         self._orig_db = store._DB_PATH
         store._DB_PATH = Path(self._tmp) / "blob_wiring_t.db"
+        # Counted for the whole process: another module's failed write is not this one's.
+        failures = patch.object(evidence_ledger, "_PERSISTENCE_FAILURES", 0)
+        failures.start()
+        self.addCleanup(failures.stop)
 
     def tearDown(self):
         store._DB_PATH = self._orig_db

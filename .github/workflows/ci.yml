@@ -49,7 +49,8 @@ jobs:
   unit:
     name: Unit suite, part ${{ matrix.part }}
     runs-on: windows-latest
-    timeout-minutes: 90   # each part has a machine of its own; a normal one takes 30 to 45
+    # Each part has a machine of its own. Side by side it takes 45 to 80 minutes; nightly, in one process, longer.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || 110 }}
     strategy:
       fail-fast: false      # one red part must not hide what the others find
       matrix:
