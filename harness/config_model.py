@@ -146,6 +146,9 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.execution_proof.repeats": Annotated[StrictInt, Field(ge=3, le=8)],
     "validators.execution_proof.wait_seconds": Annotated[StrictInt | StrictFloat, Field(ge=1, le=30)],
     # A tool in a container: its requests and its seconds (never under 30: it must start and report).
+    "outside_names.max_names": _PositiveInt,
+    "outside_names.max_requests": _PositiveInt,
+    "outside_names.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
     "outside_tools.max_leads": _PositiveInt,
     **{f"outside_tools.{tool}.max_requests": _PositiveInt for tool in _OUTSIDE_TOOLS},
     **{f"outside_tools.{tool}.max_seconds": Annotated[StrictInt, Field(ge=30, le=21600)] for tool in _OUTSIDE_TOOLS},

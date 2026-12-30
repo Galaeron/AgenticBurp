@@ -2259,6 +2259,22 @@ outside_tools:
     enabled: false
     report_file: ""
 
+# P34. OFF. What public services already show about the target's names (harness/outside_names.py).
+# They learn who is tested: each needs its switch here and its name in
+# engagement_terms.outside_services, and privacy.external_lookups. Names found are listed with
+# their scope and never contacted.
+outside_names:
+  enabled: false
+  certificate_logs: false        # crt.sh
+  web_archive: false             # web.archive.org
+  github_search: false           # public repositories that mention the domain
+  breaches: false                # haveibeenpwned.com: breaches of the domain's own service, names only
+  dns: false                     # where each name points; finds names whose hosted target is gone
+  firewall: false                # which firewall stands in front: the captures and one GET; asks no outsider
+  max_names: 200
+  max_requests: 20               # questions to outsiders, all services together (not the DNS ones)
+  pause_seconds: 1
+
 # Ownership declarations are opt-in and belong in config.local.yaml:
 # authz:
 #   owners:

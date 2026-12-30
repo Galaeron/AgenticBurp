@@ -393,6 +393,15 @@ when `engagement_terms.key_issuers` names its issuer (`github`, `gitlab`, `slack
 key it is, and once an issuer the same read with a made-up key. The owner of the key can see that read in the issuer's log.
 Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
 
+**Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and
+`privacy.external_lookups`) asks public services what they show about the target. They learn who is tested, so each needs its
+switch and its name in `engagement_terms.outside_services`: `certificate_logs` (crt.sh), `web_archive`, `github_search`
+(names of public repositories), `breaches` (names and dates of breaches of the target's own service), `dns` (your resolver).
+Asked is the target's host and the base of a wildcard in the scope; a parent domain is never guessed. Every name found is
+listed with its scope and not contacted. A name that points to a hosted target that is gone is a lead of class
+`subdomain_takeover`; nothing is registered. `firewall: true` names the firewall in front of the target from the captures or
+one GET and asks no outsider. The report is under `crawl_loop.outside_names`.
+
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
 shops: `drupal`, `joomla`, `magento`, `moodle`, `prestashop`, `wordpress`; operations: `github_enterprise`, `gitlab`,
