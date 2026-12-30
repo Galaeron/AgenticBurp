@@ -4,14 +4,15 @@ import asyncio
 import random
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
-from harness import run_context, wire_raw
+from harness import run_context, traffic_marker, wire_raw
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.fake_run import make_run
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.two_servers import PAGE, TwoServers
-from harness.validators import request_capture_validator
+from harness.validators import random_order, request_capture_validator
 from harness.validators.desync_http2_validator import DesyncHttp2Validator
 from harness.validators.desync_leg import DesyncSettings, Reader
 from harness.validators.desync_length_validator import DesyncLengthValidator
@@ -27,10 +28,11 @@ async def _no_wait(*_a, **_kw):
     return None
 
 
-def run_for(leg, *, practice=True, ceiling=20, **gate):
+def run_for(leg, *, practice=True, ceiling=20, marker=None, **gate):
     return make_run(
         gate_config={"active_enabled": True, "allow_mutating_replay": True, "mutating_ceiling_by_check": {leg: ceiling}, **gate},
-        config={"transport": {"http2": True}, "engagement": {"practice_targets": ["127.0.0.1"] if practice else []}})
+        config={"transport": {"http2": True}, "engagement": {"practice_targets": ["127.0.0.1"] if practice else []},
+                "traffic_marker": marker or {}})
 
 
 def settings(**kw):
@@ -93,6 +95,14 @@ class TwoServerTests(DesyncCase):
                 left, used, _ = self.ctx.gate.mutating_headroom("f1", check.name)
                 self.assertEqual(used, writes)
                 self.assertEqual("double desync" in result.evidence, label == "0.CL")
+
+    def test_http2_with_the_marker_of_the_run(self):
+        # The run's own header is written X-Harness-Run; a real front server resets a stream that has a capital in a name.
+        pair = self.pair("h2_length")
+        run = run_for("desync_http2", marker={"enabled": True})
+        self.assertTrue(any(k != k.lower() for k, _ in traffic_marker.of(run).apply_pairs([])))
+        result = self.judge(DesyncHttp2Validator, pair, run=run)
+        self.assertEqual(result.status, "confirmed", result.summary)
 
     def test_look_alikes_stay_unconfirmed(self):
         for check in (DesyncHttp2Validator, DesyncLengthValidator):
@@ -197,7 +207,10 @@ class ChanceTests(unittest.TestCase):
 
             async def go(sends=sends):
                 return (await sends.try_once(trick)).hit and (await sends.holds(trick, READ_REPEATS))[0]
-            count += asyncio.run(go())
+            # Fixed orders: one in 12,870 alternates, so with the system's own this test would fail now and then.
+            orders = random.Random(f"order {seed}")
+            with mock.patch.object(random_order, "secrets", SimpleNamespace(SystemRandom=lambda orders=orders: orders)):
+                count += asyncio.run(go())
         return count
 
     def test_chance_and_turns(self):
@@ -235,6 +248,14 @@ class CaptureTests(DesyncCase):
                 self.assertIn("our next read got the answer", result.evidence.lower())
                 self.assertLessEqual(self.ctx.gate.mutating_headroom("f1", "request_capture")[1], 20)
                 self.assertTrue(all(pair.guest(n) for n in range(5)))       # the connection was put back in order
+
+    def test_without_http2_only_that_way_is_left_out(self):
+        pair = self.pair("no_http2 shows_agent", upstream="shared")
+        result = self.judge(RequestCaptureValidator, pair)
+        self.assertEqual(result.status, self.judge(RequestCaptureValidator, self.pair("shows_agent", upstream="shared")).status)
+        self.assertIn("H2.CL was left out", result.summary + result.evidence)
+        self.assertNotIn("Not tested", result.summary)
+        self.assertEqual(self.judge(DesyncHttp2Validator, pair).status, "skipped")
 
     def test_a_connection_that_stays_behind_is_named_first(self):
         pair = self.pair("ignores_length", upstream="shared")
@@ -301,6 +322,16 @@ class KeptConnectionTests(DesyncCase):
             [got] = self.send(run_for("desync_length"), WireRequest("POST", pair.base + "/cart", (("Content-Length", "1"),), b"x"), hidden=(hidden,))
             self.assertFalse(got.executed)
         self.assertEqual(pair.front.accepted, 0)
+
+    def test_a_hidden_request_counts_in_the_budget(self):
+        pair, run = self.pair("ignores_length"), run_for("desync_length")
+        url = pair.base + "/hrsa"
+        body = "GET /hrsa HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode()
+        self.send(run, WireRequest("POST", pair.base + "/cart", (("Content-Length", str(len(body))),), body), hidden=(WireRequest("GET", url),))
+        self.assertEqual(run.budget.used, 2)
+        # One that is not in the body is asked about only.
+        self.send(run, WireRequest("POST", pair.base + "/cart", (("Content-Length", "1"),), b"x"), hidden=(WireRequest("GET", url),))
+        self.assertEqual(run.budget.used, 3)
 
     def test_a_refused_request_is_no_write_and_the_ceiling_holds(self):
         pair, run = self.pair(), run_for("desync_length", ceiling=2)

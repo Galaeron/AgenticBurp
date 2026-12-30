@@ -12,8 +12,7 @@ from harness import wire_raw
 from harness.models import Finding, HttpExchange
 from harness.run_context_scope import ScopePolicy
 from .base import ValidationResult
-from .desync_leg import Desync, DesyncLeg, Trick, hidden_get, post
-from .probe_leg import Stopped
+from .desync_leg import Desync, DesyncLeg, NotHttp2, Trick, hidden_get, post
 from .random_order import READ_REPEATS
 
 _LENGTH = "The front server passed on a content-length of 0 with a body."
@@ -58,10 +57,8 @@ class DesyncHttp2Validator(DesyncLeg):
         sends = Desync(self, finding, exchange, http2=True)
         try:
             await sends.learn()
-        except Stopped as stopped:
-            if "h2" in stopped.reason:
-                return self._skip("the target does not speak HTTP/2")
-            raise
+        except NotHttp2:
+            return self._skip("the target does not speak HTTP/2")
         silent = []
         for trick in tricks(sends.url):
             first = await sends.try_once(trick)

@@ -266,8 +266,8 @@ def _admit(send: _Send) -> None:
     send.headers = marker.apply_pairs(headers)
 
 
-async def _reserve(ctx: "RunContext", sends: list[_Send]) -> None:
-    """Step 5: pace each request on its origin, then reserve the budget for all."""
+async def _reserve(ctx: "RunContext", sends: list[_Send], carried: int = 0) -> None:
+    """Step 5: pace each request on its origin, then reserve the budget for all, and for the `carried` ones hidden in their bodies."""
     for send in sends:
         if getattr(ctx.budget, "remaining", None) != 0 and not global_throttle.pacing_exempt(ctx):
             await global_throttle.acquire_origin(ScopePolicy.origin_of(send.request.url),
@@ -285,12 +285,12 @@ async def _reserve(ctx: "RunContext", sends: list[_Send]) -> None:
             if refused is not None:
                 admission.give_back(i)
                 raise _Refused(refused.outcome, refused.reason, "not_admitted")
-    ok = (ctx.budget.reserve(n, label=label) if hasattr(ctx.budget, "by_label")
-          else ctx.budget.reserve(n))
+    ok = (ctx.budget.reserve(n + carried, label=label) if hasattr(ctx.budget, "by_label")
+          else ctx.budget.reserve(n + carried))
     if not ok:
         if admission is not None:
             admission.give_back(n)
-        raise _Refused("budget_exhausted", f"request budget cannot cover {n} request(s)")
+        raise _Refused("budget_exhausted", f"request budget cannot cover {n + carried} request(s)")
 
 
 def _record(send: _Send, outcome: ExecutionOutcome) -> ExecutionOutcome:
@@ -556,12 +556,17 @@ def _admit_hidden(send: _Send, hidden: tuple[WireRequest, ...]) -> None:
             raise _Refused("blocked", decision.reason)
 
 
+def _request_line(req: WireRequest) -> bytes:
+    parts = urlsplit(req.url)
+    return f"{req.method.upper()} {parts.path or '/'}{'?' + parts.query if parts.query else ''} HTTP/1.1".encode("latin-1", "replace")
+
+
 class KeptConnection:
     """One connection that carries requests one after the other, each answered before the next.
 
     Every `send` passes the policy steps of this module; the first one opens the connection, once it
-    is admitted. With `http2` the header names and values go out as given, framing headers and line
-    breaks included. `screen` sees each answer before anything is written down about it and returns
+    is admitted. With `http2` the header values go out as given, framing headers and line breaks
+    included, and the names in lower case, as HTTP/2 requires. `screen` sees each answer before anything is written down about it and returns
     what may be kept. The caller closes the connection (`async with`)."""
 
     def __init__(self, ctx: "RunContext", *, capability: str, case_ref: str = "", session_ref: str | None = None,
@@ -585,7 +590,8 @@ class KeptConnection:
     async def send(self, request: WireRequest, *, hidden: tuple[WireRequest, ...] = (),
                    held: bytes = b"", hold: float = 0.0) -> WireResult:
         """One request and its answer. `held`: the end of the body, written only after the answer came or
-        `hold` seconds passed; `dispatch["early"]` says whether the answer came before it."""
+        `hold` seconds passed; `dispatch["early"]` says whether the answer came before it. `hidden`: requests that must be
+        allowed before this one goes out; each that is in its body counts in the budget."""
         async with origin_quiet.together(self.ctx, request.url):
             return await self._send(request, hidden, held, hold)
 
@@ -606,9 +612,12 @@ class KeptConnection:
             if self._writer is None:
                 await self._connect(request.url)
                 self.origin = origin
-            await _reserve(self.ctx, [send])
+            await _reserve(self.ctx, [send], sum(_request_line(h) in request.body for h in hidden))
         except _Refused as r:
-            return _refuse_all([send], r)
+            refused = _refuse_all([send], r)
+            if r.artifact_outcome == MODE_NOT_H2:
+                self.usable, refused.mode = False, MODE_NOT_H2
+            return refused
         except DestinationBlocked as e:
             return _refuse_all([send], _Refused("blocked", str(e), "destination_blocked"))
         except Exception as e:  # boundary: resolve or connect failure, nothing sent
@@ -646,9 +655,13 @@ class KeptConnection:
         self._h2 = h2.connection.H2Connection(h2.config.H2Configuration(
             client_side=True, header_encoding="latin-1", validate_outbound_headers=False, normalize_outbound_headers=False))
         self._h2.initiate_connection()
-        self._writer.write(self._h2.data_to_send())
-        await self._writer.drain()
-        if not await _h2_settle(self._reader, self._writer, self._h2, min(self.timeout, 5.0)):
+        try:
+            self._writer.write(self._h2.data_to_send())
+            await self._writer.drain()
+            spoken = await _h2_settle(self._reader, self._writer, self._h2, min(self.timeout, 5.0))
+        except (OSError, asyncio.TimeoutError):     # it hung up on the preface, or waits for a request it can read
+            spoken = False
+        if not spoken:
             raise _Refused("error", "target did not answer the h2 preface", MODE_NOT_H2)
 
     async def _ask_h1(self, raw: bytes, method: str, held: bytes, hold: float) -> tuple[WireResponse, bool]:
@@ -679,7 +692,7 @@ class KeptConnection:
         sid = conn.get_next_available_stream_id()
         if len(req.body) > _H2_MAX_BODY:
             raise ValueError("a body larger than the initial h2 window")
-        conn.send_headers(sid, [(k.encode("latin-1"), v.encode("latin-1")) for k, v in [*own, *send.headers]],
+        conn.send_headers(sid, [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in [*own, *send.headers]],
                           end_stream=not req.body)
         if req.body:
             conn.send_data(sid, req.body, end_stream=True)

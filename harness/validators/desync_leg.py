@@ -52,6 +52,10 @@ class Shared(Stopped):
     """The connection behind the front server is not ours alone."""
 
 
+class NotHttp2(Stopped):
+    """The target does not speak HTTP/2; nothing was sent."""
+
+
 @dataclass(frozen=True)
 class DesyncSettings(Settings):
     """The numbers of validators.http_request_smuggling for these checks."""
@@ -198,7 +202,8 @@ class Desync:
         got = await at.send(request, hidden=hidden, held=held, hold=hold)      # `at` holds the finding it counts for
         if not got.executed:
             from harness import guardrails
-            raise Stopped(f"a request was not sent ({got.error})", guardrails.from_outcome(got.outcomes[0]))
+            kind = NotHttp2 if got.mode == wire_raw.MODE_NOT_H2 else Stopped
+            raise kind(f"a request was not sent ({got.error})", guardrails.from_outcome(got.outcomes[0]))
         self.sent += 1
         self.writes += request.method != "GET"
         if got.response is not None and got.response.status in (429, 503):
@@ -380,5 +385,5 @@ class DesyncLeg(IdentityLeg):
                          controls=tuple(artifact_id_of(c.outcomes[0]) for c in controls))
 
 
-__all__ = ["Desync", "DesyncLeg", "DesyncSettings", "CLOSE", "FORM", "Foreign", "Reader", "Round", "SECTION", "Shared", "Trick", "address",
+__all__ = ["Desync", "DesyncLeg", "DesyncSettings", "CLOSE", "FORM", "Foreign", "NotHttp2", "Reader", "Round", "SECTION", "Shared", "Trick", "address",
            "alike", "hidden_get", "post", "random_name", "status_only"]

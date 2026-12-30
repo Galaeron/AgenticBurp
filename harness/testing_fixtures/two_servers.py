@@ -8,6 +8,7 @@ about where a request ends. Without a switch they agree. For the checks of valid
   blind_length                      the front does not see "Content-Length : n", the server behind does
   ignores_length                    the server behind takes every POST for one without a body
   early                             the server behind answers a POST before it reads the body (no flaw by itself)
+  no_http2                          the front speaks HTTP/1.1 only and answers the HTTP/2 preface with 400 (no flaw)
   counts                            the server behind says how many requests a connection still takes
 `upstream`: "own" (one connection behind for each client connection), "shared" (one for all) or "fresh" (one a request).
 `guest(n)` is another client: it reads /guest/<n> and says whether it got its own page.
@@ -99,6 +100,9 @@ class _Front(_Server):
         conn.settimeout(5)
         reader = _Reader(conn)
         reader._fill()
+        if "no_http2" in self.pair.flaws and reader.buf.startswith(b"PRI * HTTP/2"):
+            conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
         mine = self.pair.shared if self.pair.upstream == "shared" else _Upstream(self.pair.back.port)
         try:
             (self._h2 if reader.buf.startswith(b"PRI * HTTP/2") else self._h1)(conn, reader, mine)
@@ -172,6 +176,8 @@ class _Front(_Server):
     def _rewritten(self, head: list[tuple[str, str]], body: bytes) -> bytes | None:
         flaws, own = self.pair.flaws, dict(head)
         fields = [(k, v) for k, v in head if not k.startswith(":")]
+        if any(k != k.lower() for k, _ in fields):
+            return None         # RFC 9113 8.2: malformed, and real front servers reset the stream
         if any("\r" in v or "\n" in v for _, v in fields) and "h2_break" not in flaws:
             return None
         if "transfer-encoding" in own and "h2_chunked" not in flaws:

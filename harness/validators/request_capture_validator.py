@@ -25,7 +25,7 @@ from harness.models import Finding, HttpExchange
 from harness.wire_raw import WireRequest, WireResponse
 from harness.run_context_scope import ScopePolicy
 from .base import ValidationResult, artifact_id_of
-from .desync_leg import Desync, DesyncLeg, Foreign, address, hidden_get, post, random_name, status_only
+from .desync_leg import Desync, DesyncLeg, Foreign, NotHttp2, address, hidden_get, post, random_name, status_only
 from .probe_leg import Stopped
 from .random_order import follows
 
@@ -96,14 +96,19 @@ class RequestCaptureValidator(DesyncLeg):
         marks = Marks(plain)
         shows = await self._shown_header(plain, marks)
         found: list[str] = []
+        left_out = ""
         for way in WAYS:
-            if way.http2 and not wire_raw.h2_candidate(self.run_context, plain.url):
-                continue
             sends = plain if not way.http2 else self._over_http2(finding, exchange, plain)
-            proof = (await self._proves(lambda real: self._capture(sends, marks, way, shows, real))) if shows else None
-            queue = None
-            if proof is not None or not shows:
-                queue = await self._proves(lambda real: self._queue(sends, marks, way, real))
+            before = sends.sent
+            try:
+                if way.http2 and not wire_raw.h2_candidate(self.run_context, plain.url):
+                    raise NotHttp2("HTTP/2 is off for this address")
+                proof, queue = await self._either(sends, marks, way, shows)
+            except NotHttp2:
+                if sends.sent > before:     # it did speak it a moment ago
+                    raise
+                left_out = f"; {way.label} was left out, as HTTP/2 is not spoken here"
+                continue
             if proof is not None:
                 found.append(f"the request line of another connection of ours was shown to us on a page that shows its {shows} header")
             if queue is not None:
@@ -111,7 +116,15 @@ class RequestCaptureValidator(DesyncLeg):
             if found:
                 return self._told(sends, way, found, proof or queue)
         return self._nothing("no request on one connection of ours reached into another one"
-                             + ("" if shows else " (only the order of the answers was tried: the page shows none of its request headers)"))
+                             + ("" if shows else " (only the order of the answers was tried: the page shows none of its request headers)") + left_out)
+
+    async def _either(self, sends: Desync, marks: Marks, way: Way, shows: str) -> tuple[Any, Any]:
+        """The first attack of the capture and of the queue, None for one that is not proven."""
+        proof = (await self._proves(lambda real: self._capture(sends, marks, way, shows, real))) if shows else None
+        queue = None
+        if proof is not None or not shows:
+            queue = await self._proves(lambda real: self._queue(sends, marks, way, real))
+        return proof, queue
 
     def _over_http2(self, finding: Finding, exchange: HttpExchange, plain: Desync) -> Desync:
         sends = Desync(self, finding, exchange, http2=True)
