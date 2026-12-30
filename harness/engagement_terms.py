@@ -30,6 +30,10 @@ none, and every key defaults to "no constraint") holds:
                         else. sqlmap, ffuf, the unsafe agent's shell and writes of the
                         harness's browser are kept from these addresses; to_mapping holds
                         the addresses alone (listed_logins), and no name is passed on.
+  key_issuers           the issuers validators.leaked_key may ask whether a found key works
+                        (KEY_ISSUERS); empty: none is asked.
+  outside_services      the services outside_names may ask about the target's names
+                        (OUTSIDE_SERVICES), which then know who is tested; empty: none.
   target / operator     who agreed to what; recorded, not enforced here.
 
 The terms are parsed strictly (`from_section` raises TermsError naming each problem;
@@ -64,8 +68,13 @@ log = logging.getLogger("harness.engagement_terms")
 # The phases, in order. A send is "scanning" when it is read-only and
 # "exploitation" when it mutates; a tool declares its own phase.
 PHASES: tuple[str, ...] = ("recon", "scanning", "exploitation")
-# External tool categories tool_runner launches (ffuf_runner, validators/sqlmap).
-TOOL_CATEGORIES: frozenset[str] = frozenset({"content_discovery", "sql_injection"})
+# External tool categories tool_runner launches (ffuf_runner, validators/sqlmap, outside_tools).
+TOOL_CATEGORIES: frozenset[str] = frozenset({"content_discovery", "sql_injection",
+                                             "vulnerability_scan", "tls_scan", "xss_scan",
+                                             "command_injection_scan"})
+
+KEY_ISSUERS: frozenset[str] = frozenset({"github", "gitlab", "slack", "stripe", "aws"})
+OUTSIDE_SERVICES: frozenset[str] = frozenset({"certificate_logs", "dns", "web_archive", "github_search", "breaches"})
 
 _OFFSET = re.compile(r"([+-])(\d{2}):(\d{2})\Z")
 _HOURS = re.compile(r"(\d{2}):(\d{2})-(\d{2}):(\d{2})\Z")
@@ -240,6 +249,10 @@ class EngagementTerms:
     # Inside addresses of the target's own network that validators.ssrf.internal_services may ask for (reach_addresses.py).
     internal_addresses: tuple[str, ...] = ()
 
+    # Outsiders that may be asked: about a found key, about the target's names. They constrain no send.
+    key_issuers: tuple[str, ...] = ()
+    outside_services: tuple[str, ...] = ()
+
     @property
     def active(self) -> bool:
         """True when any term constrains what the harness may do."""
@@ -255,7 +268,8 @@ class EngagementTerms:
         problems: list[str] = []
         known = {"start", "end", "daily_hours", "timezone", "excluded_hosts",
                  "forbidden_tool_categories", "max_phase", "target", "operator",
-                 "one_session_per_account", "password_accounts", "listed_logins", "internal_addresses"}
+                 "one_session_per_account", "password_accounts", "listed_logins", "internal_addresses",
+                 "key_issuers", "outside_services"}
         for key in sorted(set(values) - known):
             problems.append(f"engagement_terms.{key}: unknown key")
         tz = _timezone(values.get("timezone"), problems)
@@ -274,6 +288,11 @@ class EngagementTerms:
             if not _INTERNAL_ADDRESS.match(entry):
                 problems.append(f"engagement_terms.internal_addresses entry {entry!r} is not one host name or IPv4 address "
                                 "(no port, wildcard or network)")
+        outsiders = {}
+        for name, known_names in (("key_issuers", KEY_ISSUERS), ("outside_services", OUTSIDE_SERVICES)):
+            outsiders[name] = _str_list(name, values.get(name), problems)
+            problems.extend(f"engagement_terms.{name} entry {entry!r} is not one of {sorted(known_names)}"
+                            for entry in outsiders[name] if entry not in known_names)
         forbidden = _str_list("forbidden_tool_categories",
                               values.get("forbidden_tool_categories"), problems)
         for category in forbidden:
@@ -298,7 +317,7 @@ class EngagementTerms:
                    excluded_hosts=excluded, forbidden_tool_categories=frozenset(forbidden),
                    max_phase=max_phase, target=target, operator=operator,
                    one_session_per_account=one_session, password_accounts=accounts, listed_logins=logins,
-                   internal_addresses=internal)
+                   internal_addresses=internal, **outsiders)
 
     @classmethod
     def from_section(cls, section: Any) -> "EngagementTerms":

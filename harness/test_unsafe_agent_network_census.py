@@ -53,15 +53,21 @@ CHANNELS = {
     ("tool_runner.py", "run"): SHELL,
     ("unsafe_agent/shell.py", "launch_in_sandbox"): SHELL,
     ("validators/sqlmap.py", "SqlmapValidator._request_step_run"): SHELL,
+    # The harness's own stage, never the agent's: the tool runs behind the egress proxy, its sends are the run's.
+    ("outside_tools/launch.py", "_one_target"): BEHIND,
+    # Takes the socket admitted_socket.open_socket gave it.
+    ("tool_tunnel.py", "ToolTunnel._handle"): ADMITTED,
     **{(module, name): NO_TARGET for module, names in {
         "anthropic_provider.py": ["AnthropicProvider.chat_json"],
         "openai_provider.py": ["OpenAiProvider.chat_json"],
         "ollama_client.py": ["OllamaClient._probe_context_windows", "OllamaClient._probe_openai_window",
                              "OllamaClient._probe_show_window", "OllamaClient._send_once",
                              "OllamaClient.list_models", "OllamaClient.health_check"],
+        "outside_lookup.py": ["read"],              # a key's issuer, a public index; named in the terms
         "github_advisories.py": ["GitHubAdvisoryClient._lookup_network"],
         "mail_sink.py": ["Catcher.open"],           # the operator's mail catcher, read only
         "kev_check.py": ["KevClient._ensure_loaded"],
+        "web_search.py": ["WebSearch.ask"],         # the operator's search service, one masked question
         "package_registry_checks.py": ["PackageRegistryClient._check_npm",
                                        "PackageRegistryClient._check_pypi"],
         "leg_self_test.py": ["_reset", "_fixture_up"],              # its own loopback fixture

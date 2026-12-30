@@ -11,6 +11,27 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Outside tools, several agents, memory and application files
+
+Off as shipped, but for the last four lines. The egress proxy and agent-shell images must be rebuilt.
+
+- `outside_tools`: Nuclei, Nikto, Wapiti, testssl, Dalfox and Commix run in containers behind the egress proxy and through the run's
+  budget, scope and pace, and are asked for nothing that writes or runs a command; OpenVAS and Metasploit reports of the operator are
+  read. A report is a lead; only a check of the harness confirms, with its own severity and the tool's word beside it.
+- `validators.service_exposure`, `validators.leaked_key`: services on the host's ports that answer without a login, and keys in answers that
+  still work at the issuers `engagement_terms.key_issuers` names.
+- `outside_names`: what the services in `engagement_terms.outside_services` know of the target's names, breaches, hosted targets that are
+  gone, and the firewall in front.
+- `engagement.max_parallel_iterative`, `model_backups`: several iterative agents at once, and backup models by role.
+- `engagement.client`, `engagement.knowledge`, `engagement.steering`, `web_search`, `engagement.planted_secrets`: memory of one client,
+  a list of facts and threat-model questions for the agents, hints to a running investigation, web questions, and planted values as proof.
+- Scripts an agent writes, on practice targets, and `python -m harness.function_fuzz`: a pure function fuzzed in the sandbox.
+- `python -m harness.app_files FILE`: Electron, Android and iOS programs, contracts, firmware, network captures and binaries read offline.
+- Reports show a secret by its length and, from 20 characters on, its first four; internal addresses, host names and paths are shown as they are.
+- `soap_action` confirms where only the refused account's capture of the operation is there.
+- `verb_tamper` sees a refusal between two accounts of one role, and judges it whichever account comes first.
+- A log line whose arguments do not fit its text is written without them; it no longer ends the work it reports on.
+
 ### How requests are read, server-side fetches, messages and known platforms
 
 Every new check is off by default.

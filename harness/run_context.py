@@ -35,7 +35,7 @@ import threading
 import time
 import uuid
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -59,7 +59,7 @@ from harness import traffic_marker
 if TYPE_CHECKING:
     from harness.config_settings import TransportSettings, ValidatorsSettings
 
-from harness import adaptive_pacing, origin_quiet, transport_politeness  # noqa: E402
+from harness import adaptive_pacing, leave_out, origin_quiet, transport_politeness  # noqa: E402
 # Parts of this module live in sibling modules; every name stays importable
 # from here. The siblings never import this module: each reads a name tests patch
 # on its owner (run_context_sessions._clock, run_context_destination._target_client
@@ -455,6 +455,8 @@ class TargetTransport:
         """Offer one send's outcome to the run's change log and handoff (also
         used by wire_raw's sends). Bookkeeping only; never raises."""
         from harness import run_changes
+        if (looking := getattr(self.ctx, "planted", None)) is not None:
+            looking.look(request, outcome, capability)
         run_changes.observe_execution(self.ctx, request, outcome, capability=capability,
                                       case_ref=case_ref_of(self.ctx) or case_ref)
 
@@ -467,6 +469,12 @@ class TargetTransport:
             from harness import socket_client
             return await socket_client.send(self, request, capability=capability, session_ref=session_ref, case_ref=case_ref,
                                             allow_cancelled_cleanup=allow_cancelled_cleanup)
+        if (allow_cancelled_cleanup or request.restore_ref) and not leave_out.is_undoing():
+            with leave_out.undoing():       # what was changed is put back, also at an address left out since
+                return await self._execute(
+                    request, capability=capability, session_ref=session_ref, case_ref=case_ref,
+                    max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
+                    allow_framing_headers=allow_framing_headers)
         # The policy every send passes lives in run_context_send, shared with the
         # synchronised burst (transport_burst): admit the call, then each hop.
         call = await admit_call(self, request, capability=capability, session_ref=session_ref,
@@ -836,6 +844,12 @@ class RunContext:
     # by the server per job; None: no handoff is kept). Bookkeeping only.
     change_log: object = field(default=None, repr=False, compare=False)
     handoff: object = field(default=None, repr=False, compare=False)
+    # The operator's words (run_steering), the web questions left (web_search), the values
+    # looked for (planted_secrets); None each while its switch is off.
+    steering: Any = field(default=None, repr=False, compare=False)
+    web_search: Any = field(default=None, repr=False, compare=False)
+    planted: Any = field(default=None, repr=False, compare=False)
+    surface: Any = field(default=None, repr=False, compare=False)   # the engagement state, whose paths no web question names
     # True only for the leg self-test's own run against its disposable loopback
     # fixture: its sends skip the shared rate and per-origin pacing
     # (global_throttle.pacing_exempt). Every other run is paced.
@@ -921,6 +935,8 @@ class RunContext:
         resolved_run_id = run_id or uuid.uuid4().hex
         config_snapshot = deepcopy(config or {})
         target_policy = TargetRequestPolicy.from_config(config_snapshot)
+        if config_model.section_of(config_snapshot, "engagement").steering:
+            target_policy = replace(target_policy, left_out=leave_out.LeftOut())
         tls_policy = TLSPolicy.from_config(config_snapshot)
         config_snapshot['transport_tls_provenance'] = tls_policy.provenance()
         configured_namespace = config_model.section_of(config_snapshot, "runs").cache_namespace or ""

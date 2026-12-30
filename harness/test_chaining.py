@@ -219,6 +219,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "header_identity_trust",
         # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
         "workflow_circumvention",
+        # A service of the host, a key of another company (P37): standalone classes, no rule yet.
+        "service_exposure", "leaked_key",
         # A setting of a known platform (platform_packs): a standalone class, no rule yet.
         "platform_exposure",
         # A hosted back end read as a visitor (public_backends): a standalone class, no rule yet.

@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from harness.unsafe_agent import http_send, tools_attack, tools_recon, tools_traffic
+from harness.unsafe_agent import http_send, tools_attack, tools_recon, tools_script, tools_traffic
 
 FREE, READ, RECON_SENDS, ACTIVE_SENDS = "free", "read", "recon", "active"
 
@@ -30,6 +30,7 @@ class ToolSpec:
     help: str
     active: Callable[[dict], bool] = lambda args: False
     pool: bool = False      # only in a run with sub-agents
+    script: bool = False    # only in a run that may write scripts (unsafe_agent.scripts)
 
 
 def _not_a_plain_read(args: dict) -> bool:
@@ -118,10 +119,12 @@ _SPECS = (
              '{"seconds"?}: wait until one of your agents reports.', pool=True),
     ToolSpec("view_agents", FREE, _view_agents,
              "{}: every agent, its task, status and report.", pool=True),
+    ToolSpec("script", ACTIVE_SENDS, tools_script.run, tools_script.HELP, script=True),
 )
 SPECS: dict[str, ToolSpec] = {spec.name: spec for spec in _SPECS}
 
 
-def help_text(*, pool: bool) -> str:
+def help_text(*, pool: bool, script: bool = False) -> str:
     """The prompt lines of the tools this run has."""
-    return "\n".join(f"- {s.name} {s.help}" for s in _SPECS if pool or not s.pool)
+    return "\n".join(f"- {s.name} {s.help}" for s in _SPECS
+                     if (pool or not s.pool) and (script or not s.script))

@@ -14,6 +14,8 @@ from typing import Any
 
 from harness import engagement_terms, identity_headers, target_request_policy, tool_runner_tags
 from harness.target_request_policy import TargetRequestPolicy
+from harness import planted_secrets
+from harness.unsafe_agent import tools_script
 from harness.unsafe_agent.precondition import UnsafeAgentRefused
 
 __all__ = ["AgentResult", "UnsafeAgentRefused", "run_unsafe_agent"]
@@ -44,6 +46,8 @@ class AgentResult:
     notebook: dict = field(default_factory=dict)
     # The supervisor's reviews (supervisor.Supervisor.view); {} while it is off.
     supervisor: dict = field(default_factory=dict)
+    # The scripts the agent wrote, with their requests and what the harness decided (tools_script).
+    scripts: list[dict] = field(default_factory=list)
     # model_egress.egress_state for the run's model: cloud model, redaction on.
     model_egress: dict = field(default_factory=dict)
     # What the run's model calls cost (model_cost.RunSpend.snapshot; {} when not tracked).
@@ -58,7 +62,8 @@ class AgentResult:
                 "agents": list(self.agents), "paused": self.paused,
                 "steer": list(self.steer), "evidence": list(self.evidence),
                 "notebook": dict(self.notebook), "model_egress": dict(self.model_egress),
-                "model_cost": dict(self.model_cost), "supervisor": dict(self.supervisor)}
+                "model_cost": dict(self.model_cost), "supervisor": dict(self.supervisor),
+                **({"scripts": list(self.scripts)} if self.scripts else {})}
 
 
 def _identities_for(target: Any, run_context: Any, session_ref: str | None, lease: Any) -> Any:
@@ -159,6 +164,7 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     if run_context is None:
         owned = run_context = _owned_context(run)
     run.run_context = run_context
+    planted_secrets.arm(run.loaded.typed, run_context, target_url)
     tag = tool_runner_tags.bind_run_tag(run_context.run_id)     # a cancel ends its tools by it
     # Every tool this run starts obeys its config's terms, whoever started the process.
     policy = TargetRequestPolicy.from_config(run.loaded)
@@ -317,6 +323,7 @@ def _build_executor(run: _AgentRun, traffic: Any, notes: list[str], ctl: _Contro
         shell=_shell_for(run.loaded, run.target, run_context, notes), run_context=run_context,
         registry=ctl.registry, run_id=run_context.run_id,
         identities=_identities_for(run.target, run_context, ctl.session_ref, identity_lease))
+    executor.scripts = tools_script.of(run.loaded, executor)
     if run.supervisor is not None:
         executor.supervisor, run.supervisor.sink = run.supervisor, run.sink
         if run.supervisor.model is not run.model and hasattr(run.supervisor.model, "bind_run"):
@@ -433,7 +440,8 @@ def _result(run: _AgentRun, pause_row: dict | None, evidence: list[dict]) -> Age
         notebook=executor.notebook.to_dict(), paused=pause_row,
         steer=list(executor.steer.delivered), evidence=evidence,
         model_egress=_egress_of(run), model_cost=_cost_of(run),
-        supervisor=executor.supervisor.view(run.budgets) if executor.supervisor else {})
+        supervisor=executor.supervisor.view(run.budgets) if executor.supervisor else {},
+        scripts=executor.scripts.kept if executor.scripts else [])
 
 
 def _limits_for(limits: Any, loaded: Any, resume: Any) -> Any:

@@ -7,6 +7,7 @@ import asyncio
 import time
 import httpx
 import dataclasses
+import functools
 from dataclasses import dataclass
 from typing import NoReturn
 
@@ -170,6 +171,7 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
     # Calls sent to a cloud model, and the secrets redacted from their prompts
     # (class defaults; _redact_for_cloud counts per instance).
     model_cloud_call_count = 0
+    backups = None      # backup_models.BackupModels, when the operator listed any
     model_cloud_redacted_count = 0
 
     def __init__(self, base_url: str, timeout_seconds: float = 120.0,
@@ -1146,7 +1148,8 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
         reproducibility control; `seed=0` is honored, not dropped). `stage` is the
         E9 label the call is counted under, `breaker` the run's own (see staged()).
         """
-        parsed, _raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
+        ask = self._chat if self.backups is None else functools.partial(self.backups.ask, self)
+        parsed, _raw = await ask(model, system_prompt, user_prompt, temperature, seed=seed,
                                       stage=stage, breaker=breaker, spend=spend)
         return parsed
 
@@ -1170,7 +1173,8 @@ class OllamaClient(_ContextWindowGuard, _ClientMetrics):
 
         `seed`, when supplied, is forwarded to Ollama's options.seed.
         """
-        parsed, raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
+        ask = self._chat if self.backups is None else functools.partial(self.backups.ask, self)
+        parsed, raw = await ask(model, system_prompt, user_prompt, temperature, seed=seed,
                                       stage=stage, breaker=breaker, spend=spend)
         measurement = raw["_inference_measurement"]
         return OllamaResult(data=parsed, prompt_tokens=measurement["prompt_tokens"],

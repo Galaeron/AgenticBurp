@@ -14,6 +14,7 @@ from harness.coverage_model_catalog_isolation import ISOLATION_ROWS
 from harness.coverage_model_catalog_storage import STORAGE_ROWS
 from harness.coverage_model_catalog_desync import DESYNC_ROWS
 from harness.coverage_model_catalog_crypto import CRYPTO_ROWS
+from harness.coverage_model_catalog_host import HOST_ROWS
 from harness.coverage_model_catalog_messages import MESSAGE_ROWS
 from harness.coverage_model_catalog_reach import REACH_ROWS
 from harness.coverage_model_catalog_uploads import UPLOAD_ROWS
@@ -1026,6 +1027,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "workflow_circumvention", "workflow circumvention", "workflow_bypass",
               "workflow bypass", "circumvention of work flows", "step skipping",
           )),
+    *HOST_ROWS,
     # platform packs (P28). Internal id: CONF-02 and CONF-05 look at any application's own answers.
     Check("AV-PLATFORM-01", "Setting of a known platform that shows too much",
           Phase.ENDPOINT, "platform_exposure", _platform_only, "platform_packs",

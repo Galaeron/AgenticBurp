@@ -68,7 +68,7 @@ for the proxy image installed now (a rebuilt image needs a new proof); the targe
 http; Docker answers; `harness/agent-shell:1` and `harness/egress-proxy:1` are built.
 
 Each call runs in a fresh `harness/agent-shell:1` container (docker/agent-shell.Dockerfile:
-bash, curl, chromium) with the tool hardening flags, a read-only root, uid 1000, tmpfs
+bash, curl, chromium, python3) with the tool hardening flags, a read-only root, uid 1000, tmpfs
 `/home/runner` and `/tmp` (gone after the command: nothing persists between commands),
 nothing from the host mounted, on an internal network behind an egress proxy in
 agent-shell mode allowing the pinned host and port alone. The proxy must report that host

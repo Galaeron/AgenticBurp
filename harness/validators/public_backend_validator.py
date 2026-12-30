@@ -102,7 +102,7 @@ class Report:
     def to_dict(self) -> dict:
         return {"requests": self.requests, **({"reason": self.reason} if self.reason else {}),
                 "projects": [p.to_dict() for p in self.projects],
-                "secret_keys": [vars(s) for s in self.secrets]}
+                "secret_keys": [s.as_dict() for s in self.secrets]}
 
 
 def _made_up() -> str:

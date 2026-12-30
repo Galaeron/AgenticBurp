@@ -129,6 +129,7 @@ class DiscoveryOut(_StageOutput):
     _final_report: Any = UNSET
     _recrawl_cfg: dict = UNSET
     _worklist_kwargs: dict = UNSET
+    _knowledge: Any = UNSET     # run_knowledge.RunKnowledge, None while it is off
     _review_kwargs: dict = UNSET
     _review_stats: dict = UNSET
     _review_summary: Any = UNSET
@@ -180,6 +181,8 @@ class LegsOut(_StageOutput):
     workflow_results: list = UNSET             # discovery's, replaced by declared workflows
     platform_packs: Any = UNSET                # its report; None when it is off
     public_backends: Any = UNSET               # its report; None when it is off
+    engagement_extras: Any = UNSET             # {check: report}, and their findings; None when all are off
+    outside_tools: Any = UNSET                 # the tools' reports; None when they are off
     _all_captured: list = UNSET
     _as_finding: Callable = UNSET
     _bind_stored: Callable = UNSET

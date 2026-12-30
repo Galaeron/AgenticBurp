@@ -7,7 +7,7 @@ from typing import NamedTuple
 from harness.ollama_client import OllamaClient, OllamaError, staged
 from harness.models import (HttpExchange, AgentReport, Finding, ComponentCandidate, sanitize_agent_finding,
                             request_body_is_placeholder, session_principal_ids)
-from harness import knowledge
+from harness import backup_models, knowledge
 import secrets
 
 from harness import prompts, security
@@ -541,7 +541,7 @@ class BaseAgent(ABC):
                 parsed, session_principal_ids(getattr(effort_budget, "run", None)))
             self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
                                   attribution)
-            return AgentReport(agent=self.name, model=self.model, findings=findings, components=components,
+            return AgentReport(agent=self.name, model=backup_models.last_label(self.model), findings=findings, components=components,
                                 dropped_items=dropped,
                                 prompt_version=self._prompt_version(), guide_version=self._guide_version(),
                                 input_body_chars=reported_budget, prompt_fit=prompt_fit)

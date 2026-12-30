@@ -256,7 +256,7 @@ transport:
 |---|---|---|
 | `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool; a tool that still runs is stopped when the time is up | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
-| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
+| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
 | `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
 | `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
@@ -355,6 +355,56 @@ engagement:
 The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
+
+**Outside tools.** `outside_tools.enabled: true` and one switch a tool (all off as shipped; needs `active_enabled`,
+Docker, a proved egress proxy image and the tool's own image, built with the command at the top of `tools/<name>.Dockerfile`)
+run other people's scanners in containers and give what they report to the harness's own checks.
+
+| Tool | What it is run for | What it may not do |
+|---|---|---|
+| `nuclei` | Some 5800 templates that read, picked by `tools/nuclei_templates.py` | Write, log in, try values, call a service of others, send a command, code or a delay |
+| `nikto` | Known files, default files, software | Write, try passwords, ask for remote files, send a command, code or a delay |
+| `wapiti` | Its modules that read, with GET only | Submit forms, upload, wait, call its own service |
+| `testssl` | The TLS settings of an https target | Contact anybody but the target |
+| `dalfox` | Reflected XSS, on up to 10 captured GET addresses with a parameter | Its own blind callback, a browser |
+| `commix` | Command injection, on the same addresses | Run anything but `echo` of a random marker, and on Windows `set /a` of a sum: each request is compared with the captured one, and its attempts to read a file, ask the system or run code are not sent |
+| `openvas` | Reads the XML report of a scan by your own installation (`report_file`) | The harness does not start it |
+| `metasploit` | Reads the output of `check` by your own installation (`report_file`), for the six modules in `harness/outside_tools/operator_reports.py`, whose `check` compares a version | The harness does not start it; a line about another module is not read |
+
+- A scan of this kind is loud: up to 12000 requests of Nuclei and 15000 of Nikto. Most name files and weaknesses the target
+  does not have, so its logs fill with lines that look like an attack, and an alarm may go off. Tell whoever runs it first.
+- A report is a lead. It is a finding of severity `info` with the tool's name (`tool`, `tool_severity`), and only the
+  harness's check of that class can confirm it. Its severity is then the harness's own. A claim about another host is dropped and counted.
+- Each request passes the run: scope, terms, listed logins, marker, budget and pace. `max_requests` and `max_seconds`
+  bound a tool; for `testssl` a request is a connection. A tool that asks for another address is stopped and the address named.
+- For Metasploit, write the commands with `python -m harness.outside_tools.operator_reports https://app.example.com/ > checks.rc`
+  and run `msfconsole -q -r checks.rc -o checks.txt` where it is installed. What OpenVAS and Metasploit send is your own
+  traffic: the harness's scope, budget and pace do not hold there.
+- The tools always run behind the egress proxy, whatever `security.tool_egress_proxy` says.
+- `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`. The report is under `crawl_loop.outside_tools`.
+
+**Ports and services.** `validators.service_exposure.enabled: true` (off as shipped; needs `active_enabled`) connects to
+`ports` of the target's host and of captured hosts in scope, one at a time with `pause_seconds` between. An open port has to
+accept twice and is an observation. A finding is a service that carried out a read without a login twice and refused a
+command that does not exist: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
+Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
+
+**Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
+`privacy.external_lookups`) looks for keys of GitHub, GitLab, Slack, Stripe and AWS in captured answers. It uses a key only
+when `engagement_terms.key_issuers` names its issuer (`github`, `gitlab`, `slack`, `stripe`, `aws`): one read that says whose
+key it is, and once an issuer the same read with a made-up key. The owner of the key can see that read in the issuer's log.
+A GitLab or GitHub key is not used when the scope or a capture names a server of that kind other than the public one, since it
+may belong to that. "Refused" by the public one does not mean that the key is dead elsewhere.
+Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
+
+**Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and
+`privacy.external_lookups`) asks public services what they show about the target. They learn who is tested, so each needs its
+switch and its name in `engagement_terms.outside_services`: `certificate_logs` (crt.sh), `web_archive`, `github_search`
+(names of public repositories), `breaches` (names and dates of breaches of the target's own service), `dns` (your resolver).
+Asked is the target's host and the base of a wildcard in the scope; a parent domain is never guessed. Every name found is
+listed with its scope and not contacted. A name that points to a hosted target that is gone is a lead of class
+`subdomain_takeover`; nothing is registered. `firewall: true` names the firewall in front of the target from the captures or
+one GET and asks no outsider. The report is under `crawl_loop.outside_names`.
 
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
@@ -984,6 +1034,115 @@ blocking `POST /analyze`, which a client cannot stop: closing the connection lea
 analysis running. Routing to fewer agents (`coordinator.fail_open_mode:
 "curated"`) also cuts latency.
 
+### Several iterative agents, and backup models
+
+`concurrency.max_parallel_iterative` (1) is how many endpoints the iterative agent works on at
+once in a worklist sweep. More of them share the run's request budget, effort budget, pace,
+listed accounts and circuit breaker. An endpoint has one worker at a time, and while a check
+proves something no other agent sends, so a proof by delay and a write with its restore are not
+disturbed. One worker's failure ends its endpoint only. The order of the findings may differ.
+
+`model_backups.<role>` (`coordinator`, `agents`, `iterative`, `helpers`; all empty) ranks the
+models that are asked when the role's own does not answer:
+
+```yaml
+model_backups:
+  iterative:
+    - "second-model"                       # on ollama.base_url
+    - {model: "third-model", base_url: "http://127.0.0.1:8081"}
+  off_machine_allowed: []                  # backups that may take prompts off this machine
+```
+
+With `ollama.max_cost_usd` set, a backup off this machine whose server states no cost needs its own
+`price_per_million: {input: .., output: ..}`. Every entry is checked at the start.
+
+The own model is always asked first. A backup is asked for two reasons only: `not_reachable`
+(no connection, timeout, 5xx, unknown model, open breaker) and `limit` (429, no credit). A
+reply that cannot be read, a prompt that does not fit, a refused key and the run's own
+`ollama.max_cost_usd` are no reason. Every switch is an event of the run, stands in its handoff
+with time and reason, and is shown as **Model:** beside each finding it touched. A backup
+further out than the own model (this machine, then `own_hosts`, then any other server or a cloud
+model) is used only when `off_machine_allowed` names it and `ollama.allow_cloud_models` / `own_hosts` allow it too.
+A coordinator with a remote `provider` and the unsafe agent have no backups.
+
+### Memory, facts and questions
+
+`engagement.client` (empty = no memory) names whose application this is, as a short identifier
+such as `acme-2027`. The harness then keeps one file for that client alone
+(`engagement.knowledge.memory_dir`, else `harness/client-memory/`): the forms of the addresses,
+(known route words only; every other segment is a placeholder), the role words that reach them, the
+known products the answers name, and what was judged on which day
+with which version of the check. Never bodies, values, secrets or account names, and the host
+only as a digest. Another client's file is never opened; one put in this client's place is
+refused, and the result says so (`client_memory.refused`). What comes back is a hint: nothing
+is confirmed, skipped or sent because of it.
+
+```bash
+python -m harness.client_memory show acme-2027
+python -m harness.client_memory delete acme-2027
+```
+
+`engagement.knowledge.facts` gives the iterative agent a short list (`max_facts`) of what the
+run and the client's memory know on its endpoint: object, roles, parameters, findings (proven or
+only claimed), secrets found. `engagement.knowledge.questions` adds the threat-model step: the
+result's `threat_questions`, ranked, each with the endpoint, the reason and the catalog check that
+answers it. A question is never a finding. Both are off by default, use no model and send nothing.
+
+### Steering a run, web questions and planted secrets
+
+All three are off by default.
+
+`engagement.steering`: while an investigation runs, `POST /engagement/{host}/investigate/{job_id}/steer`
+(the server's token, like every route) takes one word: `{"word": "hint", "text": "..."}` for the
+iterative agents, for one endpoint with `"endpoint": "GET /api/orders/{id}"`; `first` takes an endpoint
+next; `leave_out` stops every further request to an address (what the run changed there is still put
+back); `stop_agent` ends one agent, by the number `GET` on the same path shows. A hint is a text for a
+model: it changes no scope, switch or limit, whatever it says.
+
+`web_search`: the iterative agent may ask your search service (`url`, answering `GET url?q=...` in
+JSON) a few general questions a run. The question passes the masking of `privacy` and is not sent at
+all when it holds an address or a path or names a host in scope, the client, an account or a route of
+the target. It can still tell the service which product and version you are looking at. The results are
+cut to `max_chars` and shown to the agent as data from outside. `key_env` names the environment
+variable with the key; it goes over https only.
+
+`engagement.planted_secrets`: you put a random value where only a flaw can read it.
+
+```bash
+python -m harness.planted_secrets new --host shop.test --kind file --where /etc/shop/flag --proves path_traversal
+```
+
+For an access-control class, `--not-for user` names the role or account that must not read it: only
+then does an address nobody altered count.
+
+The harness prints the value and its place and plants nothing itself. A value serves the next run on
+that host. Seen in an answer to an agent's request, it is proof once the harness has sent the request
+again, and the ordinary request of the endpoint and the pages without a login do not show it. A
+value that an ordinary address shows to the asking account, that anybody can read, or one a request of the run carried first, proves nothing, and
+`planted_secrets.settled` in the result says why.
+
+### Scripts an agent writes, and fuzzing a function
+
+`unsafe_agent.scripts` (off) gives the unsafe agent the tool `script`: a longer Python or shell
+script. It needs unsafe mode, `unsafe_agent.shell_tools`, and a target listed in
+`engagement.practice_targets`. The script runs as a bash command of the agent: the same container,
+proxy, rules, approvals, engagement limits and send budget. What it prints proves nothing. It may
+name requests to repeat, which then go through the gate as the agent's own `http_send`; the harness
+decides with a planted secret those requests showed, or with its own coded check, by sends of its
+own. The run's result keeps under `scripts` each script, what the proxy let through, the repeated
+requests and the decision. The proxy counts a script's requests but does not record their addresses.
+
+Fuzzing one pure function of a source folder, in the sandbox image without any network:
+
+```bash
+python -m harness.function_fuzz --source src --function shop.prices:parse --args str,int --rule "result >= 0" --expected ValueError
+```
+
+A crash, a call that does not end or a broken rule is an observation with the input that made it,
+never a finding. Needs Docker and the `harness/agent-shell:1` image.
+Python scripts and the fuzzer need the `python3` this image now holds: build an older image again
+([TOOL_SANDBOX.md](TOOL_SANDBOX.md)).
+
 ## 5. Data handling (important for client engagements)
 
 **What reaches a model.** Every model call (local Ollama, llama-server, and any
@@ -1298,3 +1457,34 @@ the body for `POST /engagement/{host}/investigate`. That file holds the credenti
 - Requests are sent again with the identity's latest cookies; one without a login is sent with no cookie at all.
 - Postman: a variable without a value leaves its request out and is named; scripts are never run; bearer, basic and API-key
   authentication are read, any other kind leaves the request out.
+
+### Reading files of the application
+
+Files you hand over yourself (a program, a contract, an image of a device, a network capture, an archive of such) are read offline:
+
+```sh
+python -m harness.app_files Shop.apk --json report.json --target https://app.example/ --out run.json
+```
+
+- **What it reads.** Electron programs (`app.asar`, alone or inside the program's zip): window settings, what the preload script gives
+  the page, `shell.openExternal`, address schemes, updates over http. Android (APK, AAB): the manifest, network rules, file providers,
+  the texts of the code and the resources. iOS (IPA): `Info.plist`, exceptions of App Transport Security, schemes, entitlements.
+  Solidity sources and ABIs: `tx.origin`, an open `selfdestruct` or change of the owner, the compiler, keys in scripts. In all of them: routes,
+  secrets and the versions of packages, compared with `github_advisories.snapshot_path` if you set one.
+- **Devices.** Firmware: SquashFS (zlib, xz, zstd; also inside other bytes), cpio, tar, gzip, xz, LZMA and U-Boot images; in them accounts with
+  a password hash (its form only, never tried) or none, private keys, start scripts that open telnet, versions of known parts. Other file
+  systems (UBI, JFFS2, CramFS, EROFS, ext) and LZO or LZ4 are named, not read: unpack those with `binwalk` and hand the folder over as a tar.
+- **Network captures** (pcap, pcapng): protocols, hosts, routes, logins in clear text (protocol, server and packet, never the name or the
+  password), old TLS versions, and what was asked of industrial devices over Modbus, S7, DNP3, BACnet and OPC UA. A write without a login that
+  the capture shows is an observation. Nothing is sent again.
+- **Programs** for Linux, Windows and Mac: missing protections (NX, PIE or ASLR, RELRO, canary, Control Flow Guard, a signature inside the file,
+  whose validity is not checked), hosts, versions, secrets. All programs of an archive are one finding for each protection.
+- **What the words mean.** "Shown by the file" needs nothing else; a "lead" needs the server, a device or a person. A value that reads
+  like an example, or stands in a library or a test, is named so. A secret is shown as its kind, place and a masked form, and is
+  never tried.
+- **Nothing is sent, run or unpacked to the disk.** The file counts as hostile: `app_files.*` in `config.yaml` limits its size, what
+  comes out of it, entries, containers inside each other and seconds. What was not read is listed under "Not read".
+- Addresses are compared with `server.allowed_hosts`; those outside are listed only. `--out` writes the body for
+  `POST /engagement/{host}/investigate` with at most 200 GET routes of `--target`: none with a value to fill in or a name that reads like a change.
+- No outside tool is needed. Code that was shrouded, values that a program puts together while it runs, and apps the App Store has encrypted
+  show little: `jadx` or `apktool` help with the first. A key that reads like a sentence is not recognised.

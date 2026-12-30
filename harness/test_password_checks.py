@@ -431,7 +431,9 @@ class ListTests(Base):
         self.assertEqual(terms.to_mapping()["listed_logins"], ["http://t.test/login"])       # one form for both schemes
         readers = {p.name for p in root.rglob("*.py") if not p.name.startswith("test_") and "listed_login" in p.read_text(encoding="utf-8")}
         self.assertEqual(readers, {"engagement_terms.py", "target_request_policy.py", "listed_accounts.py", "sqlmap.py", "api_surface_walk.py",
-                                   "browser_driver_policy.py"})
+                                   "browser_driver_policy.py",
+                                   # an outside tool gets no request there, and no lead is fetched from there
+                                   "launch.py", "stage.py"})
 
 
 class CandidateTests(unittest.TestCase):

@@ -282,6 +282,7 @@ class FamilyRunner:
             system_prompt, user_prompt, prompt_fit = await _fitted_prompts(
                 subject, agent, exchange, body_budget, prior_context,
                 principal=getattr(attribution, "principal", "") or "")
+            from harness import backup_models
             from harness.passive_inference import passive_chat_json
             from harness.ollama_client import staged
             parsed = await passive_chat_json(
@@ -293,7 +294,7 @@ class FamilyRunner:
                 parsed, session_principal_ids(getattr(effort_budget, "run", None)))
             self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
                                   attribution)
-            return AgentReport(agent=label, model=agent.model,
+            return AgentReport(agent=label, model=backup_models.last_label(agent.model),
                                 findings=findings, components=components, dropped_items=dropped,
                                 input_body_chars=reported_budget, prompt_fit=prompt_fit)
         except OllamaError as e:

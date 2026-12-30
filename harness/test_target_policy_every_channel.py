@@ -369,6 +369,7 @@ class OwnSocketTargetPolicyTests(_RvpBase, unittest.TestCase):
                     found.add(rel)
         self.assertEqual(found, {
             "admitted_socket.py",
+            "tool_tunnel.py",       # wraps the socket admitted_socket.open_socket gave it
             # hand their socket.create_connection to admitted_socket.open_socket
             "validators/crypto_validator.py", "validators/websocket_validator.py",
             # admit each request first (_admit / run_context_send.admit_hop), then connect to

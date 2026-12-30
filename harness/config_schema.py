@@ -63,6 +63,7 @@ class _ConcurrencySection(BaseModel):
     max_parallel_agents: int = 1
     max_concurrent_validations: int = 6
     early_termination_batch_size: int = 3
+    max_parallel_iterative: int = 1
 
 
 class _ValidatorsSection(BaseModel):
@@ -189,7 +190,7 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
     # --- range constraints ---
     for name, val in (("max_parallel_agents", conc.max_parallel_agents),
                       ("max_concurrent_validations", conc.max_concurrent_validations),
-                      ("early_termination_batch_size", conc.early_termination_batch_size)):
+                      ("early_termination_batch_size", conc.early_termination_batch_size), ("max_parallel_iterative", conc.max_parallel_iterative)):
         if val < 1:
             errors.append(f"concurrency.{name} must be >= 1 (got {val}).")
 
@@ -357,6 +358,12 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # A reset flow changes a password; the mailbox opens a port or asks a mail catcher.
     "validators.reset_flow.enabled",
     "mail_sink.enabled",
+    # Ports beside the application; a key found in a capture, used at its issuer.
+    "validators.service_exposure.enabled", "validators.leaked_key.enabled",
+    # Outside tools send their own requests to the target.
+    "outside_tools.enabled",
+    # Outside services learn who is tested.
+    "outside_names.enabled",
     # P14: mails and objects are writes, the other two ask with values of their own.
     "validators.mail_header.enabled", "validators.mail_command.enabled",
     "validators.export_formula.enabled", "validators.format_string.enabled",

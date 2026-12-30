@@ -390,6 +390,7 @@ class RetryRoundsCallerTests(unittest.TestCase):
 
     def _investigate(self, engagement=None, **investigate):
         cfg = _config()
+        cfg.setdefault("concurrency", {}).update(getattr(self, "concurrency", {}))
         cfg["engagement"].update(engagement or {})
         orch = Orchestrator(cfg)
         orch.allowed_hosts = ["shop.test"]

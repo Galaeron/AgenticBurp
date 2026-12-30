@@ -10,7 +10,10 @@ import time
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness.orchestrator_chain_stages import DiscoveryOut, EngagementArgs
 from harness import run_context as _run_context_mod
+from harness import planted_secrets
 from harness import run_journal
+from harness import run_knowledge
+from harness import run_steering
 from harness import scanner_overlap
 from harness.execution_registry import ExecutionRegistry
 from harness.models import HttpExchange
@@ -237,6 +240,14 @@ class ChainDiscoveryMixin:
             disc._worklist_kwargs["iterative_guard"] = disc._iterative_guard
         disc._worklist_kwargs["scanner_overlap_appendix"] = scanner_overlap.enabled(
             getattr(args.run_context, "config", None))
+        disc._knowledge = run_knowledge.of(self.settings, args.base_url, getattr(self, "validator_registry", None))
+        if args.run_context is not None:
+            args.run_context.surface = disc.state
+        planted_secrets.arm(self.settings, args.run_context, args.base_url)
+        if (steer := run_steering.box_of(args.run_context)) is not None:
+            disc._worklist_kwargs["steer"] = steer
+        if self.settings.concurrency.max_parallel_iterative > 1:
+            disc._worklist_kwargs["workers"] = self.settings.concurrency.max_parallel_iterative
         # The shape-driven legs one sweep may attempt: by default no count bound when
         # the run is time-boxed (its deadline bounds them), else 24.
         disc._max_precondition_legs = worklist_investigator.resolve_precondition_legs(

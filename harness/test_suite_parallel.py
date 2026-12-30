@@ -135,9 +135,9 @@ class RunTests(unittest.TestCase):
 
     def test_a_hung_module_fails(self):
         (self.root / 'harness' / 'test_h.py').write_text(HANG, encoding='utf-8')
-        result = suite_parallel.run_module('harness.test_h', timeout=3)
+        result = suite_parallel.run_module('harness.test_h', timeout=15)     # a busy computer needs seconds to start it
         self.assertEqual(result.returncode, 124)
-        self.assertIn('stopped after 3 s', result.output)
+        self.assertIn('stopped after 15 s', result.output)
         self.assertRegex(result.output, r'File ".*test_h\.py", line \d+ in test_')   # where it hung
 
 

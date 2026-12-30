@@ -38,6 +38,12 @@ therefore refuses every CONNECT, with or without an excluded path. Outside that 
 and sqlmap) tunnels pass and no target policy is applied here: inside a run those tools
 reach only the run's own loopback proxy (tool_proxy), whose sends the transport judges.
 
+Outside-tool mode (config "tool", harness/outside_tools): the first address that is not
+the tool's own destination stops the tool: that request and every later one is refused.
+With a "chain" address, a tunnel goes to the harness's own tunnel on the host
+(tool_tunnel), which opens the connection to the target under the run's scope and budget;
+this proxy then never connects to the target itself, and plain requests are refused.
+
 Stdlib plus the harness modules that docker/egress-proxy.Dockerfile copies, which import
 the standard library only, so the same file runs in the proxy container (`python -m harness.egress_proxy`, configured by the
 HARNESS_EGRESS_CONFIG environment variable, decisions on stdout).
@@ -49,6 +55,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import time
@@ -69,8 +76,11 @@ _MAX_AGENT_BODY_BYTES = 1024 * 1024
 # What this proxy's agent mode enforces; its ready line says it, and the launcher refuses
 # an older image, which would let through what a rule denies.
 AGENT_POLICY = 4
+# What outside-tool mode enforces; the launcher refuses an image whose ready line lacks it.
+TOOL_POLICY = 1
 # The reason code of a request the engagement's target policy refuses ("<code>: <why>").
 POLICY_REFUSED = "target_policy"
+_HOST_NAME = re.compile(r"[a-z0-9._-]+\Z")
 _HOP_BY_HOP = {"proxy-connection", "proxy-authorization", "proxy-authenticate",
                "connection", "keep-alive"}
 
@@ -96,6 +106,15 @@ def normalise_host(host: str) -> str:
         return str(ipaddress.ip_address(host))
     except ValueError:
         return host
+
+
+def is_host(name: str) -> bool:
+    """Whether a normalised host is a name or an IP literal, and no scanner's garbage."""
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return bool(_HOST_NAME.match(name))
 
 
 @dataclass(frozen=True)
@@ -255,6 +274,60 @@ class AgentPolicy:
                    approved=raw.get("approved") is True)
 
 
+@dataclass
+class ToolPolicy:
+    """Outside-tool mode: `stopped` names the first address outside the allowlist the tool
+    asked for; from then on nothing passes. `chain` is the harness's tunnel, or None."""
+    chain: tuple[str, int] | None = None
+    stopped: str = ""
+
+    def refusal(self, method: str, decision: Decision) -> str:
+        """Why this request may not go out, or ""."""
+        if self.stopped:
+            return f"tool_stopped: it asked for {self.stopped}"
+        if not decision.allowed:
+            # A scanner's malformed target ("host:80http:") is refused, and is no address.
+            if decision.reason.startswith(("out_of_scope", "port_out_of_scope")) \
+                    and is_host(decision.host):
+                self.stopped = f"{decision.host}:{decision.port}"
+            return decision.reason
+        if self.chain is not None and method != "CONNECT":
+            return "tunnel_only"
+        return ""
+
+    def resolver(self) -> Resolver | None:
+        """With a chain every destination is pinned to the tunnel's address: the target's
+        own name is resolved by the run, on the host."""
+        if self.chain is None:
+            return None
+        host = self.chain[0]
+        return lambda _destination: _default_resolver(host)
+
+    @classmethod
+    def from_config(cls, raw: object) -> "ToolPolicy | None":
+        if not isinstance(raw, dict):
+            return None
+        chain = raw.get("chain")
+        return cls(chain=(str(chain[0]), int(chain[1])) if chain else None)
+
+
+async def open_chained(connect: Callable, address: str, chain_port: int, host: str, port: int):
+    """A tunnel to host:port through the harness's own tunnel at `address`; OSError when
+    that refuses it."""
+    reader, writer = await connect(address, chain_port)
+    try:
+        shown = f"[{host}]" if ":" in host else host
+        writer.write(f"CONNECT {shown}:{port} HTTP/1.1\r\n\r\n".encode("latin-1"))
+        await writer.drain()
+        head = await reader.readuntil(b"\r\n\r\n")
+        if head.split(b" ")[1:2] != [b"200"]:
+            raise ConnectionRefusedError("the run refused the connection")
+    except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+        writer.close()
+        raise exc if isinstance(exc, OSError) else ConnectionRefusedError("no tunnel answer") from exc
+    return reader, writer
+
+
 def read_agent_head(head: bytes) -> tuple[str, list[tuple[str, str]]]:
     """(the request's URL, its header pairs), as the agent policy judges them. A line that
     a server could split where this proxy does not raises ValueError."""
@@ -384,8 +457,9 @@ class EgressProxy:
                  min_interval: float = 0.0,
                  connect: Callable | None = None,
                  marker: tuple[str, str] | None = None,
-                 agent: AgentPolicy | None = None):
+                 agent: AgentPolicy | None = None, tool: ToolPolicy | None = None):
         self.allowlist = allowlist
+        self.tool = tool
         self.marker = marker
         self.agent = agent
         self.log = log
@@ -435,7 +509,19 @@ class EgressProxy:
             self._last_connect = time.monotonic()
 
     async def _read_head(self, reader: asyncio.StreamReader) -> bytes:
-        return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), _HEAD_TIMEOUT_SECONDS)
+        if self.tool is None:
+            return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), _HEAD_TIMEOUT_SECONDS)
+        # testssl.sh ends its CONNECT with bare line feeds. Only a CONNECT without a header
+        # may do so.
+        async with asyncio.timeout(_HEAD_TIMEOUT_SECONDS):
+            head = await reader.readline()
+            bare = head.startswith(b"CONNECT ") and not head.endswith(b"\r\n")
+            while head and not head.endswith(b"\n\n" if bare else b"\r\n\r\n"):
+                line = await reader.readline()
+                if not line or len(head) > _MAX_HEAD_BYTES or (bare and line != b"\n"):
+                    raise ValueError("unreadable request head")
+                head += line
+        return head[:-2] + b"\r\n\r\n" if bare else head
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -479,6 +565,8 @@ class EgressProxy:
         reason = decision.reason if not decision.allowed else (
             self.agent.refusal(method, asked_url, asked_headers, body)
             if self.agent is not None else "")
+        if self.tool is not None:
+            reason = self.tool.refusal(method, decision)
         if reason:
             await self._refuse(writer, method, decision, port, reason)
             return
@@ -493,8 +581,10 @@ class EgressProxy:
             await self._refuse(writer, method, decision, port, late)
             return
         try:
+            chain = self.tool.chain if self.tool is not None else None
             up_reader, up_writer = await asyncio.wait_for(
-                self._connect(decision.address, port), _CONNECT_TIMEOUT_SECONDS)
+                open_chained(self._connect, decision.address, chain[1], decision.host, port)
+                if chain else self._connect(decision.address, port), _CONNECT_TIMEOUT_SECONDS)
         except (OSError, asyncio.TimeoutError) as exc:
             if self.agent is not None:
                 self.agent.used -= 1
@@ -552,7 +642,8 @@ def config_from_env(raw: str) -> dict:
     """The container's settings: {"destinations": [[host, port], ...], "run_id",
     "tool_tag", "port", "min_interval", "marker": [header, value] or absent,
     "agent": {"max_requests", "allow_writes", "rules", "approved", "policy"
-    (TargetRequestPolicy.to_plain), "origin"} or absent (agent-shell mode)}."""
+    (TargetRequestPolicy.to_plain), "origin"} or absent (agent-shell mode),
+    "tool": {"chain": [host, port] or absent} or absent (outside-tool mode)}."""
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get("destinations"), list):
         raise ValueError(f"{CONFIG_ENV} needs a destinations list")
@@ -560,17 +651,20 @@ def config_from_env(raw: str) -> dict:
 
 
 async def _serve_forever(config: dict) -> None:
+    tool = ToolPolicy.from_config(config.get("tool"))
     allowlist = Allowlist.from_destinations(
-        [(str(h), int(p)) for h, p in config["destinations"]])
+        [(str(h), int(p)) for h, p in config["destinations"]],
+        resolver=tool.resolver() if tool is not None else None)
     log = DecisionLog(sys.stdout, run_id=str(config.get("run_id", "")),
                       tool_tag=str(config.get("tool_tag", "")))
     marker = config.get("marker")
     proxy = await EgressProxy(allowlist, log, port=int(config.get("port", DEFAULT_PORT)),
                               min_interval=float(config.get("min_interval", 0.0)),
                               marker=(str(marker[0]), str(marker[1])) if marker else None,
-                              agent=AgentPolicy.from_config(config.get("agent"))).start()
+                              agent=AgentPolicy.from_config(config.get("agent")), tool=tool).start()
     log.write(method="START", host="", port=proxy.port, address="", decision="ready",
-              reason=json.dumps({**allowlist.describe(), "agent_policy": AGENT_POLICY},
+              reason=json.dumps({**allowlist.describe(), "agent_policy": AGENT_POLICY,
+                                 "tool_policy": TOOL_POLICY},
                                 sort_keys=True))
     await asyncio.Event().wait()
 
@@ -582,6 +676,7 @@ def main() -> int:
     try:
         config = config_from_env(raw)
         AgentPolicy.from_config(config.get("agent"))
+        ToolPolicy.from_config(config.get("tool"))
     except (ValueError, KeyError, TypeError) as exc:
         print(f"egress_proxy: {exc}", file=sys.stderr)
         return 2

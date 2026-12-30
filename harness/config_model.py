@@ -98,6 +98,8 @@ class _AgentSection(_Strict):
     temperature: Optional[_Number] = None
 
 
+_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl", "dalfox", "commix")
+
 # Keys config.yaml ships as null, or as an empty list/map, typed here.
 _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.ca_bundle": Optional[StrictStr],
@@ -105,6 +107,10 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.fixture_insecure_reason": Optional[StrictStr],
     "transport.session_probe": Optional[_SessionProbe],
     "ollama.own_hosts": list[StrictStr],
+    **{f"model_backups.{role}": list[StrictStr | dict[str, Any]]     # backup_settings.of_settings
+       for role in ("coordinator", "agents", "iterative", "helpers")},
+    "model_backups.off_machine_allowed": list[StrictStr],
+    "web_search.key_env": Optional[StrictStr],
     "ollama.api_key_env": Optional[StrictStr],
     "ollama.max_cost_usd": Optional[_Number],
     "ollama.price_per_million": Optional[dict[str, _Number]],
@@ -143,6 +149,20 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.execution_proof.max_inputs": Annotated[StrictInt, Field(ge=1, le=6)],
     "validators.execution_proof.repeats": Annotated[StrictInt, Field(ge=3, le=8)],
     "validators.execution_proof.wait_seconds": Annotated[StrictInt | StrictFloat, Field(ge=1, le=30)],
+    # A tool in a container: its requests and its seconds (never under 30: it must start and report).
+    "outside_names.max_names": _PositiveInt,
+    "outside_names.max_requests": _PositiveInt,
+    "outside_names.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
+    "outside_tools.max_leads": _PositiveInt,
+    **{f"outside_tools.{tool}.max_requests": _PositiveInt for tool in _OUTSIDE_TOOLS},
+    **{f"outside_tools.{tool}.max_seconds": Annotated[StrictInt, Field(ge=30, le=21600)] for tool in _OUTSIDE_TOOLS},
+    "validators.service_exposure.ports": list[Annotated[StrictInt, Field(ge=1, le=65535)]],
+    "validators.service_exposure.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
+    "validators.service_exposure.wait_seconds": Annotated[StrictInt | StrictFloat, Field(gt=0, le=30)],
+    "validators.service_exposure.max_hosts": _PositiveInt,
+    "validators.service_exposure.max_requests": _PositiveInt,
+    "validators.leaked_key.max_keys": _PositiveInt,
+    "validators.leaked_key.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
     "validators.write_integrity.restore_routes": list[StrictStr],
     "validators.browser_isolation.stated_cookies": StatedCookies,
     "validators.business_flow.read_backs": list[StrictStr],
@@ -260,6 +280,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement_terms.target": (Optional[StrictStr], None),
     "engagement_terms.operator": (Optional[StrictStr], None),
     "engagement_terms.internal_addresses": (list[StrictStr], []),
+    "engagement_terms.key_issuers": (list[StrictStr], []),
+    "engagement_terms.outside_services": (list[StrictStr], []),
     "engagement_terms.one_session_per_account": (StrictBool, False),
     "engagement_terms.password_accounts": (list[dict[str, StrictStr]], []),
     # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and
@@ -276,6 +298,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The unsafe agent's bash and browser tools (unsafe_agent.shell): off. On, they
     # also need a passing live egress proof recorded on this machine.
     "unsafe_agent.shell_tools": (StrictBool, False),
+    # Longer scripts the agent writes, on engagement.practice_targets only (unsafe_agent.tools_script): off.
+    # They run by the shell tools, so shell_tools must be on too.
+    "unsafe_agent.scripts": (StrictBool, False),
     # A second prompt that reviews an unsafe agent the harness measures as stuck
     # (unsafe_agent.supervisor): off. An empty model means the agent's own.
     "unsafe_agent.supervisor.enabled": (StrictBool, False),
@@ -473,10 +498,15 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
         typed = config_model(config_path).model_validate(_without_deprecated(cfg))
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
-    from harness import config_schema
+    from harness import backup_settings, client_name, config_schema
     result = config_schema.validate_config(cfg)
     if result.errors:
         raise ConfigError(result.errors)
+    try:
+        backup_settings.of_settings(typed)
+        client_name.client_id(cast(Any, typed).engagement.client)
+    except ValueError as e:
+        raise ConfigError([str(e)]) from None
     return typed
 
 

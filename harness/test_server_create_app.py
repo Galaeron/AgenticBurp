@@ -79,6 +79,8 @@ ROUTE_TABLE_BEFORE_CREATE_APP = sorted([
     ('POST', '/engagement/{host}/advance', 'server_routes_active', 'engagement_advance'),
     ('POST', '/engagement/{host}/investigate', 'server_routes_investigate', 'engagement_investigate'),
     ('POST', '/engagement/{host}/investigate/{job_id}/cancel', 'server_routes_investigate', 'engagement_investigate_cancel'),
+    ('GET', '/engagement/{host}/investigate/{job_id}/steer', 'server_routes_steering', 'engagement_investigate_steering'),
+    ('POST', '/engagement/{host}/investigate/{job_id}/steer', 'server_routes_steering', 'engagement_investigate_steer'),
     ('POST', '/engagement/{host}/run', 'server_routes_active', 'engagement_run'),
     ('POST', '/engagements/close', 'server_routes_data', 'close_engagement_store'),
     ('POST', '/estimate', 'server_routes_ingest', 'estimate'),

@@ -31,9 +31,10 @@ GAVE BACK, not what the tester sent.
 from __future__ import annotations
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from harness.models import Finding, HttpExchange
+from harness.token_text import masked, value_mark
 
 
 @dataclass(frozen=True)
@@ -218,13 +219,30 @@ def _inside_a_number(text: str, start: int, end: int) -> bool:
     return sum(c.isdigit() for c in text[start:end]) > 19
 
 
-def _redact(value: str) -> str:
-    """Mask the middle of a matched value: keep a few chars at each end so the
-    finding is recognizable/greppable without reproducing the secret."""
-    v = value.strip()
-    if len(v) <= 8:
-        return v[0] + "*" * (len(v) - 1) if v else ""
-    return f"{v[:4]}…{v[-4:]} ({len(v)} chars)"
+# An address, a host name or a path is the finding itself: it is shown, but for a piece that is a secret.
+_SHOWN_AS_IS = frozenset({"internal_host", "internal_path"})
+_SHOWN_CHARS = 120
+_READ_CHARS = 2000      # of a longer one only the length is told: a secret cut in two would not be seen
+_USER_PASSWORD = re.compile(r"[^\s/:@]+:(?!//)[^\s@]+@")
+_QUERY = re.compile(r"[?#].+", re.DOTALL)
+
+
+def _shown(category: str, value: str) -> str:
+    """The value as a finding, a report and the scan route show it."""
+    value = value.strip()
+    if category not in _SHOWN_AS_IS or len(value) > _READ_CHARS:
+        return masked(value)
+    value = _USER_PASSWORD.sub(lambda m: masked(m[0][:-1]) + "@", value)
+    value = _QUERY.sub(lambda m: m[0][0] + masked(m[0][1:]), value)
+    for pattern in _PATTERNS:
+        if pattern.category in ("secret", "private_key"):
+            value = pattern.rx.sub(lambda m: masked(m[0]), value)
+    value = "".join(c if c.isprintable() else "?" for c in value)
+    if len(value) <= _SHOWN_CHARS:
+        return value
+    # At a slash, so that no piece is cut in two: half a random value is not known as one any more.
+    whole = value[:_SHOWN_CHARS - 1].rfind("/") + 1
+    return value[:whole] + "…" if whole else masked(value)
 
 
 @dataclass
@@ -235,6 +253,7 @@ class ConfidentialMatch:
     location: str        # "response_body" | "header:<name>"
     redacted: str
     confidence: float = _CONF_SHAPE
+    mark: str = field(default="", repr=False)       # equal for equal values; not part of any output
 
     def to_dict(self) -> dict:
         return {"pattern": self.pattern, "category": self.category, "severity": self.severity,
@@ -242,13 +261,15 @@ class ConfidentialMatch:
                 "confidence": self.confidence}
 
 
-def _scan_text(text: str, location: str) -> list[ConfidentialMatch]:
+def _scan_text(text: str, location: str, categories: tuple[str, ...] = ()) -> list[ConfidentialMatch]:
     matches: list[ConfidentialMatch] = []
     if not text:
         return matches
     ts_spans = _timestamp_spans(text)
     bundle = None
     for pat in _PATTERNS:
+        if categories and pat.category not in categories:
+            continue
         found = 0
         for m in pat.rx.finditer(text):
             raw = m.group(0)
@@ -265,22 +286,23 @@ def _scan_text(text: str, location: str) -> list[ConfidentialMatch]:
                 severity = "info" if bundle else "low"
                 confidence = _CONF_LABEL_BUNDLE if bundle else _CONF_NAME_ONLY
             matches.append(ConfidentialMatch(pat.name, pat.category, severity,
-                                             location, _redact(raw), confidence))
+                                             location, _shown(pat.category, raw), confidence, value_mark(raw.strip())))
             found += 1
             if found >= _MAX_MATCHES_PER_PATTERN:
                 break
     return matches
 
 
-def scan_text(text: str, location: str) -> list[ConfidentialMatch]:
+def scan_text(text: str, location: str, categories: tuple[str, ...] = ()) -> list[ConfidentialMatch]:
     """_scan_text for callers holding text that is not a captured response
-    (source_maps.py: a recovered source file named by `location`)."""
-    return _scan_text(text, location)
+    (source_maps.py: a recovered source file named by `location`; app_files: one value,
+    asked for some `categories` only)."""
+    return _scan_text(text, location, categories)
 
 
 def scan_response(exchange: HttpExchange) -> list[ConfidentialMatch]:
     """Every confidential-info match in the exchange's RESPONSE (body + header
-    values), deduplicated by (pattern, redacted sample, location)."""
+    values), deduplicated by (pattern, value, location)."""
     out: list[ConfidentialMatch] = []
     out.extend(_scan_text(exchange.response_body or "", "response_body"))
     for name, value in (exchange.response_headers or {}).items():
@@ -295,7 +317,7 @@ def scan_response(exchange: HttpExchange) -> list[ConfidentialMatch]:
     seen: set[tuple] = set()
     deduped: list[ConfidentialMatch] = []
     for m in out:
-        key = (m.pattern, m.redacted, m.location)
+        key = (m.pattern, m.mark, m.location)
         if key not in seen:
             seen.add(key)
             deduped.append(m)
@@ -323,7 +345,7 @@ def findings_from_exchange(exchange: HttpExchange) -> list[Finding]:
             vulnerability_class="info_disclosure",
             confidence=confidence,
             summary=f"Confidential information in response ({category}): {', '.join(patterns)}",
-            evidence=f"Deterministic response scan matched {len(ms)} item(s) (values redacted): {samples}",
+            evidence=f"Deterministic response scan matched {len(ms)} item(s) (secret values redacted): {samples}",
             suggested_test="Confirm the value is real (not example/placeholder data) and remove it from "
                            "the response; rotate any exposed credential.",
             basis="derived",

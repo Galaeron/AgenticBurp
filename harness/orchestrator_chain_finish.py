@@ -37,7 +37,9 @@ def _cancelled(args) -> bool:
 
 def _sweep_kwargs(args, disc, legs, budgets) -> dict:
     """The worklist sweep's arguments with the step budgets of one retry round."""
-    return dict(confirm_fn=legs._confirm, precondition_fn=legs._precondition,
+    set_for_run = {k: disc._worklist_kwargs[k] for k in ("workers", "steer") if k in disc._worklist_kwargs}
+    return dict(**set_for_run,
+                confirm_fn=legs._confirm, precondition_fn=legs._precondition,
                 max_nodes=budgets["max_nodes"], step_budget=budgets["step_budget"],
                 max_precondition_legs=budgets["max_precondition_legs"],
                 stop_on_confirm=args.stop_on_confirm,
@@ -566,12 +568,14 @@ class ChainFinishMixin:
     def _finish_result(self, args, disc, legs, wl, rounds_out, cov, *, health, chains, coverage,
                        final_report, server_errors, projection, dispositions,
                        experiment_final_pass) -> dict:
-        from harness import model_cost
+        from harness import model_cost, planted_secrets, run_steering
         return {
             "assessment": health,
             "findings": collect_result_findings(disc.state, args.base_url, [
                 *projection["findings"], *((legs.public_backends or {}).get("findings") or ()),
-                *((legs.platform_packs or {}).get("findings") or ())]),
+                *((legs.platform_packs or {}).get("findings") or ()),
+                *((legs.outside_tools or {}).get("findings") or ()),
+                *((legs.engagement_extras or {}).get("findings") or ())]),
             **wl._resume_report(),
             "summary": disc.state.summary(),
             "worklist": disc.state.result_worklist(50),
@@ -583,7 +587,9 @@ class ChainFinishMixin:
             "chain_rounds": rounds_out.rounds,
             "crawl_loop": {**self._finish_crawl_loop(args, disc, wl, final_report),
                            **({"public_backends": legs.public_backends["report"]} if legs.public_backends else {}),
-                           **({"platform_packs": legs.platform_packs["report"]} if legs.platform_packs else {})},
+                           **({"platform_packs": legs.platform_packs["report"]} if legs.platform_packs else {}),
+                           **({"outside_tools": legs.outside_tools["report"]} if legs.outside_tools else {}),
+                           **((legs.engagement_extras or {}).get("reports") or {})},
             # engagement.server_errors: the 5xx answers this run's own sends drew, and
             # the disclosures and injection leads followed up from them.
             "server_errors": server_errors,
@@ -622,5 +628,8 @@ class ChainFinishMixin:
                 args.run_context, legs._all_captured, disc._reviewed_captures, outcomes=wl.outcomes),
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
             **model_cost.result_of(args.run_context),
+            **run_steering.result_of(args.run_context), **planted_secrets.result_of(args.run_context),
+            **(disc._knowledge.finish(disc.state, roles=args.roles, captures=legs._all_captured, coverage=coverage)
+               if disc._knowledge is not None else {}),
             **disc._instr.result_blocks(),  # instrumentation + top-level costs
         }
