@@ -16,15 +16,15 @@ setUpModule, tearDownModule = module_temp_store()
 SHIPPED = config_model.shipped_config()["mail_sink"]
 
 
-def one_run(reset_words: str, form_words: str, *, header_first: bool = False):
-    """(statuses, summaries, the run) with the shipped number of mails, both checks in one run."""
+def one_run(reset_words: str, form_words: str, *, header_first: bool = False, mails: int = SHIPPED["max_mails"]):
+    """(the results, the mails asked for) with the shipped number of mails, both checks in one run."""
     accounts, forms = reset_server.World(reset_words), output_server.World(form_words)
 
     async def go():
         run = RunContext.create(
             allowed_hosts=["127.0.0.1"], max_requests=5000,
             gate_config={**reset_runs.GATE, "mutating_ceiling_by_check": {LEG: 20, "mail_header": 20}},
-            config={"mail_sink": {**reset_runs.SINK, "max_mails": SHIPPED["max_mails"], "wait_seconds": 0.5}})
+            config={"mail_sink": {**reset_runs.SINK, "max_mails": mails, "wait_seconds": 0.5}})
         for user in ("alice", "bob"):
             run.sessions.register(f"identity:{user}", user, {"Authorization": f"Bearer {reset_server.TOKENS[user]}"},
                                   allowed_origins=[accounts.base], name=user)
@@ -52,7 +52,7 @@ def one_run(reset_words: str, form_words: str, *, header_first: bool = False):
 
 class BudgetTests(unittest.TestCase):
     def test_what_ships(self):
-        self.assertEqual((SHIPPED["max_mails"], Settings().max_mails), (25, 25))
+        self.assertEqual((SHIPPED["max_mails"], Settings().max_mails), (34, 34))
         self.assertEqual((SHIPPED["seconds_between_mails"], Settings().seconds_between_mails), (3.0, 3.0))
         self.assertEqual(LEAST, 9)
         ceilings = config_model.shipped_config()["validators"].get("mutating_ceiling_by_check") or {}
@@ -64,15 +64,17 @@ class BudgetTests(unittest.TestCase):
                 found, asked = one_run("", "", header_first=first)
                 self.assertEqual({k: r.status for k, r in found.items()}, dict.fromkeys((*CASES, "mail_header"), "not_confirmed"))
                 self.assertFalse([r.summary for r in found.values() if "max_mails" in r.summary + (r.raw_output or "")])
-                self.assertLessEqual(asked, 25)
+                self.assertLessEqual(asked, 34)
 
-    def test_every_flaw_at_once_is_proven(self):
-        found, asked = one_run(" ".join(reset_server.CASE_WORDS.values()), "raw_header", header_first=True)
-        self.assertEqual({k: r.status for k, r in found.items()}, dict.fromkeys((*CASES, "mail_header"), "confirmed"))
-        self.assertLessEqual(asked, 25)
+    def test_every_flaw_at_once_is_proven_in_either_order(self):
+        for first in (False, True):
+            with self.subTest(header_first=first):
+                found, asked = one_run(" ".join(reset_server.CASE_WORDS.values()), "raw_header", header_first=first)
+                self.assertEqual({k: r.status for k, r in found.items()}, dict.fromkeys((*CASES, "mail_header"), "confirmed"))
+                self.assertLessEqual(asked, 34)
 
     def test_what_does_not_fit_is_named_and_not_sent(self):
-        found, asked = one_run(" ".join(reset_server.CASE_WORDS.values()), "raw_header")
+        found, asked = one_run(" ".join(reset_server.CASE_WORDS.values()), "raw_header", mails=25)
         self.assertEqual({found[c].status for c in CASES}, {"confirmed"})
         self.assertEqual(found["mail_header"].status, "skipped")
         self.assertIn("mail_sink.max_mails", found["mail_header"].summary)

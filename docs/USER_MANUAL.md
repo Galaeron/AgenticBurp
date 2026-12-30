@@ -657,9 +657,9 @@ What it needs:
 - a captured page of each account (such as `/me`) or `transport.session_probe.path`, so that a session can be told to be its account's.
 
 The passwords are changed and put back, and the login is checked. If that fails, the result begins with `PASSWORD NOT RESTORED` and names
-the account; nothing more is sent. All five classes and the mail header check fit in the 25 mails of `mail_sink.max_mails`: 15 and 7
-on a sound application. Where a flaw is proven more are needed (17 for all five classes, 8 to 17 for the header check); what then does not
-fit is left out, and the result names it. The `reset_token` check reads its samples from the same mailbox when its
+the account; nothing more is sent. All five classes and the mail header check fit in the 34 mails of `mail_sink.max_mails`: 15 and 7
+on a sound application, 17 and at most 17 where every flaw is proven. With a lower number, what does not fit is left out, and the
+result names it. The `reset_token` check reads its samples from the same mailbox when its
 captured request asks for a declared address. With a listener on another address than 127.0.0.1, others in that network can reach it.
 
 ### Finished OAuth and OpenID Connect flows (off by default)

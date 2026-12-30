@@ -24,7 +24,7 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
   proxy image has to be rebuilt.**
 - `validators.browser_storage.login_form` (off): fills in the page's own login form, only with a login the run declares.
 - `stated_cookies`: the operator can say how a site sets its login cookie. A result that rests on it is a lead at most.
-- `mail_sink.max_mails` is 25 instead of 12.
+- `mail_sink.max_mails` is 34 instead of 12: the reset flow's five classes and the mail header check fit in one run, whatever they find.
 
 ### Writes that are counted, a mailbox of the run, sessions and passwords
 

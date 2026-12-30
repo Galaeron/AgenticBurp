@@ -1866,7 +1866,7 @@ mail_sink:
   connection_seconds: 30.0
   # Requests that make the target send a mail: at most max_mails in one run, all checks together, and one
   # every seconds_between_mails. wait_seconds: how long a mail may take to arrive.
-  max_mails: 25
+  max_mails: 34
   seconds_between_mails: 3.0
   wait_seconds: 15.0
 
