@@ -20,6 +20,8 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any
 
+from harness import scope_lock
+
 READER, TESTER, OWNER = "reader", "tester", "owner"
 ROLES = (READER, TESTER, OWNER)   # least first
 
@@ -29,7 +31,8 @@ _SCHEME = re.compile(r"(?:https?|wss?)://", re.IGNORECASE)
 
 def host_key(value: object) -> str:
     """The name a host is assigned by: lower case, without scheme, port, path and final dot.
-    "" for text that is no plain host (a user part, a backslash, an escape, a space)."""
+    localhost, 127.0.0.1 and ::1 are one machine and one name. "" for text that is no plain host
+    (a user part, a backslash, an escape, a space)."""
     text = str(value or "")
     scheme = _SCHEME.match(text)
     if scheme:
@@ -38,7 +41,10 @@ def host_key(value: object) -> str:
     if text.count(":") > 1 and not text.startswith("["):
         text = f"[{text}]"   # a bare IPv6 address
     found = _HOST.fullmatch(text)
-    return found.group(1).rstrip(".") if found else ""
+    if not found:
+        return ""
+    name = found.group(1).rstrip(".")
+    return scope_lock.login_host(name.strip("[]")) if name.strip("[]") in scope_lock.LOOPBACK_NAMES else name
 
 
 def check_settings(typed: Any) -> None:

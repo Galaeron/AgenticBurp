@@ -9,7 +9,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import knowledge, run_context, server_team, store, team_access, team_accounts, team_profiles
+from fastapi import HTTPException
+
+from harness import knowledge, run_context, scope_lock, server_team, store, team_access, team_accounts, team_profiles
 from harness.models import HttpExchange
 from harness.run_context_requests import TypedRequest
 from harness.testing_fixtures.team_world import ACME, BETA, NOBODY, SOON, TeamWorld, bearer
@@ -89,6 +91,55 @@ class ScopeTests(TeamWorld, unittest.TestCase):
     async def _resumed(self, *_args):
         from harness.server_routes_investigate import _ResumePlan
         return _ResumePlan(coverage_checkpoint={"context_key": "x"})
+
+    def test_a_scope_that_names_hosts_never_becomes_an_empty_one(self):
+        free = "free.example"
+        exchange = {"url": f"https://{free}/", "method": "GET", "response_status": 200, "response_body": "x"}
+        team_accounts.assign("own.acme.example", "acme-2027")       # visible to the tester, in no scope
+        own = {**exchange, "url": "https://own.acme.example/"}
+        self.server.orchestrator.allowed_hosts = [ACME, BETA]
+        with patch.object(self.server.settings.engagement, "client", "acme-2027"):
+            for headers, host, body in ((self.owner, free, exchange), (self.tester, "own.acme.example", own)):
+                for path, json_body in (("/analyze", {"exchange": body}), ("/analyze/jobs", {"exchange": body}),
+                                        (f"/engagement/{host}/investigate", {"base_url": body["url"]}),
+                                        (f"/engagement/{host}/investigate", {"base_url": body["url"], "resume_job_id": self.ids[ACME]["job_id"]})):
+                    with self.subTest(path=path, host=host):
+                        reply = self.client.post(path, json=json_body, headers=headers)
+                        self.assertEqual(reply.status_code, 403, reply.text)
+                        if headers is self.tester:
+                            self.assertNotIn(BETA, reply.text)
+        team_profiles.save("free-ci", {"base_url": f"https://{free}/"})
+        self.assertEqual(self.client.post("/automation/profiles/free-ci/start", json={}, headers=self.owner).status_code, 403)
+        self.assertEqual((self.server.orchestrator.calls, self.runs), (0, []))
+        self.assertEqual(team_accounts.client_of(free), "")         # a refused target is claimed for nobody
+
+    def test_the_passive_question_gets_the_same_answer_from_the_narrowed_list(self):
+        for whole in ([ACME, BETA], [NOBODY, BETA], [ACME, SECOND, BETA, NOBODY]):
+            self.server.orchestrator.allowed_hosts = list(whole)
+            for target in (ACME, BETA, SECOND, NOBODY, "free.example"):
+                with self.subTest(whole=whole, target=target):
+                    allowed = scope_lock.host_in_scope(f"https://{target}/", whole)
+                    self.assertEqual(allowed, target in whole)
+                    if not allowed:
+                        with self.assertRaises(HTTPException):
+                            server_team.work_on(self.server, f"https://{target}/")
+                        continue
+                    kept = server_team.work_on(self.server, f"https://{target}/").orchestrator.allowed_hosts
+                    self.assertTrue(kept)
+                    self.assertTrue(scope_lock.host_in_scope(f"https://{target}/", kept))
+                    self.assertFalse(scope_lock.host_in_scope("https://free.example/", kept))
+        self.server.orchestrator.allowed_hosts = []         # no scope from the start: as it was
+        self.assertEqual(server_team.work_on(self.server, "https://free.example/").orchestrator.allowed_hosts, [])
+
+    def test_the_names_of_this_machine_are_one_host(self):
+        for given in ("localhost", "127.0.0.1", "::1"):
+            team_accounts.assign(given, "acme-2027")
+            self.assertEqual({team_accounts.client_of(name) for name in ("http://localhost:3002/", "127.0.0.1", "[::1]:80")}, {"acme-2027"})
+            self.assertTrue(team_accounts.unassign("127.0.0.1"))
+        team_accounts.assign("localhost", "beta-2027")
+        self.server.orchestrator.allowed_hosts = [ACME, "127.0.0.1:3002", "localhost"]
+        self.assertEqual(server_team.work_on(self.server, f"https://{ACME}/").orchestrator.allowed_hosts, [ACME])
+        self.assertEqual(server_team.work_on(self.server, "http://127.0.0.1:3002/").orchestrator.allowed_hosts, ["127.0.0.1:3002", "localhost"])
 
     def test_with_the_switch_off_the_scope_is_the_whole_one_and_the_orchestrator_the_same(self):
         self.server.settings.team.enabled = False

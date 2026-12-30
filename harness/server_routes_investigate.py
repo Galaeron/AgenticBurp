@@ -154,6 +154,8 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
     allowed_hosts = {(h or "").lower() for h in (srv.orchestrator.allowed_hosts or [])}
     from harness.scope_lock import refusal_reason
     refused = refusal_reason(req.base_url, allowed_hosts)
+    if refused and not server_team.sees_scope():
+        raise server_team.out_of_scope(req.base_url)
     if refused:
         raise HTTPException(
             status_code=403,
@@ -561,7 +563,6 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
         a job_id to poll. The job is cancellable. This is the single API entry to
         investigate_engagement."""
         unsafe_ack, target_host, allowed_hosts = _admit_request(srv, host, req, authorization)
-        await asyncio.to_thread(server_team.claim_target, srv, req.base_url)
         work = await asyncio.to_thread(server_team.work_on, srv, req.base_url)
         allowed_hosts = {(h or "").lower() for h in (work.orchestrator.allowed_hosts or [])}
         from harness import role_crawl

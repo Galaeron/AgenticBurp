@@ -276,7 +276,6 @@ def _add_analysis_routes(srv: HarnessServer, router: APIRouter) -> None:
         srv._require_auth(authorization)
         try:
             partition = admit_analysis(srv, req)
-            await asyncio.to_thread(server_team.claim_target, srv, req.exchange.url)
             work = await asyncio.to_thread(server_team.work_on, srv, req.exchange.url)
             with work.begun():
                 return await work.own(srv.orchestrator.analyze)(

@@ -1,7 +1,7 @@
 # P52 and P53: handoff
 
 Branch `claude/r11b-automation-team`: P53 part 1 (`f3bafe7`), P52 (`f6a510c`), P53 part 2 (`4c4fba6`), the repairs
-after the review (`5dfda9c`). Manual: [docs/TEAM.md](../../docs/TEAM.md). Everything is behind `team.enabled` (off).
+after the reviews (`5dfda9c` and the last code commit). Manual: [docs/TEAM.md](../../docs/TEAM.md). Everything is behind `team.enabled` (off).
 
 ## Files
 
@@ -49,7 +49,7 @@ A report over more than one host asks `team_access.hidden` for each.
 
 ## Tests
 
-`python -m harness.suite full` on `5dfda9c`: running when this was written; the result replaces this line.
+`python -m harness.suite full` on the last code commit: running when this was written; the result replaces this line.
 
 Each touched module in its own process: exit 0 (see the messages of the session). The guards were taken out one by one (15 places: host check, role,
 missing route, reads in the store and the job store, versions, token state, program's routes, "not tested", the log's plain text, the mark of

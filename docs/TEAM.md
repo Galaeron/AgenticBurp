@@ -42,6 +42,7 @@ bearer token of the Burp extension. A name used again after `revoke` is a new ac
   but no client is left alone; assign it yourself. Work for one client on another client's host is refused.
 - A run or an analysis on a client's host reaches the hosts of that client in `server.allowed_hosts` and no other, whoever starts it,
   the owner too. One on a host without a client reaches the hosts without one. So assign every host an application needs.
+  `localhost`, `127.0.0.1` and `::1` count as one host.
 - Knowledge notes shared by all sites stay out of the prompts of work for a client. The owner writes a note for one client with
   `"client": "acme-2027"` in `POST /knowledge`; what a run for a client remembers stays with that client.
 - `assign` moves everything stored for the host, old data too. Look before you assign a host you tested for someone else.

@@ -136,8 +136,12 @@ class HostKeyTests(unittest.TestCase):
     def test_the_same_host_and_no_host(self):
         for text in ("App.Example", "app.example:443", "https://app.example/x?y", "wss://app.example:1/", "app.example."):
             self.assertEqual(team_access.host_key(text), "app.example", text)
-        for text in ("::1", "[::1]", "[::1]:8080", "http://[::1]:1/"):
-            self.assertEqual(team_access.host_key(text), "[::1]", text)
+        for text in ("fe80::1", "[fe80::1]", "[fe80::1]:8080", "http://[fe80::1]:1/"):
+            self.assertEqual(team_access.host_key(text), "[fe80::1]", text)
+        for text in ("::1", "[::1]:8080", "http://[::1]:1/", "127.0.0.1:3002", "LOCALHOST", "http://localhost:3002/", "localhost."):
+            self.assertEqual(team_access.host_key(text), "localhost", text)
+        for text in ("127.0.0.2", "localhost.example", "127.0.0.1.example"):
+            self.assertNotEqual(team_access.host_key(text), "localhost", text)
         for text in ("", None, "a@b", "https://a@b/", "a\\b", "a b", "a\n", "a%2eb", "a/b", "ftp://a/", ".", "a:b", "é"):
             self.assertEqual(team_access.host_key(text), "", repr(text))
 

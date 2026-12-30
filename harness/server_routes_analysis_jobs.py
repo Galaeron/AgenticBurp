@@ -95,7 +95,6 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             raise HTTPException(status_code=503, detail="too many analyses are running; retry later",
                                 headers={"Retry-After": "5"})
         partition = admit_analysis(srv, req)
-        await asyncio.to_thread(server_team.claim_target, srv, req.exchange.url)
         work = await asyncio.to_thread(server_team.work_on, srv, req.exchange.url)
         url = security.redact_secrets_in_url(req.exchange.url)
         job: dict = {"job_id": _uuid.uuid4().hex, "host": store.host_of(req.exchange.url), "url": url,

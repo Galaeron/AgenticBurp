@@ -33,7 +33,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from starlette.routing import Match
 
-from harness import team_access, team_accounts, team_audit
+from harness import scope_lock, team_access, team_accounts, team_audit
 from harness.server_team_table import HOST, PUBLIC, ROUTES, TOOL_ROUTES, TOOL_STARTS, URL, Rule
 
 log = logging.getLogger("harness.server")
@@ -320,12 +320,27 @@ class Work:
             yield
 
 
+def sees_scope() -> bool:
+    """Whether whoever asks may read the whole server.allowed_hosts in a refusal."""
+    return team_access.limited() is None
+
+
+def out_of_scope(url: str) -> HTTPException:
+    """The refusal of a target outside server.allowed_hosts, naming no other host."""
+    return HTTPException(status_code=403, detail=f"target host {scope_lock.host_of(url)!r} is outside configured server.allowed_hosts scope")
+
+
 def work_on(srv: Any, url: str) -> Work:
     """The work on a target. With team.enabled its scope holds the entries of the same client as the
     target, and for a target without a client those without one, whoever starts it: the owner too. So no
     link, capture, login or steering word leads it to a host of another client. Blocking."""
     if not srv.settings.team.enabled:
         return Work(srv.orchestrator, None)
+    # Asked of the whole list, so that a list which names hosts is never narrowed to an empty one:
+    # empty means "no scope configured" to a passive admission. A list empty from the start stays so.
+    if not scope_lock.host_in_scope(url, srv.orchestrator.allowed_hosts):
+        raise out_of_scope(url)
+    claim_target(srv, url)
     clients = dict(team_accounts.hosts())
     client = clients.get(team_access.host_key(url), "")
     whole = list(srv.orchestrator.allowed_hosts or [])
@@ -345,7 +360,7 @@ def claim_target(srv: Any, url: str) -> None:
     """At the start of work on a target: its host goes to engagement.client when nothing is
     stored for it yet, and work for one client never adds to a host of another (409)."""
     client = srv.settings.engagement.client
-    if not srv.settings.team.enabled or not client:
+    if not client:
         return
     held = team_accounts.client_of(url)
     if not held and team_access.host_key(url) and not _has_data(srv, url):
