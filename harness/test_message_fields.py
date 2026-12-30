@@ -114,7 +114,7 @@ class SoapCheckTests(unittest.TestCase):
             self.assertEqual(sent, [])
 
 
-class StreamTests(_CallerBase):
+class StreamTests(_CallerBase, unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.addCleanup(message_settings.set_default, MessageSettings())
