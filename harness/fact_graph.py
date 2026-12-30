@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from harness import access_matrix
+from harness import access_matrix, client_memory
 from harness.engagement import normalize_path
 
 OBSERVED, REMEMBERED = "observed", "remembered"
@@ -106,8 +106,14 @@ def build(state: Any, remembered: dict[str, Any] | None = None) -> FactGraph:
             source = next((endpoint_name(ep.method, ep.path) for ep in state.endpoints.values() if ep.path == path),
                           endpoint_name("GET", path))
             graph.link(("endpoint", source), REVEALED, ("secret", kind), note="a credential that opens a session")
-    for name, facts in ((remembered or {}).get("endpoints") or {}).items():
-        node = ("endpoint", name)
+    # A remembered address has only its known words; it speaks of every endpoint of that form.
+    forms: dict[str, list[str]] = {}
+    if remembered:
+        for ep in state.endpoints.values():
+            forms.setdefault(endpoint_name(ep.method, client_memory.address_form(ep.path)), []).append(
+                endpoint_name(ep.method, ep.path))
+    for node, facts in [(("endpoint", name), facts) for form, facts in ((remembered or {}).get("endpoints") or {}).items()
+                        for name in forms.get(form, [form])]:
         for role in facts.get("roles") or []:
             graph.link(node, REACHED, ("role", role), basis=REMEMBERED)
         for judged in facts.get("judged") or []:

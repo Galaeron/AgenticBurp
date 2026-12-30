@@ -62,6 +62,8 @@ class PlantedTests(unittest.IsolatedAsyncioTestCase):
         with LoopbackApp(self._app) as app:
             run = RunContext.create(allowed_hosts=["127.0.0.1"], config=config.data, max_requests=60,
                                     gate_config=config.typed.validators)
+            if headers:
+                run.sessions.register("s1", principal_id="bob", headers=headers, allowed_origins=[app.base], role="user", name="bob")
             await asyncio.to_thread(planted_secrets.arm, config.typed, run, app.base)
             exchange = HttpExchange(url=app.base + path, method="GET", request_headers=headers or {}, request_body="",
                                     response_status=200, response_body="a page")
@@ -96,15 +98,26 @@ class PlantedTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_page_anybody_can_open_proves_nothing(self):
         self.pages["/docs/1"] = lambda f, headers: (200, {}, "one")
         self.pages["/docs/2"] = lambda f, headers: (200, {}, self.row.value)
-        await self._nothing(_Model("2", location="path", param="1"), "anybody can read", path="/docs/1",
+        await self._nothing(_Model("2", location="path", param="1"), "an ordinary page shows it", path="/docs/1",
                             headers={"Authorization": "Bearer u"})
         # The same address behind a login, shown to a user it does not belong to: the flaw is there.
-        self.row = planted_secrets.new(self.folder, host="127.0.0.1", kind="row", where="doc 2", proves="idor")
+        self.row = planted_secrets.new(self.folder, host="127.0.0.1", kind="row", where="doc 2", proves="idor", not_for="user")
         self.pages["/docs/2"] = lambda f, headers: (200, {}, self.row.value) if headers.get("authorization") else (401, {}, "no")
         findings, settled, _ = await self._probe(_Model("2", location="path", param="1"), path="/docs/1",
                                                  headers={"Authorization": "Bearer u"})
         self.assertEqual([(s["proven"], s["why"]) for s in settled], [(True, "")])
         self.assertEqual([f["vulnerability_class"] for f in findings], ["idor"])
+
+    async def test_an_ordinary_address_this_account_may_read_proves_nothing(self):
+        self.pages["/docs/1"] = lambda f, headers: (200, {}, "one")
+        self.pages["/docs/2"] = lambda f, headers: (200, {}, self.row.value) if headers.get("authorization") else (401, {}, "no")
+        login = {"Authorization": "Bearer u"}
+        for proves, not_for in (("path_traversal", ""), ("idor", ""), ("idor", "admin")):
+            self.row = planted_secrets.new(self.folder, host="127.0.0.1", kind="row", where="doc 2", proves=proves, not_for=not_for)
+            await self._nothing(_Model("2", location="path", param="1"), "an ordinary page shows it to this account",
+                                path="/docs/1", headers=login)
+        with self.assertRaises(ValueError):
+            planted_secrets.new(self.folder, host="h", kind="row", where="x", proves="sqli", not_for="user")
 
     async def test_a_value_only_given_back_proves_nothing(self):
         self.pages["/read"] = lambda f, headers: (200, {}, self.shown(f))

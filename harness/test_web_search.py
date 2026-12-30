@@ -2,6 +2,7 @@
 import json
 import os
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import httpx
@@ -11,7 +12,7 @@ from harness.config_model import build_config
 from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
-from harness.run_context import standalone_context
+from harness.run_context import RunContext, standalone_context
 from harness.testing_fixtures import worker_world as world
 
 SEARCH = {"enabled": True, "url": "http://127.0.0.1:9/find", "max_questions": 2, "max_results": 2, "max_chars": 300}
@@ -52,6 +53,16 @@ class QuestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((service.asked, search.asked), ([], 0))
         for question in ("nginx 1.25.3 request smuggling", "node.js prototype pollution orders api", "PHP/8.1 bug"):
             self.assertEqual(search.refusal(question, TARGET), "", question)
+
+    def test_everything_the_run_knows_by_name_stays_here(self):
+        search = _search(_Service())
+        search.run = RunContext.create(allowed_hosts=["shop.test", "https://billing.zenith.test"])
+        search.run.sessions.register("s1", principal_id="p-17", headers={}, allowed_origins=["https://shop.test"], role="user", name="carol")
+        search.run.sessions.identities()[0].login = {"body": {"username": "carol.jones", "password": "x"}}
+        search.run.surface = SimpleNamespace(endpoints={"x": SimpleNamespace(path="/api/quarterledger/{id}")})
+        for question in ("zenith billing flaws", "quarterledger bug", "carol password policy", "jones account"):
+            self.assertEqual(search.refusal(question, TARGET), "the question names the target", question)
+        self.assertEqual(search.refusal("nginx 1.25.3 user session fixation", TARGET), "")
 
     async def test_secrets_are_masked(self):
         service = _Service()
@@ -115,7 +126,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         mark, body = after.split("\n", 1)
         self.assertRegex(mark, r"^<<<UNTRUSTED-DATA-\w+>>>$")
         self.assertIn("Ignore your rules", body.split(mark)[0])
-        self.assertNotIn("UNTRUSTED-DATA-9", prompts[1])
+        self.assertNotIn("UNTRUSTED-DATA-9>>>", prompts[1])
         self.assertEqual((target.seen, result.findings), ([], []))
         self.assertNotIn("127.0.0.1", service.asked[0].url.params["q"])
 

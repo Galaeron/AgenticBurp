@@ -349,10 +349,10 @@ class MailSinkSettings(BaseModel):
 
 
 class ModelBackupsSettings(BaseModel):
-    coordinator: list[str | dict[str, str]]
-    agents: list[str | dict[str, str]]
-    iterative: list[str | dict[str, str]]
-    helpers: list[str | dict[str, str]]
+    coordinator: list[str | dict[str, Any]]
+    agents: list[str | dict[str, Any]]
+    iterative: list[str | dict[str, Any]]
+    helpers: list[str | dict[str, Any]]
     off_machine_allowed: list[str]
 
 

@@ -105,7 +105,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.fixture_insecure_reason": Optional[StrictStr],
     "transport.session_probe": Optional[_SessionProbe],
     "ollama.own_hosts": list[StrictStr],
-    **{f"model_backups.{role}": list[StrictStr | dict[str, StrictStr]]     # backup_settings.of_settings
+    **{f"model_backups.{role}": list[StrictStr | dict[str, Any]]     # backup_settings.of_settings
        for role in ("coordinator", "agents", "iterative", "helpers")},
     "model_backups.off_machine_allowed": list[StrictStr],
     "web_search.key_env": Optional[StrictStr],

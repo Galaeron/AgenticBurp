@@ -849,6 +849,7 @@ class RunContext:
     steering: Any = field(default=None, repr=False, compare=False)
     web_search: Any = field(default=None, repr=False, compare=False)
     planted: Any = field(default=None, repr=False, compare=False)
+    surface: Any = field(default=None, repr=False, compare=False)   # the engagement state, whose paths no web question names
     # True only for the leg self-test's own run against its disposable loopback
     # fixture: its sends skip the shared rate and per-origin pacing
     # (global_throttle.pacing_exempt). Every other run is paced.

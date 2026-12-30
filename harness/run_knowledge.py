@@ -25,12 +25,13 @@ class RunKnowledge:
             try:
                 self.remembered = client_memory.hints(self.client, base_url, versions=self.versions,
                                                       folder=self.cfg.memory_dir)
-            except client_memory.MemoryRefused as e:
+            except Exception as e:  # boundary: a memory that cannot be used never ends a run
                 self._refuse(e)
 
     def _refuse(self, error: Exception) -> None:
-        self.refused = str(error)
-        log.warning("client memory not used: %s", error)
+        self.refused = str(error) if isinstance(error, client_memory.MemoryRefused) else (
+            f"the client's memory failed ({type(error).__name__})")
+        log.warning("client memory not used: %s", self.refused)
 
     def facts(self, state: Any, exchange: Any) -> list[str]:
         """What an agent reads before it starts on `exchange`; [] while `knowledge.facts` is off."""
@@ -56,7 +57,7 @@ class RunKnowledge:
                     kept = client_memory.remember(self.client, self.base_url, state, roles=roles, captures=captures,
                                                   coverage=coverage, versions=self.versions,
                                                   folder=self.cfg.memory_dir)
-                except (client_memory.MemoryRefused, OSError) as e:
+                except Exception as e:  # boundary: nor costs it its result
                     self._refuse(e)
             now = {client_memory.address_form(ep.path) for ep in state.endpoints.values()}
             out["client_memory"] = {

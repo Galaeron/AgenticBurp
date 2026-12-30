@@ -13,9 +13,12 @@ There is no silent change:
 - each use is recorded with time, role, both models and the reason: in the run's events,
   in its handoff, and in the `model` of every finding the call had a part in (`label`),
   which the report shows beside the finding;
-- a model on this machine is never replaced by one elsewhere unless that backup is named in
+- a prompt never goes further out than the role's own model takes it (this machine, a server of
+  the operator's, any other; a cloud model counts as the last) unless that backup is named in
   `model_backups.off_machine_allowed`. `ollama.allow_cloud_models` is asked as well: this
-  list adds a condition and lifts none.
+  list adds a condition and lifts none;
+- the run's `ollama.max_cost_usd` holds: with it set, a backup off this machine whose server
+  states no cost needs a `price_per_million` of its own, or the start is refused.
 
 When no backup answers, the caller gets the error of the role's own model, as without a list.
 """
@@ -145,19 +148,16 @@ class BackupModels:
     """The backups of one model client."""
 
     def __init__(self, ranked: dict[str, tuple[Backup, ...]], allowed: frozenset[str], make_client: Any):
-        self.ranked, self.allowed, self._make = ranked, allowed, make_client
-        self._clients: dict[tuple[str, str | None], Any] = {}
+        self.ranked, self.allowed = ranked, allowed
+        # Made and checked at the start, so that a wrong setting refuses the run there.
+        self._clients: dict[Backup, Any] = {b: make_client(b) for entries in ranked.values() for b in entries
+                                            if b.base_url or b.price}
         # Each backup has a breaker of its own beside the run's: a model that does not answer
         # must not close the way to the next.
         self._breakers: "weakref.WeakKeyDictionary[Any, dict]" = weakref.WeakKeyDictionary()
 
     def _client(self, own: Any, backup: Backup) -> Any:
-        if not backup.base_url:
-            return own
-        key = (backup.base_url, backup.api_key_env)
-        if key not in self._clients:
-            self._clients[key] = self._make(backup)
-        return self._clients[key]
+        return self._clients.get(backup, own)
 
     def _breaker(self, run_breaker: Any, backup: Backup) -> Any:
         holder = run_breaker if run_breaker is not None else circuit_breaker.ollama_breaker_for(None)
@@ -168,8 +168,8 @@ class BackupModels:
         return mine[backup]
 
     def _kept_here(self, own: Any, model: str, client: Any, backup: Backup) -> bool:
-        """Whether this backup would take the prompts off this machine without the operator's word."""
-        return (_on_this_machine(own, model) and not _on_this_machine(client, backup.model)
+        """Whether this backup would take the prompts further out without the operator's word."""
+        return (_how_far(client, backup.model) > _how_far(own, model)
                 and backup.model not in self.allowed)
 
     async def ask(self, own: Any, model: str, system_prompt: str, user_prompt: str, temperature: float,
@@ -189,7 +189,7 @@ class BackupModels:
             client = self._client(own, backup)
             if (client is own and backup.model == model) or self._kept_here(own, model, client, backup):
                 if backup.model != model:
-                    log.warning("backup model %s for %s not used: it is not on this machine and "
+                    log.warning("backup model %s for %s not used: it is further out than the own model and "
                                 "model_backups.off_machine_allowed does not name it", backup.model, role)
                 continue
             row = {"at": datetime.fromtimestamp(time.time(), timezone.utc).isoformat(timespec="seconds"),
@@ -212,6 +212,10 @@ class BackupModels:
                     raise
                 log.warning("backup model %s did not answer (%s)", backup.model, failed or type(error).__name__)
                 continue
+            except Exception as error:  # boundary: a backup's own fault never replaces the own model's error
+                _record(row)
+                log.warning("backup model %s failed (%s)", backup.model, type(error).__name__)
+                continue
             row["answered"] = True
             _record(row)
             _LAST.set((model, row))
@@ -219,25 +223,43 @@ class BackupModels:
         raise first
 
 
-def _on_this_machine(client: Any, model: str) -> bool:
+def _how_far(client: Any, model: str) -> int:
+    """0 on this machine, 1 on a server of the operator's, 2 anywhere else."""
     from harness.ollama_client import is_cloud_model
-    return client.access.destination == model_access.THIS_MACHINE and not is_cloud_model(model)
+    if is_cloud_model(model):
+        return 2
+    return {model_access.THIS_MACHINE: 0, model_access.OWN_HOST: 1}.get(client.access.destination, 2)
 
 
 def attach(client: Any, settings: Any) -> Any:
     """`client` with the backups of the typed settings; the client as it is without any."""
     ranked = of_settings(settings)
     if ranked:
-        from harness.ollama_client import OllamaClient
+        from harness.ollama_client import OllamaClient, is_cloud_model
         from harness.ollama_client_wire import backend_options
         cfg = settings.ollama
 
         def make(backup: Backup) -> OllamaClient:
-            there = cfg.model_copy(update={"base_url": backup.base_url, "api_key_env": backup.api_key_env})
+            url = backup.base_url or cfg.base_url
+            there = cfg.model_copy(update={"api_key_env": backup.api_key_env if backup.base_url else cfg.api_key_env})
             options = backend_options(cfg)
             options["access"] = model_access.access_settings(there)
-            return OllamaClient(base_url=backup.base_url, timeout_seconds=cfg.timeout_seconds,
+            here = model_access.serves_locally(url) and not cfg.forwards_remote
+            price = backup.price or ((0.0, 0.0) if here else None)
+            options["cost"] = {"max_cost_usd": cfg.max_cost_usd,
+                               "price_per_million": {"input": price[0], "output": price[1]} if price else None}
+            refused = model_access.model_endpoint_refusal(url)
+            if refused:
+                raise ValueError(refused)
+            return OllamaClient(base_url=url, timeout_seconds=cfg.timeout_seconds,
                                 num_ctx=cfg.num_ctx, seed=cfg.seed, transient_retries=cfg.transient_retries,
                                 think=cfg.think, **options)
+        for role, entries in ranked.items() if cfg.max_cost_usd is not None else ():
+            for b in entries:
+                url = b.base_url or cfg.base_url
+                if b.price is None and not model_access.is_openrouter(url) and (
+                        is_cloud_model(b.model) or cfg.forwards_remote or not model_access.serves_locally(url)):
+                    raise ValueError(f"model_backups.{role}: {b.model} runs off this machine and its server states no "
+                                     "cost, so ollama.max_cost_usd cannot hold it: give the entry a price_per_million")
         client.backups = BackupModels(ranked, frozenset(settings.model_backups.off_machine_allowed), make)
     return client

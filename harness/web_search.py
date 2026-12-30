@@ -35,7 +35,7 @@ session sessions admin search query order orders product products item items car
 files upload uploads download image images comment comments post posts message messages note notes ticket tickets report
 reports profile settings config status health public private static assets index home new edit delete create update list
 get id by me page pages data export import invoice invoices review reviews feedback address addresses card cards wallet
-www app web test dev staging com org net io example localhost local http https html php json xml""".split())
+www app web test dev staging com org net io anonymous guest service derived example localhost local http https html php json xml""".split())
 
 
 @dataclass
@@ -48,6 +48,7 @@ class WebSearch:
     key: model_access.ApiKey | None = None
     key_header: str = "Authorization"
     client_name: str = ""
+    run: Any = field(default=None, repr=False)      # whose hosts, addresses and accounts are never named
     asked: int = 0
     transport: Any = field(default=None, repr=False)     # tests: an httpx transport
 
@@ -60,14 +61,16 @@ class WebSearch:
         if _ADDRESS.search(question):
             return "the question holds an address or a path"
         low = unquote(question).lower()
-        host = (urlsplit(target_url).hostname or "").lower()
+        hosts, known_paths, accounts = _of_run(self.run)
+        hosts.add((urlsplit(target_url).hostname or "").lower())
         words = set(_WORD.findall(low)) | {w for token in _WORD.findall(low) for w in re.split(r"[-_]", token)}
-        parts = {p for p in re.split(r"[.\-_]", host) if len(p) > 2} | {p for p in host.split(".") if len(p) > 2}
+        parts = {p for host in hosts for p in (*re.split(r"[.\-_]", host), *host.split(".")) if len(p) > 2}
+        parts |= {p for name in accounts for p in (name, *re.split(r"[^a-z0-9]+", name)) if len(p) > 2}
         named = {self.client_name.lower(), *self.client_name.lower().split("-")} - {""}
-        for path in (urlsplit(target_url).path, *paths):
+        for path in (urlsplit(target_url).path, *paths, *known_paths):
             named |= {s for s in unquote(str(path)).lower().split("/") if len(s) > 2}
         flat = re.sub(r"[^a-z0-9]", "", low)
-        if (host and host in low) or any(n in words or len(n) > 5 and re.sub(r"[^a-z0-9]", "", n) in flat
+        if any(h and h in low for h in hosts) or any(n in words or len(n) > 5 and re.sub(r"[^a-z0-9]", "", n) in flat
                                          for n in (parts | named) - _ORDINARY if re.search(r"[a-z0-9]", n)):
             return "the question names the target"
         return ""
@@ -100,6 +103,22 @@ class WebSearch:
             return False, f"the search service did not answer ({type(e).__name__})"
         text = "\n".join(_shown(r) for r in _results(doc)[:self.max_results])
         return (True, text[:self.max_chars]) if text else (False, "the search found nothing")
+
+
+def _of_run(run: Any) -> tuple[set[str], list[str], set[str]]:
+    """(hosts, paths, account names) the run knows, lower case."""
+    if run is None:
+        return set(), [], set()
+    from harness import listed_accounts
+    hosts = {(urlsplit(o if "//" in o else f"//{o}").hostname or "").lstrip("*.").lower() for o in map(str, getattr(run.scope, "allowed_hosts", None) or getattr(run.scope, "hosts", ()) or ())}
+    names: set[str] = set()
+    for s in run.sessions.identities():
+        body = (getattr(s, "login", None) or {}).get("body")
+        fields, _ = listed_accounts.login_fields(body, "")
+        key = listed_accounts.key_of(fields, listed_accounts.USER_KEYS)
+        names |= {str(n).lower() for n in (s.name, s.principal_id, getattr(s.principal, "tenant", ""), fields.get(key) if key else "") if n}
+    state = getattr(run, "surface", None)
+    return hosts - {""}, [ep.path for ep in list(getattr(state, "endpoints", {}).values())], names
 
 
 def _results(doc: Any) -> list[dict[str, Any]]:
@@ -149,5 +168,7 @@ def for_run(settings: Any, run: Any) -> WebSearch | None:
         return None
     if getattr(run, "web_search", None) is None:
         run.web_search = of(settings)
+        if run.web_search is not None:
+            run.web_search.run = run
     found: WebSearch | None = run.web_search
     return found

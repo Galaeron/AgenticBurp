@@ -1003,21 +1003,25 @@ model_backups:
   off_machine_allowed: []                  # backups that may take prompts off this machine
 ```
 
+With `ollama.max_cost_usd` set, a backup off this machine whose server states no cost needs its own
+`price_per_million: {input: .., output: ..}`. Every entry is checked at the start.
+
 The own model is always asked first. A backup is asked for two reasons only: `not_reachable`
 (no connection, timeout, 5xx, unknown model, open breaker) and `limit` (429, no credit). A
 reply that cannot be read, a prompt that does not fit, a refused key and the run's own
 `ollama.max_cost_usd` are no reason. Every switch is an event of the run, stands in its handoff
-with time and reason, and is shown as **Model:** beside each finding it touched. A model on this
-machine is replaced by one elsewhere (your own server included) only when
-`off_machine_allowed` names that model and `ollama.allow_cloud_models` / `own_hosts` allow it too.
-A coordinator with a remote `provider` has no backups.
+with time and reason, and is shown as **Model:** beside each finding it touched. A backup
+further out than the own model (this machine, then `own_hosts`, then any other server or a cloud
+model) is used only when `off_machine_allowed` names it and `ollama.allow_cloud_models` / `own_hosts` allow it too.
+A coordinator with a remote `provider` and the unsafe agent have no backups.
 
 ### Memory, facts and questions
 
 `engagement.client` (empty = no memory) names whose application this is, as a short identifier
 such as `acme-2027`. The harness then keeps one file for that client alone
 (`engagement.knowledge.memory_dir`, else `harness/client-memory/`): the forms of the addresses,
-the role words that reach them, the products the answers name, and what was judged on which day
+(known route words only; every other segment is a placeholder), the role words that reach them, the
+known products the answers name, and what was judged on which day
 with which version of the check. Never bodies, values, secrets or account names, and the host
 only as a digest. Another client's file is never opened; one put in this client's place is
 refused, and the result says so (`client_memory.refused`). What comes back is a hint: nothing
@@ -1047,7 +1051,8 @@ model: it changes no scope, switch or limit, whatever it says.
 
 `web_search`: the iterative agent may ask your search service (`url`, answering `GET url?q=...` in
 JSON) a few general questions a run. The question passes the masking of `privacy` and is not sent at
-all when it holds an address or a path or names the target's host, client or routes. The results are
+all when it holds an address or a path or names a host in scope, the client, an account or a route of
+the target. It can still tell the service which product and version you are looking at. The results are
 cut to `max_chars` and shown to the agent as data from outside. `key_env` names the environment
 variable with the key; it goes over https only.
 
@@ -1057,10 +1062,13 @@ variable with the key; it goes over https only.
 python -m harness.planted_secrets new --host shop.test --kind file --where /etc/shop/flag --proves path_traversal
 ```
 
+For an access-control class, `--not-for user` names the role or account that must not read it: only
+then does an address nobody altered count.
+
 The harness prints the value and its place and plants nothing itself. A value serves the next run on
 that host. Seen in an answer to an agent's request, it is proof once the harness has sent the request
 again, and the ordinary request of the endpoint and the pages without a login do not show it. A
-value anybody can read, or one a request of the run carried first, proves nothing, and
+value that an ordinary address shows to the asking account, that anybody can read, or one a request of the run carried first, proves nothing, and
 `planted_secrets.settled` in the result says why.
 
 ### Scripts an agent writes, and fuzzing a function

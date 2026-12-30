@@ -6,9 +6,10 @@ opened, and the file names its client inside: another client's file put in its p
 refused, neither read nor overwritten. The client comes from the configuration alone.
 
 Kept, per host (a digest, not its name): the form of each address, the role words that reach
-it, the products its answers name, and what was judged on which day with which version of the
-check. Never a body, a value, a secret or an account name: `address_form` replaces every
-segment that may be somebody's, a role that is no common role word is kept as "other".
+it, the known products its answers name, and what was judged on which day with which version of the
+check. Never a body, a value, a secret or an account name: `address_form` keeps known
+route words only, a role that is no common role word is kept as "other". Only the owner can
+read the file.
 
 What is read back is a hint for the agents and the questions of a later run
 (fact_graph, threat_questions). It confirms nothing, skips nothing and sends nothing:
@@ -20,19 +21,19 @@ a finding is proven anew.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from harness import pattern_memory
+from harness import pattern_memory, security
 from harness.client_name import client_id
-from harness.engagement import normalize_path
-from harness.run_changes import atomic_write
 
 log = logging.getLogger("harness.client_memory")
 
@@ -41,13 +42,32 @@ DEFAULT_DIR = Path(__file__).parent / "client-memory"
 _ROLES = frozenset({"anonymous", "user", "member", "customer", "guest", "admin", "administrator", "manager", "owner",
                     "staff", "support", "moderator", "editor", "author", "viewer", "auditor", "operator", "service",
                     "seller", "buyer", "tenant", "employee", "partner", "derived"})
-# The segment after one of these names somebody, unless it is one of the ordinary words below.
-_PEOPLE = re.compile(r"^(users?|u|members?|profiles?|accounts?|people|persons?|customers?|clients?|authors?|owners?"
-                     r"|employees?|contacts?|teams?|orgs?|organi[sz]ations?|tenants?|companies|company|projects?|by)$")
-_ORDINARY = frozenset({"me", "self", "current", "search", "list", "login", "logout", "register", "settings",
-                       "password", "export", "import", "count", "new", "create", "update", "delete", "profile",
-                       "admin", "roles", "orders", "invite", "{id}", ""})
-_PRODUCT = re.compile(r"[A-Za-z][A-Za-z0-9 ._+-]{0,30}?(?:/[0-9][0-9A-Za-z._-]{0,20})?")
+_VERSION = re.compile(r"v\d{1,2}(?:\.\d{1,2})?")
+# Route words beyond the discovery's own lists (api_surface_data). Anything else may be a name.
+_MORE_WORDS = frozenset("""api rest graphql rpc web app apps mobile public private internal external static assets
+user users me self current member members customer customers client clients patient patients student students doctor
+doctors employee employees contact contacts team teams project projects org orgs organization organizations tenant
+tenants company companies shop shops store stores product products category categories item items order orders cart
+carts basket baskets checkout payment payments invoice invoices refund refunds coupon coupons address addresses card
+cards wallet wallets ticket tickets note notes message messages mailbox channel channels chat chats comment comments
+post posts article articles page pages wiki doc docs document documents file files folder folders image images photo
+photos avatar avatars upload uploads download downloads media report reports statistics stats dashboard search find
+filter list lists all new create add edit update delete remove restore archive export import login logout signin signout
+signup register registration auth oauth authorize token tokens session sessions password passwords reset forgot change
+confirm confirmation verify verification invite invites invitation activate profile profiles account accounts settings
+preferences config configuration role roles permission permissions group groups admin administration manage management
+health status metrics version info about help contact feedback review reviews rating ratings favorites wishlist
+notification notifications event events calendar booking bookings appointment appointments slots schedule grades courses
+course lesson lessons job jobs task tasks audit log logs webhook webhooks callback integrations keys history count
+summary details detail preview print share shares send receive approve reject cancel close open start stop run""".split())
+_PRODUCT = re.compile(r"([A-Za-z][A-Za-z0-9 .+_-]{0,30}?)(?:/\d{1,5}(?:\.\d{1,5}){0,3})?")
+_PRODUCTS = frozenset({"nginx", "openresty", "apache", "apache tomcat", "apache-coyote", "microsoft-iis", "caddy", "envoy",
+                       "istio-envoy", "traefik", "haproxy", "varnish", "lighttpd", "litespeed", "jetty", "undertow",
+                       "gunicorn", "uvicorn", "hypercorn", "werkzeug", "waitress", "cherrypy", "tornadoserver", "wsgiserver",
+                       "python", "php", "asp.net", "express", "next.js", "nuxt", "node.js", "ruby", "puma", "unicorn",
+                       "phusion passenger", "kestrel", "cowboy", "cloudflare", "amazons3", "cloudfront", "netlify", "vercel",
+                       "akamaighost", "servlet", "jboss", "wildfly", "glassfish", "weblogic", "websphere", "go", "perl",
+                       "openssl", "mod_ssl", "plesklin", "wordpress", "drupal", "django", "flask", "laravel", "symfony"})
 _CHECK = re.compile(r"[A-Za-z][A-Za-z0-9 _-]{0,60}")
 _MAX_ENDPOINTS, _MAX_JUDGED, _MAX_PRODUCTS = 2000, 40, 30
 _lock = threading.Lock()
@@ -68,17 +88,23 @@ def host_digest(client: str, url: str) -> str:
     return hashlib.sha256(f"{client}\n{pattern_memory.host_key(url)}".encode()).hexdigest()[:16]
 
 
+@functools.lru_cache(maxsize=1)
+def route_words() -> frozenset[str]:
+    """The segments an address may keep: the discovery's wordlists and the ones above."""
+    from harness import api_surface_data as data
+    lists = (*data.DEFAULT_NOUNS, *data.DEFAULT_COLLECTIONS, *data.DEFAULT_ACTIONS, *data.DEFAULT_PREFIXES)
+    return _MORE_WORDS | {part.lower() for word in lists for part in word.split("/") if part}
+
+
 def address_form(path: str, names: frozenset[str] = frozenset()) -> str:
-    """`path` without anything that may be somebody's: ids, tokens, `names` (the run's own
-    accounts), and what follows a segment such as /users/."""
-    out, before = [], ""
-    for segment in pattern_memory._sanitize_path(normalize_path(path or "/")).split("/"):
+    """`path` with every segment that is no known route word replaced by {id}: a name, a
+    token and an id look alike, so only what is known to be none of them stays. `names`
+    (the run's own accounts) go even when they are route words."""
+    def shown(segment: str) -> str:
         low = segment.lower()
-        if low in names or (_PEOPLE.match(before) and low not in _ORDINARY):
-            segment = "{id}"
-        out.append(segment)
-        before = low
-    return "/".join(out)
+        known = not low or (low in route_words() or _VERSION.fullmatch(low)) and low not in names
+        return low if known else "{id}"
+    return "/".join(map(shown, str(path or "/").split("?")[0].split("/")))
 
 
 # -- the file --------------------------------------------------------------------
@@ -101,9 +127,35 @@ def load(client: str, folder: Path | str = "") -> dict[str, Any]:
     if not isinstance(doc, dict) or doc.get("client") != client:
         raise MemoryRefused(f"the file in the place of client {client}'s memory belongs to another client; "
                             "it is neither used nor changed")
-    if doc.get("schema") != SCHEMA or not isinstance(doc.get("hosts"), dict):
-        raise MemoryRefused(f"the memory of client {client} has another format")
+    if doc.get("schema") != SCHEMA or not _whole(doc.get("hosts")):
+        raise MemoryRefused(f"the memory of client {client} is damaged or has another format; it is not used")
     return doc
+
+
+def _whole(hosts: Any) -> bool:
+    """Whether every part of the file has the shape `remember` writes."""
+    def texts(value: Any) -> bool:
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+    def judged(value: Any) -> bool:
+        return isinstance(value, list) and all(
+            isinstance(j, dict) and all(isinstance(j.get(k), str) for k in ("check", "verdict", "version", "on")) for j in value)
+    return isinstance(hosts, dict) and all(
+        isinstance(h, dict) and texts(h.get("technologies")) and isinstance(h.get("endpoints"), dict)
+        and all(isinstance(e, dict) and texts(e.get("roles")) and judged(e.get("judged")) for e in h["endpoints"].values())
+        for h in hosts.values())
+
+
+def _write(path: Path, doc: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        path.parent.chmod(0o700)
+    security.write_private_credential_file(path, json.dumps(doc, sort_keys=True, indent=1) + "\n")
+
+
+def _product(text: str) -> bool:
+    found = _PRODUCT.fullmatch(text)
+    return found is not None and found[1].lower() in _PRODUCTS
 
 
 def delete(client: str, folder: Path | str = "") -> bool:
@@ -131,7 +183,7 @@ def products_in(captures: Any) -> list[str]:
     for capture in captures or []:
         headers = capture.get("response_headers") if isinstance(capture, dict) else getattr(capture, "response_headers", None)
         for name, value in (headers or {}).items():
-            if str(name).lower() in ("server", "x-powered-by") and _PRODUCT.fullmatch(first := str(value).split(" (")[0].split(",")[0].strip()):
+            if str(name).lower() in ("server", "x-powered-by") and _product(first := str(value).split(" (")[0].split(",")[0].strip()):
                 found[first] = None
     return list(found)[:_MAX_PRODUCTS]
 
@@ -173,7 +225,7 @@ def remember(client: str, base_url: str, state: Any, *, roles: Any, captures: An
         for name in list(host["endpoints"])[:-_MAX_ENDPOINTS]:
             del host["endpoints"][name]
         host["technologies"] = list(dict.fromkeys([*products_in(captures), *host["technologies"]]))[:_MAX_PRODUCTS]
-        atomic_write(path_of(client, folder), doc)
+        _write(path_of(client, folder), doc)
     return len(fresh)
 
 
@@ -198,7 +250,7 @@ def hints(client: str, base_url: str, *, versions: dict[str, str] | None = None,
                   and _CHECK.fullmatch(str(j.get("verdict"))) and re.fullmatch(r"\d{4}-\d\d-\d\d", str(j.get("on")))]
         endpoints[name] = {"roles": [r for r in kept.get("roles") or [] if r in _ROLES], "judged": judged}
     return {"endpoints": endpoints,
-            "technologies": [t for t in host.get("technologies") or [] if _PRODUCT.fullmatch(str(t))][:_MAX_PRODUCTS]}
+            "technologies": [t for t in host.get("technologies") or [] if _product(t)][:_MAX_PRODUCTS]}
 
 
 def main(argv: list[str] | None = None) -> int:

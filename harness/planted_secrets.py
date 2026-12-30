@@ -13,6 +13,10 @@ it (`Watch.look`). Seen in an answer to an agent's request, `settle` decides by 
 - the ordinary request of the same endpoint, as the same user, is answered and does not;
 - nor do the ordinary request and the start page without a login.
 
+An address nobody altered (a GET without a query, of ordinary characters) is an ordinary page: an
+account that reads the value there proves nothing, unless the value was filed under an
+access-control class and `--not-for` names that account or its role.
+
 Then it is proof that the endpoint reads what it must not. It proves nothing, and the result
 says why, when anybody can read the value without the flaw (the ordinary page shows it, or a
 plain address without a login), or when a request of this run carried the value first: then
@@ -39,6 +43,9 @@ KINDS = ("file", "row", "variable")
 _FILE_NAME = "planted-secrets.json"
 _PLAIN_ADDRESS = re.compile(r"/?(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/?)*")
 _MAX_HITS = 20
+_ACCESS_CLASSES = frozenset({"idor", "auth", "cross_identity_write"})
+# Headers that make no page another one.
+_USUAL_HEADERS = frozenset({"user-agent", "accept", "accept-language", "accept-encoding", "content-type"})
 _lock = threading.Lock()
 
 
@@ -51,6 +58,7 @@ class Planted:
     where: str = ""
     proves: str = "info_disclosure"     # the class a proof is filed under
     run_id: str = ""                    # the run it serves; "" until one starts
+    not_for: str = ""                   # the role or account that must not read it (access-control classes)
 
 
 @dataclass
@@ -79,19 +87,22 @@ def _read(folder: Path) -> list[Planted]:
 
 
 def _write(folder: Path, rows: list[Planted]) -> None:
-    from harness.run_changes import atomic_write
-    atomic_write(folder / _FILE_NAME, [vars(row) for row in rows])
-    (folder / _FILE_NAME).chmod(0o600)
+    from harness.security import write_private_credential_file
+    folder.mkdir(parents=True, exist_ok=True)
+    write_private_credential_file(folder / _FILE_NAME, json.dumps([vars(row) for row in rows], indent=1))
 
 
-def new(folder: Path, *, host: str, kind: str, where: str, proves: str) -> Planted:
+def new(folder: Path, *, host: str, kind: str, where: str, proves: str, not_for: str = "") -> Planted:
     from harness.categories import canonicalize
     host, where = host.strip().lower(), " ".join(where.split())
     if kind not in KINDS or not where or not host or re.search(r"[/\s@]", host):
         raise ValueError(f"needs --host, --where and --kind ({', '.join(KINDS)})")
     if not canonicalize(proves):
         raise ValueError(f"--proves names no vulnerability class: {proves!r}")
-    row = Planted("ps-" + secrets.token_hex(4), "HPS" + secrets.token_hex(16), host, kind, where[:200], proves)
+    if not_for and canonicalize(proves) not in _ACCESS_CLASSES:
+        raise ValueError("--not-for belongs to an access-control class (for example idor)")
+    row = Planted("ps-" + secrets.token_hex(4), "HPS" + secrets.token_hex(16), host, kind, where[:200], proves,
+                  not_for=not_for.strip().lower())
     with _lock:
         _write(folder, [*_read(folder), row])
     return row
@@ -147,6 +158,18 @@ def result_of(run: Any) -> dict[str, Any]:
         "settled": list(watch.settled)}}
 
 
+def _accounts(run: Any, headers: dict[str, str], session_ref: str | None) -> set[str]:
+    """The names and the role of the account a request was sent as."""
+    from harness.security import is_identity_credential_header
+    login = {k.lower(): v for k, v in headers.items() if is_identity_credential_header(k)}
+    out: set[str] = set()
+    for s in run.sessions.identities():
+        own = {k.lower(): v for k, v in (s.headers or {}).items() if is_identity_credential_header(k)}
+        if s.session_id == session_ref if session_ref is not None else login and own == login:
+            out |= {str(n).lower() for n in (s.role, s.name, s.principal_id) if n}
+    return out
+
+
 async def judge(run: Any, hit: Hit, ordinary: Any, *, session_ref: str | None = None,
                 reads_only: bool = False) -> tuple[Any | None, str]:
     """(the confirmed ValidationResult, "") or (None, why it proves nothing). The login of the
@@ -176,13 +199,19 @@ async def judge(run: Any, hit: Hit, ordinary: Any, *, session_ref: str | None = 
     if (hit.method, hit.url, hit.body or "") == (ordinary.method, ordinary.url, body or "") \
             and {k.lower(): v for k, v in hit.headers.items()}.items() <= {k.lower(): v for k, v in plain.items()}.items():
         return None, "the ordinary page shows the value: it can be read without a flaw"
+    there = urlsplit(hit.url)
+    kept = {k.lower(): v for k, v in plain.items()}
+    altered = [k for k, v in hit.headers.items() if kept.get(k.lower()) != v and k.lower() not in _USUAL_HEADERS
+               and not is_identity_credential_header(k)]
+    if hit.method == "GET" and not there.query and not hit.body and not altered and _PLAIN_ADDRESS.fullmatch(there.path) \
+            and hit.planted.not_for not in _accounts(run, plain, session_ref):
+        return None, "an ordinary page shows it to this account"       # nobody altered the address
     control = await send(ordinary.method, ordinary.url, plain, body)
     if not control.ok or control.status is None or control.status >= 400:
         return None, f"the ordinary page was not answered ({control.status or control.outcome}), so there is no control"
     if value in (control.body or ""):
         return None, "the ordinary page shows the value: it can be read without a flaw"
     stranger = [(ordinary.method, ordinary.url, body), ("GET", urljoin(ordinary.url, "/"), None)]
-    there = urlsplit(hit.url)
     if hit.method == "GET" and there.path != urlsplit(ordinary.url).path and not there.query \
             and _PLAIN_ADDRESS.fullmatch(there.path):
         stranger.append(("GET", hit.url, None))         # an ordinary address: is it simply public?
@@ -255,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("--host", "--kind", "--where"):
         make.add_argument(name, required=True)
     make.add_argument("--proves", default="info_disclosure", help="the vulnerability class a proof is filed under")
+    make.add_argument("--not-for", default="", help="the role or account of the run that must not read it")
     commands.add_parser("list")
     commands.add_parser("remove").add_argument("id")
     args = parser.parse_args(argv)
@@ -265,7 +295,8 @@ def main(argv: list[str] | None = None) -> int:
         folder = folder_of(load_config().typed)
     if args.action == "new":
         try:
-            row = new(folder, host=args.host, kind=args.kind, where=args.where, proves=args.proves)
+            row = new(folder, host=args.host, kind=args.kind, where=args.where, proves=args.proves,
+                      not_for=args.not_for)
         except ValueError as e:
             print(f"refused: {e}")
             return 2

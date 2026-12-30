@@ -241,6 +241,8 @@ class ChainDiscoveryMixin:
         disc._worklist_kwargs["scanner_overlap_appendix"] = scanner_overlap.enabled(
             getattr(args.run_context, "config", None))
         disc._knowledge = run_knowledge.of(self.settings, args.base_url, getattr(self, "validator_registry", None))
+        if args.run_context is not None:
+            args.run_context.surface = disc.state
         planted_secrets.arm(self.settings, args.run_context, args.base_url)
         if (steer := run_steering.box_of(args.run_context)) is not None:
             disc._worklist_kwargs["steer"] = steer

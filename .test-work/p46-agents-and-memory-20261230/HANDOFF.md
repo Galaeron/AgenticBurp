@@ -27,10 +27,15 @@ Manual: USER_MANUAL.md, from "Several iterative agents, and backup models" to "S
 
 ## Decisions taken here, to be checked
 - While a proof runs, no other agent of the sweep sends. An endpoint has one worker at a time.
-- A backup on the operator's own second server counts as "elsewhere" and must be named.
+- A backup further out than the role's own model (this machine, own server, any other or a cloud model) must be
+  named. With `max_cost_usd` set, one off this machine needs a stated cost or its own price. All checked at the start.
 - The effort budget's last tokens go to one call; without a worker pool its admission is as before.
 - Only the iterative agent reads facts; the passive agents run before the graph exists.
-- A role that is no common role word is kept as "other"; hosts are kept as digests.
+- An address keeps known route words only, products come from a fixed list, a role that is no common role word is
+  kept as "other", hosts as digests. Segments an API description writes as fixed text are not added to the words.
+- The memory file is written as the token file is (owner only, Windows too); its folder is 0700 on POSIX only.
+- An address nobody altered proves nothing for the account that reads it, but for an access-control class with
+  `--not-for`.
 - `leave_out` works on an address, for every method; a send that restores something still goes out.
 - A planted value serves the next run on its host. Its proof is filed under the class the operator named,
   as leg `planted_secret`; it is not a validator of the registry and has no row in the catalog.
@@ -44,8 +49,8 @@ Manual: USER_MANUAL.md, from "Several iterative agents, and backup models" to "S
 - Not run for real: Docker (scripts and fuzzing use a stand-in for the container), any model, any search service.
 
 ## Checks
-Each new module in its own process: test_iterative_workers 14, test_backup_models 16, test_run_knowledge 17,
-test_run_steering 10, test_web_search 9, test_planted_secrets 10, test_unsafe_agent_scripts 10,
+Each new module in its own process: test_iterative_workers 14, test_backup_models 19, test_run_knowledge 22,
+test_run_steering 10, test_web_search 10, test_planted_secrets 11, test_unsafe_agent_scripts 10,
 test_function_fuzz 7. One worker: 12 prompts and 8 requests of a loopback sweep are identical to `f634a3a`
 (compared once by hash; the request list is pinned in the test). ruff, mypy, import rules, error policy, history
 references and the settings stub pass. Smoke and the full suite: see the last lines.

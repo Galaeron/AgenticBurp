@@ -14,7 +14,7 @@ from harness.config_model import ConfigError, build_config
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient, OllamaError, backend_options, staged
 from harness.ollama_client_errors import (ModelCostLimitError, ModelServiceRefusedError, OllamaCloudModelRefusedError,
-                                          OllamaPacerTimeoutError)
+                                          OllamaPacerTimeoutError, OllamaTransientError)
 from harness.testing_fixtures.fake_store import temp_store
 
 
@@ -164,6 +164,48 @@ class SwitchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.ask(client), {"a": 1})
         self.assertEqual((down.models, other.models), (["own"], ["spare"]))
 
+    async def test_every_step_outwards_needs_the_operators_word(self):
+        there = {"model": "big", "base_url": "https://models.example.org", "price_per_million": {"input": 1, "output": 1}}
+        for named, asked in (([], 0), (["big"], 1)):
+            server = ModelServer(self, own=503)
+            reset_ollama_circuit_breaker()
+            config = build_config({"ollama": {"base_url": "http://gpu.lan:11434", "own_hosts": ["gpu.lan"], "transient_retries": 0,
+                                              "allow_cloud_models": True},
+                                   "model_backups": {"iterative": [there], "off_machine_allowed": named}}).typed
+            client = OllamaClient(base_url="http://gpu.lan:11434", **backend_options(config.ollama))
+            backup_models.attach(client, config)
+            down = OllamaTransientError("down")
+            with mock.patch.object(OllamaClient, "_chat", autospec=True, side_effect=down) as chat, \
+                    self.assertRaises(OllamaTransientError):
+                await self.ask(client)
+            self.assertEqual([c.args[1] for c in chat.call_args_list], ["own"] + ["big"] * asked)
+            self.assertEqual(server.models, [])
+
+    async def test_a_backups_own_fault_does_not_replace_the_error(self):
+        server = ModelServer(self, own=503, last={"a": 9})
+        client = client_of(server, {"iterative": ["broken", "last"]})
+        real = client._chat
+
+        async def chat(model, *a, **k):
+            if model == "broken":
+                raise ValueError("a fault of ours")
+            return await real(model, *a, **k)
+        with mock.patch.object(client, "_chat", chat):
+            self.assertEqual(await self.ask(client), {"a": 9})
+
+    def test_a_backup_that_cannot_be_used_stops_the_start(self):
+        server = ModelServer(self)
+        with mock.patch.dict("os.environ"):
+            for entry, limit in (({"model": "m", "base_url": "https://h.test", "api_key_env": "NO_SUCH_KEY_HERE"}, None),
+                                 ({"model": "m", "base_url": "http://169.254.169.254"}, None),
+                                 ({"model": "m", "base_url": "https://h.test"}, 5), ("big-cloud", 5)):
+                with self.assertRaises(ValueError, msg=str(entry)):
+                    client_of(server, {"iterative": [entry]}, allow_cloud_models=True, max_cost_usd=limit,
+                              price_per_million={"input": 0, "output": 0})
+        priced = {"model": "m", "base_url": "https://h.test", "price_per_million": {"input": 3, "output": 15}}
+        client = client_of(server, {"iterative": [priced]}, max_cost_usd=5, price_per_million={"input": 0, "output": 0})
+        self.assertEqual(client.backups._client(client, client.backups.ranked["iterative"][0]).cost.price, (3.0, 15.0))
+
     async def test_tasks_do_not_see_each_others_switches(self):
         server = ModelServer(self, own=503, spare={"a": 1})
         client = client_of(server, {"iterative": ["spare"]})
@@ -223,7 +265,9 @@ class SettingsTests(unittest.TestCase):
 
     def test_what_cannot_be_read_stops_the_start(self):
         for section in ({"agent": ["x"]}, {"agents": "x"}, {"agents": [""]}, {"agents": [{"base_url": "http://h"}]},
-                        {"agents": [{"model": "m", "key": "k"}]}, {"agents": [{"model": "m", "api_key_env": "K"}]}):
+                        {"agents": [{"model": "m", "key": "k"}]}, {"agents": [{"model": "m", "api_key_env": "K"}]},
+                        {"agents": [{"model": "m", "base_url": "ftp://x"}]}, {"agents": [{"model": "m", "base_url": "http://u:p@h"}]},
+                        {"agents": [{"model": "m", "price_per_million": {"input": 1}}]}):
             with self.assertRaises(ConfigError, msg=str(section)):
                 build_config({"model_backups": section})
 

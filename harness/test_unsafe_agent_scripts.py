@@ -137,7 +137,7 @@ class WhatItProvesTests(_Case):
         json.dumps(kept)
 
     async def test_a_public_page_or_no_control_proves_nothing(self):
-        for printed, base, why in (('REPLAY {"path": "/public"}', True, "anybody can read"),
+        for printed, base, why in (('REPLAY {"path": "/public"}', True, "an ordinary page shows it"),
                                    ('REPLAY {"path": "/read", "query": {"f": "../f"}}', False, "no control")):
             ex = self.executor(_Launcher(printed))
             result = (await ex.execute("script", {"code": "x", **({"base_ref": self.ref} if base else {})})).result
