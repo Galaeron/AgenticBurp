@@ -26,7 +26,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from harness import store
+from harness import store, team_access
 from harness.config_model import LoadedConfig, Settings, build_config
 
 if TYPE_CHECKING:
@@ -268,6 +268,8 @@ class HarnessServer:
             raise HTTPException(status_code=403, detail=f"{action} refused: {out_of_scope_reason(url, allowed)}")
 
     def _require_auth(self, authorization: str | None) -> None:
+        if team_access.current() is not None:   # the team guard let this request in (server_team)
+            return
         # Loopback stays convenient for the Burp extension by default; a remotely
         # reachable deployment must prove possession of a bearer token.
         if _is_loopback(self._SERVER_HOST) and not self._BEARER_TOKEN:
@@ -284,6 +286,8 @@ class HarnessServer:
     def _require_read_auth(self, authorization: str | None) -> None:
         """Require the effective credential for sensitive reads, including loopback.
         See docs/PRIVACY.md."""
+        if team_access.current() is not None:
+            return
         token = self._mutation_token()
         if not token or not authorization or not secrets.compare_digest(
                 authorization, f"Bearer {token}"):
@@ -452,6 +456,8 @@ class HarnessServer:
         from harness.job_status import JobStatusStore
         jobs = {j["job_id"]: j for j in stored}
         for job_id, job in self._INVESTIGATE_JOBS.items():
+            if team_access.hidden(job["host"]):
+                continue
             kept = jobs.get(job_id)
             if kept is None or job["status"] in self._RUNNING_STATUSES or job.get("persistence_error") \
                     or kept["status"] != job["status"]:
@@ -508,6 +514,9 @@ def build_app(srv: HarnessServer, *, routers: tuple | None = None) -> FastAPI:
             request_host = request.url.hostname
             if not origin_host or not request_host or origin_host.lower() != request_host.lower():
                 return JSONResponse(status_code=403, content={"detail": "cross-origin request rejected"})
+        if srv.settings.team.enabled:
+            from harness import server_team
+            return await server_team.guard(srv, request, call_next)
         if request.method in _MUTATING_METHODS:
             expected = srv._mutation_token()
             if expected:

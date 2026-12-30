@@ -1,7 +1,7 @@
 """harness.store: the SQLite state store, as a facade over its repository modules.
 
 Callers outside the store keep importing from here: every store name (functions, classes,
-constants and the state) is bound on this module. The code lives in fourteen modules:
+constants and the state) is bound on this module. The code lives in fifteen modules:
 
     store_state         the mutable process state (database path, selection, locks, stats)
     store_ddl           the DDL strings and their version constants
@@ -15,6 +15,7 @@ constants and the state) is bound on this module. The code lives in fourteen mod
     store_observations  exchange observations
     store_plans         test plans, submissions, plane/plan dispatch
     store_proofs        proof records and the content-addressed evidence blobs
+    store_team          whose host an id leads to, for an account that sees some clients only
     store_ledger        ledger_events plus the ledger_chain side table
     store_engagement    engagement snapshots, knowledge, coverage, identities, saved declarations
     store_maintenance   blob retention, the host wipe, engagement close and retention
@@ -107,6 +108,9 @@ from harness.store_proofs import (
     put_evidence_blob, iter_evidence_blobs, get_evidence_blob, evidence_blob_resolves,
     proofs_for_run, stored_proof_artifacts_resolve, _observation_resolves,
     BLOB_RESOLVED, BLOB_MISSING, BLOB_HASH_MISMATCH, read_evidence_blob,
+)
+from harness.store_team import (
+    _HOST_TABLES, _REFERENCE_HOSTS, _all_hidden, hides_fingerprint, hides_plan, hides_reference, host_is_known,
 )
 from harness.store_ledger import (
     _CHAIN_HEAD, persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK,

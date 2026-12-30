@@ -518,13 +518,14 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
         typed = config_model(config_path).model_validate(_without_deprecated(cfg))
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
-    from harness import backup_settings, client_name, config_schema
+    from harness import backup_settings, client_name, config_schema, team_access
     result = config_schema.validate_config(cfg)
     if result.errors:
         raise ConfigError(result.errors)
     try:
         backup_settings.of_settings(typed)
         client_name.client_id(cast(Any, typed).engagement.client)
+        team_access.check_settings(typed)
     except ValueError as e:
         raise ConfigError([str(e)]) from None
     return typed

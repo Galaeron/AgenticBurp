@@ -7,6 +7,7 @@
 | Pipelines, agents, validators and profiles in detail | [HOW_IT_WORKS.md](HOW_IT_WORKS.md) |
 | Every HTTP route and refusal code | [API.md](API.md) |
 | Run it safely (first run, scope, speed, data handling, benchmark) | [USER_MANUAL.md](USER_MANUAL.md) |
+| Work as a team: accounts, clients, how to reach the server | [TEAM.md](TEAM.md) |
 | Known issues, gaps and roadmap (read before trusting results) | [LIMITATIONS.md](LIMITATIONS.md) |
 | Declare protected routes for missing-auth confirmation | [PROTECTED_ROUTES.md](PROTECTED_ROUTES.md) |
 | Find the production owner of a behavior | [ARCHITECTURE.md](ARCHITECTURE.md) |

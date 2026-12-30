@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException
 
-from harness import security, store, tool_runner_tags
+from harness import security, server_team, store, team_access, tool_runner_tags
 from harness.api_models import AnalysisJob, documented
 from harness.models import AnalysisRequest
 from harness.run_context import CANCEL_OPERATOR
@@ -66,7 +66,7 @@ def _finish(srv: HarnessServer, job: dict, task: asyncio.Task) -> None:
 def _known_job(srv: HarnessServer, job_id: str) -> dict:
     srv._evict_analysis_jobs()
     job = srv._ANALYSIS_JOBS.get(job_id)
-    if job is None:
+    if job is None or team_access.hidden(job["host"]):
         raise HTTPException(status_code=404, detail="unknown analysis job")
     return job
 
@@ -79,6 +79,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     async def run(req: AnalysisRequest, partition: dict, tag: str):
         # Every tool this analysis starts carries the job's tag, so the cancel route can
         # stop its process trees.
+        team_access.leave()
         tool_runner_tags.bind_run_tag(tag)
         return await srv.orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,
                                               **partition)
@@ -94,6 +95,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             raise HTTPException(status_code=503, detail="too many analyses are running; retry later",
                                 headers={"Retry-After": "5"})
         partition = admit_analysis(srv, req)
+        await asyncio.to_thread(server_team.claim_target, srv, req.exchange.url)
         url = security.redact_secrets_in_url(req.exchange.url)
         job: dict = {"job_id": _uuid.uuid4().hex, "host": store.host_of(req.exchange.url), "url": url,
                      "status": "running", "started_at": _time.time(), "finished_at": None,

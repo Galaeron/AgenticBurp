@@ -19,6 +19,7 @@ from harness import store_ddl
 from harness import store_findings
 from harness import store_schema
 from harness import store_state
+from harness import team_access
 
 
 class EngagementRevisionConflict(ValueError):
@@ -92,6 +93,8 @@ def save_engagement(host: str, state: dict, *, engagement_id: str = "",
 
 def load_engagement(host: str, *, engagement_id: str = "") -> dict | None:
     """Read only the requested (engagement_id, host) partition, with revision."""
+    if team_access.hidden(host):
+        return None
     engagement_id = store_rows._engagement_partition(engagement_id)
     conn = store_schema._connect()
     try:
@@ -289,6 +292,8 @@ def coverage_report(host: str) -> list[dict]:
     carrying a status and (where applicable) a pointer to the specific
     evidence row that produced it -- so the status is auditable, not just
     asserted."""
+    if team_access.hidden(host):
+        return []
     from harness.coverage_status import RunRow, summarize
     from harness.security import redact_secrets_in_url
     conn = store_schema._connect()
@@ -424,6 +429,8 @@ def sessions_for_host(host: str) -> list[dict]:
     """All sessions captured for a host, joined with the identity name --
     this is what replaces manually picking a captured exchange out of a
     JOptionPane list with no persistent identity label attached to it."""
+    if team_access.hidden(host):
+        return []
     conn = store_schema._connect()
     try:
         rows = conn.execute(

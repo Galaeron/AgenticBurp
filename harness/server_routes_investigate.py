@@ -24,7 +24,7 @@ from pydantic import BaseModel as _BaseModel, Field, StrictBool
 
 import harness.arrival_dedupe as _arrival_dedupe
 import harness.run_manifest as _run_manifest
-from harness import review_outcome, security, store, tool_runner_tags
+from harness import review_outcome, security, server_team, store, team_access, tool_runner_tags
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness import traffic_marker, traffic_marker_check
@@ -121,6 +121,8 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
     """Admission before any job/task exists or any target request is made:
     (unsafe_ack, target_host, allowed_hosts), or the HTTPException that refuses."""
     srv._require_auth(authorization)
+    server_team.require_target(req.base_url)
+    server_team.require_plain_run(req)
     unsafe_ack = admit_unsafe_mode(srv.settings, req.unsafe_mode)
     try:  # Refuse before a job exists, so the client sees why (409)
         from harness import model_egress
@@ -423,6 +425,7 @@ class _InvestigateJob:
             self.job.pop("finishing", None)
 
     async def run(self):
+        team_access.leave()   # the run works for the harness, whoever started it
         job, run_context = self.job, self.run_context
         # Every tool this job starts carries its run id (tool_runner run tag),
         # so the cancel route can stop its process trees.
@@ -555,6 +558,7 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
         a job_id to poll. The job is cancellable. This is the single API entry to
         investigate_engagement."""
         unsafe_ack, target_host, allowed_hosts = _admit_request(srv, host, req, authorization)
+        await asyncio.to_thread(server_team.claim_target, srv, req.base_url)
         from harness import role_crawl
         req, declarations_source = await _apply_saved_declarations(host, req)
 

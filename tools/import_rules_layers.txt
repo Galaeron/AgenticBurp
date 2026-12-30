@@ -100,6 +100,7 @@ harness.withheld_values
 harness.source_identity
 harness.stated_cookies
 harness.task_graph
+harness.team_access
 harness.telemetry
 harness.trust_fields
 harness.unlabelled_secrets
@@ -164,6 +165,7 @@ harness.knowledge
 harness.run_journal
 harness.self_ownership
 harness.store*
+harness.team_*
 
 [run]
 # The run's policy executor and every way it reaches the target.

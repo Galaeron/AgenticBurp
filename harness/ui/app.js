@@ -181,6 +181,7 @@
           try {
             const r = await act("Checking token", () => api("GET", "/pairing/check"));
             S.overview = null;
+            await overview(true).catch(() => {});
             out.replaceChildren(badge(r.status || "ok", "ok"));
           } catch (e) { out.replaceChildren(badge("refused: " + e.detail, "bad")); }
         } }),
@@ -193,6 +194,10 @@
 
   async function overview(force) {
     if (!S.overview || force) S.overview = await api("GET", "/ui/api/overview");
+    const role = (S.overview.team || {}).role;   // an account below owner: the tabs it has nothing in
+    for (const b of document.querySelectorAll("#tabs .tab")) {
+      b.hidden = !!role && (b.dataset.tab === "settings" || b.dataset.tab === "unsafe" || (role === "reader" && b.dataset.tab === "start"));
+    }
     return S.overview;
   }
 

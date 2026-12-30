@@ -188,7 +188,10 @@ def _add_suppression_routes(srv: HarnessServer, router: APIRouter) -> None:
         worded summary for the same underlying issue won't match).
         """
         srv._require_auth(authorization)
-        await asyncio.to_thread(store.suppress_finding, req.fingerprint, req.reason)
+        try:
+            await asyncio.to_thread(store.suppress_finding, req.fingerprint, req.reason)
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from None
         return {"fingerprint": req.fingerprint, "reason": req.reason, "suppressed": True}
 
     @router.delete("/findings/suppress/{fingerprint}")
