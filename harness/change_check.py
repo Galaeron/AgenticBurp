@@ -44,15 +44,14 @@ def plain(text: object, most: int = 200) -> str:
 def affected(folder: str, since: str) -> list[str]:
     """The routes the change goes through. A route whose text is not plain cannot be tested by name."""
     from harness.config_model import ConfigError, load_config
-    from harness.source_fix import change
+    from harness.source_map.__main__ import changed
     from harness.source_map.build import build
     from harness.source_map.folder import Limits
     try:
         settings = load_config().typed.source
         limits = Limits(**{name: getattr(settings, name) for name in Limits.__dataclass_fields__})
         found = build(folder, limits)
-        made = change.since(folder, since, limits)
-        routes = change.touched(found, made).rows(found, made)["routes"]
+        routes = changed(folder, since, found, limits)["routes"]
     except (ValueError, ConfigError) as e:
         raise CannotTest(f"the source was not read: {plain(e)}") from None
     except OSError as e:

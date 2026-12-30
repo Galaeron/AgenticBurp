@@ -140,8 +140,7 @@ def _add_engagement_store_routes(srv: HarnessServer, router: APIRouter) -> None:
         counts.update({key: files[key] for key in ("indexed_leads", "journal_units", "cache_entries")})
         counts["investigation_jobs"] = await asyncio.to_thread(srv._delete_host_jobs, host)
         counts["analysis_jobs"] = srv._delete_host_analyses(host)
-        if shared := await asyncio.to_thread(team_work.forget, host):
-            counts["team_work"] = shared
+        counts.update(await asyncio.to_thread(team_work.wiped, host))
         # The wipe acts on the store this process uses ('' = legacy single store).
         return {"host": host, "wiped": counts, "engagement_store": store.active_engagement(),
                 "files": files["files"], "not_removed": {"files": files["failed"], "running_jobs": going},

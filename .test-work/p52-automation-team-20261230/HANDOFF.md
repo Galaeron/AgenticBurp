@@ -49,7 +49,19 @@ A report over more than one host asks `team_access.hidden` for each.
 
 ## Tests
 
-`python -m harness.suite full` on the last code commit: running when this was written; the result replaces this line.
+`python -m harness.suite full` once, on `29241a6` (Linux, Python 3.14.6, 43 minutes): **exit code 1**. Unit part: 839 modules, 12,856
+tests, 10 skipped, 4 modules failed. The pytest-native and evaluation parts passed.
+
+| Failed module | Cause | Now |
+|---|---|---|
+| `test_engagement_stage_contracts` | this batch: `_add_engagement_store_routes` was 81 lines, 80 are allowed | repaired, passes |
+| `test_source_fix` | this batch: only the source map's command may import `source_fix`; `change_check` did too | repaired (it asks `source_map.__main__.changed`), passes |
+| `test_execution_proof_table` | fails the same way on the base commit `5926953` | not touched |
+| `test_prompt_files` | fails the same way on the base commit `5926953` | not touched |
+
+The two repairs came after the suite; it was not run again. After them these ran in their own process with exit 0: both repaired modules,
+`test_source_map`, `test_change_check`, `test_change_check_run`, `test_team_work`, `test_store_facade`, `test_server_create_app`,
+`test_orchestrator_precondition` and the nine modules named for every push.
 
 Each touched module in its own process: exit 0 (see the messages of the session). The guards were taken out one by one (15 places: host check, role,
 missing route, reads in the store and the job store, versions, token state, program's routes, "not tested", the log's plain text, the mark of

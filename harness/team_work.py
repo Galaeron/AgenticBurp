@@ -124,6 +124,12 @@ def of_object(host: str, thing: str, kind: str = "issue") -> dict:
         return {**_state(conn, key), "history": _history(conn, key)}
 
 
+def wiped(host: str) -> dict[str, int]:
+    """forget(), as the host wipe counts it; {} when there was nothing."""
+    gone = forget(host)
+    return {"team_work": gone} if gone else {}
+
+
 def forget(host: str) -> int:
     """Remove a host's shared work (the host wipe); how many objects it had."""
     if not team_db.db_path().exists():
