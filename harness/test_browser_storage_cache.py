@@ -2,8 +2,10 @@
 import asyncio
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from harness.browser_driver_storage import TunnelContext
+from harness.browser_driver_tunnel import BrowserTunnel, TunnelKeys
 from harness.test_browser_storage import _CHROMIUM, PartCases, Target, run_check
 from harness.testing_fixtures import storage_pages as sp
 from harness.testing_fixtures.chromium import NOT_INSTALLED
@@ -31,6 +33,21 @@ class PageTests(PartCases, unittest.TestCase):
                 result = run_check(target, "cached", kind)
                 self.assertEqual(result.status, status, result.summary)
 
+    def test_a_port_of_ours_that_closed_is_opened_again(self):
+        """As asyncio does on Windows when a client gives up before it is accepted."""
+        real, closed = TunnelContext.visit, []
+
+        async def visit(self, url, *args, **kw):
+            for listener in self.tunnel._server._sockets:
+                asyncio.get_running_loop()._stop_serving(listener)
+            closed.append(url)
+            return await real(self, url, *args, **kw)
+        with mock.patch.object(TunnelContext, "visit", visit), Target(sp.Shop()) as target:
+            result = run_check(target, "cached", "max_age")
+            self.assertEqual(result.status, "confirmed", result.summary)
+            self.assertEqual((target.shop.logins, target.shop.logouts), (9, 9))
+        self.assertEqual(len(closed), 18)
+
     def test_each_proof_ends_what_it_signed_in(self):
         with Target(sp.Shop()) as target:
             result = run_check(target, "cached", "max_age")
@@ -52,7 +69,7 @@ class LatePageTests(unittest.TestCase):
 
             async def wait_for_load_state(self, state, **kw):
                 done.append(state)
-        context = TunnelContext(SimpleNamespace(empty_url="empty", page_seconds=1), None, None, None)
+        context = TunnelContext(SimpleNamespace(empty_url="empty", page_seconds=1), None, None, BrowserTunnel(None, TunnelKeys()))
         self.done = done
         asyncio.run(context._to_empty(Page()))
         return done
@@ -69,6 +86,14 @@ class LatePageTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "refused"):
             self._to_empty("refused")
         self.assertEqual(self.done, ["empty"])
+
+    AWAY = "Page.goto: net::ERR_PROXY_CONNECTION_FAILED at empty"
+
+    def test_a_step_that_did_not_reach_our_own_port_is_made_again(self):
+        self.assertEqual(self._to_empty(self.AWAY, self.AWAY), ["empty"] * 3)
+        with self.assertRaisesRegex(RuntimeError, "ERR_PROXY"):
+            self._to_empty(*[self.AWAY] * 99)
+        self.assertEqual(self.done, ["empty"] * 5)
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@ from harness.browser_driver_router import _MAX_NAVIGATION_BODIES, _NAVIGATION_BO
 _HEAD_BYTES = 65_536
 _BODY_BYTES = 2_000_000
 _READ_SECONDS = 20.0
+_CONNECT_TRIES = 5
 _KINDS = {"document": "document", "iframe": "document", "frame": "document", "style": "stylesheet", "image": "image",
           "font": "font", "script": "script", "serviceworker": "script", "worker": "script", "sharedworker": "script",
           "manifest": "manifest", "audio": "media", "video": "media", "track": "media", "empty": "fetch"}
@@ -158,16 +159,34 @@ class BrowserTunnel:
         self.working = 0                 # requests that are being answered now
         self.workers_seen = 0            # requests for a service worker's own script
         self._server: asyncio.Server | None = None
+        self._port = 0
         self._tasks: set[asyncio.Task] = set()
 
     async def start(self) -> "BrowserTunnel":
         self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0, limit=_HEAD_BYTES)
+        self._port = self._server.sockets[0].getsockname()[1]
         return self
+
+    async def goto(self, page, url: str, **options) -> Any:
+        """`page.goto`, again when the browser did not reach this port: nothing went out then, to the target either."""
+        for left in range(_CONNECT_TRIES - 1, -1, -1):
+            try:
+                return await page.goto(url, **options)
+            except Exception as e:  # boundary: any other error is the caller's
+                if not left or "ERR_PROXY_CONNECTION_FAILED" not in str(e):
+                    raise
+            await self._listen_again()
+            await asyncio.sleep(0.2)
+
+    async def _listen_again(self) -> None:
+        """On Windows asyncio closes a listening socket for good once a client gives up before it is accepted."""
+        if self._server is not None and all(one.fileno() == -1 for one in self._server.sockets):
+            self._server = await asyncio.start_server(self._serve, "127.0.0.1", self._port, limit=_HEAD_BYTES)
 
     @property
     def address(self) -> str:
         assert self._server is not None
-        return f"http://127.0.0.1:{self._server.sockets[0].getsockname()[1]}"
+        return f"http://127.0.0.1:{self._port}"
 
     async def prime(self, context, origin: str) -> None:
         """Open an address of `origin` that is answered here, and give the browser the name and password when
@@ -184,7 +203,7 @@ class BrowserTunnel:
         self._first = f"{origin}/agb{secrets.token_hex(12)}"
         try:
             await line.send("Fetch.enable", {"handleAuthRequests": True})
-            await page.goto(self._first, timeout=_READ_SECONDS * 1000)
+            await self.goto(page, self._first, timeout=_READ_SECONDS * 1000)
             await line.send("Fetch.disable")
         finally:
             self._first = ""
