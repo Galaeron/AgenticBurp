@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import socket
 import ssl
 import time
@@ -125,6 +126,13 @@ class WireRequest:
     url: str
     headers: tuple[tuple[str, str], ...] = ()
     body: bytes = b""
+
+
+# What each pseudo-header may look like: servers that join the parts as text and servers that parse them then name the same host.
+_HOST = r"(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9][A-Za-z0-9._-]*)(?::[0-9]{1,5})?"
+_WHOLE = rf"https?://{_HOST}/[^\\#]*"
+_NAMED = {":path": re.compile(rf"/(?!/)[^\\#]*|{_WHOLE}"), ":scheme": re.compile(rf"https?|{_WHOLE}"),
+          ":authority": re.compile(rf"{_HOST}(?:/(?!/)[^\\#]*)?"), "host": re.compile(rf"{_HOST}(?:/(?!/)[^\\#]*)?")}
 
 
 @dataclass(frozen=True)
@@ -598,6 +606,8 @@ def _admit_named(send: _Send, pseudo: Pseudo) -> None:
         raise _Refused("blocked", "a request with pseudo-headers of its own may only be a GET without a body")
     if any(not v.isascii() or not v.isprintable() or " " in v for _, v in pseudo.written(send.request.url)):
         raise _Refused("blocked", "a pseudo-header may hold printable characters without spaces only")
+    if name := next((k for k, v in pseudo.written(send.request.url) if not _NAMED[k].fullmatch(v)), ""):
+        raise _Refused("blocked", f"{name} has a form that servers read as different addresses")
     for url in pseudo.named(send.request.url):
         try:
             parts = urlsplit(url)

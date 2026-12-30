@@ -146,6 +146,8 @@ class PseudoHeadersValidator(ProbeLeg):
             return self._skip("only a refused GET of a path other than / is asked for")
         if _DESTRUCTIVE_NAVIGATION.search(path):
             return self._skip("the path reads like a state change; opening it would carry it out")
+        if path.startswith("//") or "\\" in path:
+            return self._skip("the path has a form that servers read as different addresses")
         if held := self._held_back(finding, exchange):
             return held
         if not wire_raw.h2_candidate(self.run_context, exchange.url):

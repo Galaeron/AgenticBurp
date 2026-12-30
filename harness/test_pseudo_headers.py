@@ -255,6 +255,27 @@ class NamedAddressTests(PseudoCase):
                 self.assertFalse(got.executed)
                 self.assertEqual(pair.seen, [])
 
+    def test_a_form_that_servers_join_differently_stops_the_send(self):
+        h = "h.example"
+        paths = (f"@{h}/", f"//{h}/", f".{h}/a", f"\\\\{h}/", f"/\\{h}/", f":80@{h}/", f"https:{h}/", f"https:/{h}/", f"http:///{h}/", "*", "?a=1")
+        cases = [Pseudo(path=(p,)) for p in paths] + [Pseudo(path=("/", p)) for p in paths]
+        cases += [Pseudo(scheme=(v,)) for v in ("http:", "https:/", "http://", f"//{h}/", f"http:{h}/")]
+        cases += [cls for v in (f"@{h}", f"/{h}", f".{h}", f"\\{h}", f":80@{h}", f"127.0.0.1\\{h}", f"127.0.0.1#{h}")
+                  for cls in (Pseudo(authority=(v,)), Pseudo(host=v))]
+        for pseudo in cases:
+            with self.subTest(pseudo):
+                got, pair = self.send(pseudo)
+                self.assertFalse(got.executed)
+                self.assertEqual(pair.seen, [])
+
+    def test_a_captured_path_with_two_slashes_is_skipped(self):
+        for path in ("//h.example/admin", "/a\\b"):
+            got = asyncio.run(PseudoHeadersValidator(run_context=make_run()).validate(
+                Finding(vulnerability_class="pseudo_header_bypass", confidence=0.5, severity="medium", summary="", evidence="", suggested_test="", basis="derived"),
+                HttpExchange(url="http://127.0.0.1:9" + path, method="GET")))
+            self.assertEqual(got.status, "skipped")
+            self.assertIn("different addresses", got.summary)
+
     def test_policy_and_gate_are_asked_about_the_named_address(self):
         def policy(run):
             old = run.target_policy
