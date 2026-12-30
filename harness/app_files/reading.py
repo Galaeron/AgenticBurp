@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from harness.advisory_snapshot import AdvisorySnapshot, known_flaws
 from harness.scope_lock import host_in_scope
 
-from . import android, apple, electron, solidity
+from . import android, apple, binaries, captures, electron, firmware, solidity
 from .box import (BESIDE, MB, Box, Entry, Limits, Spent, asar_entries, cpio_entries, is_asar, odd_name, points_out, tar_entries,
                   zip_entries)
 from .report import Part, Report
@@ -23,13 +23,12 @@ from .texts import Text, printable, scan, wide
 _SIGNS: tuple[tuple[int, bytes, str], ...] = (
     (0, b"PK\x03\x04", "zip"), (0, b"PK\x05\x06", "zip"), (0, b"\x1f\x8b\x08", "gzip"), (0, b"\xfd7zXZ\0", "xz"), (0, b"BZh", "bzip2"),
     (0, b"\x28\xb5\x2f\xfd", "zstd"), (257, b"ustar\0", "tar"), (257, b"ustar ", "tar"), (0, b"070701", "cpio"), (0, b"070702", "cpio"),
-    (0, b"dex\n0", "dex"), (0, b"\x03\x00\x08\x00", "axml"), (0, b"\x02\x00\x0c\x00", "arsc"), (0, b"bplist00", "plist"),
+    (0, b"hsqs", "squashfs"), (0, b"\x7fELF", "elf"), (0, b"dex\n0", "dex"), (0, b"\x03\x00\x08\x00", "axml"), (0, b"\x02\x00\x0c\x00", "arsc"), (0, b"bplist00", "plist"),
     (0, b"\x89PNG", "picture"), (0, b"\xff\xd8\xff", "picture"), (0, b"GIF8", "picture"), (0, b"wOF", "font"), (0, b"OTTO", "font"),
     (0, b"\0\1\0\0\0", "font"), (0, b"OggS", "sound"), (0, b"ID3", "sound"), (4, b"ftyp", "film"))
-_ZIP_KINDS = {"axml", "dex", "arsc"}
 _PACKED = ("gzip", "xz", "bzip2", "zstd")
 _ENTRIES: dict[str, Callable[[bytes, Box], Iterator[Entry]]] = {
-    "zip": zip_entries, "tar": tar_entries, "cpio": cpio_entries, "asar": asar_entries}
+    "squashfs": firmware.squash_entries, "boot": firmware.boot_entries, "zip": zip_entries, "tar": tar_entries, "cpio": cpio_entries, "asar": asar_entries}
 _MOST_JSON = 16 * MB
 _VERSION = re.compile(r"^v?\d[\w.+\-~]{0,60}$")
 
@@ -41,8 +40,10 @@ def kind_of(data: bytes) -> str:
             return kind
     if data[:4] == b"RIFF":
         return "sound" if data[8:12] == b"WAVE" else "picture"
-    if is_asar(data):
-        return "asar"
+    for kind, known in (("asar", is_asar), ("windows", binaries.is_windows), ("mach", binaries.is_mach), ("capture", captures.is_capture),
+                        ("boot", firmware.is_boot_image)):
+        if known(data):
+            return kind
     head = data[:4096]
     if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return "text"
@@ -118,16 +119,38 @@ class Reading:
             android.document(android.binary_xml(data), path, self.report)
         elif kind == "plist":
             apple.property_list(path, data, self.report)
+        elif kind == "capture":
+            captures.capture(path, data, self.report, self.box)
         elif path.endswith(".xml") and (root := android.packed_xml(data)) is not None:
             android.document(root, path, self.report)
         elif path.endswith(".mobileprovision"):
             apple.profile(path, data, self.report)
         else:
-            if data[:4] in apple.MACH:
+            if kind in ("elf", "windows", "mach"):
+                binaries.protections(path, data, kind, self.report)
+            if kind == "mach":
                 apple.program(path, data, self.report)
+            if kind == "bytes":
+                self._inside(path, data)
+            firmware.versions(path, data, self.report)
             scan(Text(path, printable(data), by_line=False), self.report, self.box)
             if (text := wide(data)):
                 scan(Text(path, text, by_line=False, each_line=True, any_path=False), self.report, self.box)
+
+    def _inside(self, path: str, data: bytes) -> None:
+        """The containers inside bytes of no form of their own, as an image of a device has them."""
+        if (name := firmware.named_only(data)):
+            self.report.trouble(path, f"holds {name}, which is not read here")
+        depth = path.count("!/") + 1
+        found: dict[str, list[int]] = {}
+        for at, kind, content in firmware.parts_inside(data, self.box):
+            found.setdefault(kind, []).append(at)
+            if depth >= self.box.limits.max_depth:
+                self.report.trouble(path, "containers inside it were not opened (app_files.max_depth)")
+                break
+            self.open(f"{path}!/{at:#x}", content, depth)
+        for kind, places in found.items():
+            self.report.fact(f"{path}: {len(places)} times {kind} inside, first at byte {places[0]:#x}")
 
     def text(self, path: str, text: str) -> None:
         """A text of any kind: its routes and secrets, then what its own form says."""
@@ -150,6 +173,7 @@ class Reading:
             solidity.source(path, text, self.report)
         elif name.endswith((".json", ".abi")) and len(text) <= _MOST_JSON and '"function"' in text:
             solidity.interface(path, json.loads(text), self.report)
+        firmware.device_text(path, text, self.report)
         self._stated_version(path, name, text[:20_000])
 
     def _stated_version(self, path: str, name: str, text: str) -> None:
@@ -186,6 +210,7 @@ def read(data: bytes, name: str, *, limits: Limits | None = None, allowed_hosts:
         reading.open(name, data)
     except Spent as exc:
         report.trouble(name, f"reading stopped: {exc}")
+    report.protections()
     for count, words in ((reading.links, "links were not followed"), (reading.beside, "files are kept beside an asar archive and were read only if they came with it")):
         if count:
             report.fact(f"{count} {words}")

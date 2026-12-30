@@ -33,7 +33,7 @@ def _snapshot(settings: Any) -> Any:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m harness.app_files", description="Read files of the application offline. "
                                      "Nothing of them is run or written to the disk, and nothing is sent.")
-    parser.add_argument("files", nargs="+", metavar="FILE", help="an Electron, Android or iOS program, a contract, or an archive of such")
+    parser.add_argument("files", nargs="+", metavar="FILE", help="an Electron, Android or iOS program, a contract, a firmware image, a network capture, a program, or an archive of such")
     parser.add_argument("--json", metavar="FILE", help="write the whole report as JSON")
     parser.add_argument("--target", metavar="URL", help="the application the routes belong to, in server.allowed_hosts")
     parser.add_argument("--out", metavar="FILE", help="write the body of POST /engagement/{host}/investigate with the routes of --target")

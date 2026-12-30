@@ -82,6 +82,8 @@ class Report:
     parts: list[Part] = field(default_factory=list)
     facts: list[str] = field(default_factory=list)
     incomplete: list[str] = field(default_factory=list)
+    programs: int = 0                                   # programs whose protections were read
+    lacks: dict[str, list[str]] = field(default_factory=dict)       # protection -> the programs without it
     more: Counter = field(default_factory=Counter)      # rows past MOST, by kind
     _examples: int = field(default=0, repr=False)
     _hidden: set[str] = field(default_factory=set, repr=False)
@@ -125,6 +127,15 @@ class Report:
             self.more["secrets"] += 1
             return
         self._add("secrets", secret, (secret.kind, value, secret.file))
+
+    def protections(self) -> None:
+        """One finding a protection, for all programs together."""
+        if self.programs:
+            self.fact(f"{self.programs} programs and libraries were asked for their protections")
+        for name, files in self.lacks.items():
+            sure = name.split(",")[0] not in ("a stack canary",)
+            self.note(Note("misconfig", "CWE-693", "low" if name.startswith("a stack that") else "info", SHOWN if sure else LEAD,
+                           f"{len(files)} of {self.programs} without {name}", files[0], "", ", ".join(files[1:8]) + (" ..." if len(files) > 8 else "")))
 
     def part(self, part: Part) -> None:
         self._add("parts", part, (part.ecosystem, part.name, part.version))

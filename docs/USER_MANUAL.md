@@ -1301,7 +1301,7 @@ the body for `POST /engagement/{host}/investigate`. That file holds the credenti
 
 ### Reading files of the application
 
-Files you hand over yourself (a program for the desktop or the phone, a contract, an archive of such) are read offline:
+Files you hand over yourself (a program, a contract, an image of a device, a network capture, an archive of such) are read offline:
 
 ```sh
 python -m harness.app_files Shop.apk --json report.json --target https://app.example/ --out run.json
@@ -1312,6 +1312,14 @@ python -m harness.app_files Shop.apk --json report.json --target https://app.exa
   the texts of the code and the resources. iOS (IPA): `Info.plist`, exceptions of App Transport Security, schemes, entitlements.
   Solidity sources and ABIs: `tx.origin`, an open `selfdestruct` or change of the owner, the compiler, keys in scripts. In all of them: routes,
   secrets and the versions of packages, compared with `github_advisories.snapshot_path` if you set one.
+- **Devices.** Firmware: SquashFS (zlib, xz, zstd; also inside other bytes), cpio, tar, gzip, xz, LZMA and U-Boot images; in them accounts with
+  a password hash (its form only, never tried) or none, private keys, start scripts that open telnet, versions of known parts. Other file
+  systems (UBI, JFFS2, CramFS, EROFS, ext) and LZO or LZ4 are named, not read: unpack those with `binwalk` and hand the folder over as a tar.
+- **Network captures** (pcap, pcapng): protocols, hosts, routes, logins in clear text (protocol, server and packet, never the name or the
+  password), old TLS versions, and what was asked of industrial devices over Modbus, S7, DNP3, BACnet and OPC UA. A write without a login that
+  the capture shows is an observation. Nothing is sent again.
+- **Programs** for Linux, Windows and Mac: missing protections (NX, PIE or ASLR, RELRO, canary, Control Flow Guard, a signature inside the file,
+  whose validity is not checked), hosts, versions, secrets. All programs of an archive are one finding for each protection.
 - **What the words mean.** "Shown by the file" needs nothing else; a "lead" needs the server, a device or a person. A value that reads
   like an example, or stands in a library or a test, is named so. A secret is shown as its kind, place and a masked form, and is
   never tried.

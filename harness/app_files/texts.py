@@ -29,10 +29,16 @@ _LOGIN = re.compile(r"""(?i)\b(mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amq
                     r"""([^\s:/@"'<>\\]{1,100}):([^\s/@"'<>\\]{1,200})@([^\s/"'<>\\]{1,200})""")
 _NAMED = re.compile(r"""(?i)(aws_?secret_?(?:access_?)?key|passw(?:or)?d|passphrase|secret|api[_-]?key|auth[_-]?token|access[_-]?token|private[_-]?key)"""
                     r"""([\w\-]{0,20})["']?\s{0,4}(?:=>|:=|[:=]|["'],)\s{0,4}["']([^"'\s\x00]{6,200})["']""")
+_SETTING = re.compile(r"""(?m)^[ \t]{0,20}(?:export[ \t]+|set[ \t]+)?([\w.\-]{0,40}(?i:passw(?:or)?d|passphrase|secret|token|api_?key|private_?key|psk)\w{0,20})[ \t]?=[ \t]?"""
+                      r"""([^\s"'\x00#;]{6,200})[ \t]*$""")
+_CODE = re.compile(r"\.(?:[cm]?jsx?|tsx?|html?|css|py|rb|java|kt|swift|[ch](?:pp)?|cc|go|rs|php|lua|sol|map|md)$")      # there it is an assignment
+# The digests of an empty text: many files hold them, and they stand for nothing.
+_OF_NOTHING = frozenset({"d41d8cd98f00b204e9800998ecf8427e", "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+                         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"})
 _NO_PASSWORD = re.compile(r"(?i)^(?:pass(?:w(?:or)?d)?|pwd?|secret|token|user(?:name)?|key|foo|bar)$")
 _BEGIN = "-----BEGIN "
 _PEM_KIND = re.compile(r"(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY")
-_URL = re.compile(r"""(?i)\b(https?|wss?|ftp|mqtts?)://([^\s"'<>`\\\x00-\x1f|^()\[\],;*]{3,400})""")
+_URL = re.compile(r"""(?i)(https?|wss?|ftp|mqtts?)://([^\s"'<>`\\\x00-\x1f|^()\[\],;*]{3,400})""")
 _QUOTED = re.compile(r"""["'`](\.?/(?!/)[A-Za-z0-9_\-./~%${}:]{1,200}(?:\?[A-Za-z0-9_\-.~%=&:/+${}]{0,200})?)["'`]""")
 _API_WORD = re.compile(r"""["'`]((?:api|rest|graphql|v\d{1,2})/[A-Za-z0-9_\-./~%${}:]{1,200})["'`]""")
 _LINE = re.compile(r"(?m)^(/?(?:[A-Za-z0-9_\-.{}]{1,60}/){1,12}[A-Za-z0-9_\-.{}]{0,60}|/[A-Za-z0-9_\-]{3,60})(\?[^\s]{0,200})?$")
@@ -148,16 +154,21 @@ def _secrets(source: Text, start: int, own: int, window: str, report: Report) ->
         name, value = m[1] + m[2], m[3]
         if not _filled_in_later(value) and not is_placeholder(name, value) and _made_up(value):
             add(f"Value named {name}", value, m.start(), "medium", LEAD, "by its name and its form only")
+    for m in _SETTING.finditer(window) if source.by_line and not _CODE.search(source.path) else ():
+        if m.start() >= own:
+            break
+        if not _filled_in_later(m[2]) and not is_placeholder(m[1], m[2]) and _made_up(m[2]):
+            add(f"Value named {m[1]}", m[2], m.start(), "medium", LEAD, "by its name and its form only")
     _private_keys(source, start, own, window, report, add)
 
 
 def _filled_in_later(value: str) -> bool:
-    return bool(re.search(r"[${}%<>*]|\+", value)) and not re.search(r"[A-Za-z0-9+/]{32}", value)
+    return bool(re.search(r"[${}%<>*()]|\+", value)) and not re.search(r"[A-Za-z0-9+/]{32}", value)
 
 
 def _made_up(value: str) -> bool:
     """A generated value or a password with a digit or a sign in it: no word, name, path or sentence."""
-    if ";" in value or "/" in value and not re.fullmatch(r"[A-Za-z0-9+/=]{32,}", value) or re.fullmatch(r"[A-Za-z_.\-]+|[\d.\-]+", value) and len(value) < 32:
+    if value.lower() in _OF_NOTHING or ";" in value or "/" in value and not re.fullmatch(r"[A-Za-z0-9+/=]{32,}", value) or re.fullmatch(r"[A-Za-z_.\-]+|[\d.\-]+", value) and len(value) < 32:
         return False
     return bool(detector._secret_shaped(value) or random_strings.spans(value) or (len(value) >= 8 and re.search(r"\d", value)
                 and re.search(r"[A-Za-z]", value) and re.search(r"[^\w\-.]", value)))
@@ -170,10 +181,11 @@ def _private_keys(source: Text, start: int, own: int, window: str, report: Repor
         kind = _PEM_KIND.match(window, after)
         close = window.find("-----", after + 40, after + 16_500) if kind else -1
         if kind and close > 0:
-            body = window[kind.end() + 5:close]
+            # A script may hold the lines as texts it adds up.
+            body = re.sub(r"[\"']\s{0,20}\+\s{0,20}[\"']", "", window[kind.end() + 5:close])
             what = _key_in(kind[0], body)
             if what:
-                value = re.sub(r"\\[nr]|[\s\\\"'+,]", "", body)
+                value = re.sub(r"\\[nr]|[\s\\\"',]", "", body)
                 state, why = _state(source.path, "", SHOWN)
                 report.secret(Secret(what, f"({len(value)} chars)", source.path, source.place(start + at),
                                      "info" if state == LOOKS_LIKE else "high", state, why), value)
@@ -184,7 +196,7 @@ def _key_in(kind: str, body: str) -> str:
     """What the text between the marks is; "" when it is no key (a library writes the marks alone)."""
     body = body.replace("\\r", "").replace("\\n", "\n")
     locked = kind.startswith("ENCRYPTED") or "ENCRYPTED" in body
-    lines = [line for line in re.split(r"[\s\"'+,\\]+", body.partition("\n\n")[2] if ":" in body else body) if line]
+    lines = [line for line in re.split(r"[\s\"',\\]+", body.partition("\n\n")[2] if ":" in body else body) if line]
     try:
         raw = base64.b64decode("".join(lines), validate=True)
     except (binascii.Error, ValueError):
