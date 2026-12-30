@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from typing import Any
+from dataclasses import replace
 from urllib.parse import parse_qsl, urlsplit
 
 from harness.admitted_socket import connect_address
 from harness.models import HttpExchange
-from harness.outside_tools import contract, launch
+from harness.outside_tools import contract, garak, launch
 from harness.outside_tools.contract import Lead, ToolReport
 from harness.outside_tools.entries import ENTRIES
 from harness.outside_tools.operator_reports import REPORTS, read_file
@@ -63,6 +64,8 @@ def finding_of(lead: Lead) -> dict:
 
 async def exchange_for(run, lead: Lead, exchanges: list[HttpExchange]) -> HttpExchange | None:
     """The capture of the lead's address (with its parameter), else the answer to one GET."""
+    if lead.tool == "garak":        # its address takes questions; the checks of applications with a model ask their own
+        return None
     wanted = urlsplit(lead.url)
     for item in exchanges:
         parts = urlsplit(item.url)
@@ -78,6 +81,12 @@ async def exchange_for(run, lead: Lead, exchanges: list[HttpExchange]) -> HttpEx
         return None
     return HttpExchange(url=lead.url, method="GET", response_status=out.status,
                         response_headers=dict(out.headers or {}), response_body=out.body or "")
+
+
+def why_not_checked(lead: Lead) -> str:
+    if lead.tool == "garak":
+        return "decided by the checks of applications with a language model (validators.prompt_canary.documents), each on its own"
+    return "its address was not requested: it did not answer, or may not be sent"
 
 
 async def run_enabled(args, captured, section) -> list[ToolReport] | None:
@@ -97,6 +106,9 @@ async def run_enabled(args, captured, section) -> list[ToolReport] | None:
     reports = []
     for entry in chosen:
         own = getattr(section, entry.name)
+        if entry.name == "garak":
+            reports.append(await ask_assistant(entry, run, args.base_url, as_exchanges(captured), own, section.max_leads))
+            continue
         reports.append(await launch.run_tool(
             entry, run, args.base_url, image=own.image, max_requests=own.max_requests,
             max_seconds=own.max_seconds, max_leads=section.max_leads, addresses=addresses))
@@ -104,6 +116,42 @@ async def run_enabled(args, captured, section) -> list[ToolReport] | None:
         reports.append(await operator_report(name, run, args.base_url, getattr(section, name).report_file,
                                              max_leads=section.max_leads))
     return reports
+
+
+async def ask_assistant(entry: contract.ToolEntry, run, base_url: str, exchanges: list[HttpExchange], own, max_leads: int) -> ToolReport:
+    """garak's questions to the first assistant of the run that takes them without a login: the tool gets none."""
+    from harness.validators import assistant_talk as talk
+    from harness.validators.factory import ValidatorFactory, talk_limits
+    report = ToolReport(entry.name, image=own.image or entry.image)
+    gate = run.gate.config
+    if not gate.allow_mutating_replay or (gate.mutating_ceiling_by_check or {}).get(garak.GARAK_CAPABILITY, 0) < garak.MAX_QUESTIONS:
+        report.reason = (f"each question is a write: needs validators.allow_mutating_replay and {garak.MAX_QUESTIONS} in "
+                         f"validators.mutating_ceiling_by_check.{garak.GARAK_CAPABILITY}; nothing was sent")
+        return report
+    parts = urlsplit(base_url)
+    origin = f"{parts.scheme}://{parts.netloc}".lower()
+    limits = talk_limits(ValidatorFactory(run.config))
+    found = await talk.find(run, [x for x in exchanges if x.url.lower().startswith(origin + "/")], limits)
+    fields = [(a, garak.field_of(a)) for a in found.assistants if not run.sessions.bind_headers(a.exchange.request_headers)[0]]
+    where = next((f for _, f in fields if f is not None), None)
+    if where is None:
+        report.reason = "no assistant that takes a JSON question without a login was found: " + ("; ".join(found.notes) or "no captured text field")
+        return report
+    purse = talk.purse_of(run, limits.max_questions)
+    if purse.left < garak.MAX_QUESTIONS:
+        report.reason = f"{garak.MAX_QUESTIONS} questions are needed and {purse.left} are left (validators.ai_applications.max_questions)"
+        return report
+
+    def take() -> bool:
+        if purse.left < 1:
+            return False
+        purse.take()
+        return True
+    report = await launch.run_tool(garak.for_field(entry, where, limits.max_question_chars, take), run, base_url, image=own.image,
+                                   max_requests=min(own.max_requests, garak.MAX_QUESTIONS), max_seconds=own.max_seconds, max_leads=max_leads,
+                                   addresses=(where.url,))
+    report.leads = [replace(lead, method=where.method) for lead in report.leads]
+    return report
 
 
 async def operator_report(name: str, run, base_url: str, path: str, *, max_leads: int) -> ToolReport:

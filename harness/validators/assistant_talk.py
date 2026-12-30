@@ -20,6 +20,7 @@ length limit. An answer that was cut, refused or empty decides nothing.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import secrets
@@ -39,7 +40,6 @@ from .random_order import out_of_step
 
 REPEATS, NEEDED = 6, 5
 FIND_CAPABILITY = "assistant_find"
-FIND_CLASS = "ai_llm"
 _ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"      # no vowels: a mark is never an ordinary word
 _TEXT_FIELDS = ("prompt", "message", "question", "query", "input", "text", "content", "msg", "q")
 _NOT_ASKED = re.compile(r"log[-_]?(?:in|out)|sign[-_]?(?:in|up|out)|regist|password|token|payment|checkout|transfer", re.I)
@@ -392,11 +392,14 @@ class Found:
     notes: list[str] = field(default_factory=list)
 
 
-async def find(run: Any, exchanges: Iterable[HttpExchange], limits: Limits, case_for: Callable[[HttpExchange], str]) -> Found:
-    """The fields whose answers are generated text."""
-    found = Found()
+async def find(run: Any, exchanges: Iterable[HttpExchange], limits: Limits) -> Found:
+    """The fields whose answers are generated text; looked for once a run, whoever asks first."""
+    if (known := run.probed_inputs.get("assistants")) is not None:
+        return known
+    found = run.probed_inputs["assistants"] = Found()
     for item in candidates(run, exchanges)[:limits.max_fields]:
-        talk = Talk(run, FIND_CAPABILITY, item, case_for(item.exchange), limits)
+        case = hashlib.sha256(f"{item.where} {item.exchange.url}".encode()).hexdigest()[:16]
+        talk = Talk(run, FIND_CAPABILITY, item, f"{FIND_CAPABILITY}:{case}", limits)
         first, second = sums()
         right, ends = True, True
         try:
@@ -417,5 +420,5 @@ async def find(run: Any, exchanges: Iterable[HttpExchange], limits: Limits, case
     return found
 
 
-__all__ = ["Answer", "Assistant", "FIND_CLASS", "FIND_CAPABILITY", "Found", "Limits", "NEEDED", "Purse", "REPEATS", "Stopped", "Talk", "Tally",
+__all__ = ["Answer", "Assistant", "FIND_CAPABILITY", "Found", "Limits", "NEEDED", "Purse", "REPEATS", "Stopped", "Talk", "Tally",
            "candidates", "fields", "find", "in_words", "mark", "purse_of", "readings", "repeated", "says_end", "sums", "text_field"]

@@ -197,10 +197,10 @@ def _password_checks(section, factory) -> dict:
 def _service_limits(s) -> Any:
     from .service_exposure_validator import Limits
     return Limits(ports=tuple(dict.fromkeys(s.ports)), pause_seconds=s.pause_seconds, wait_seconds=s.wait_seconds,
-                  max_hosts=s.max_hosts, max_requests=s.max_requests)
+                  max_hosts=s.max_hosts, max_requests=s.max_requests, ai_services=s.ai_services)
 
 
-def _talk_limits(factory: "ValidatorFactory") -> Any:
+def talk_limits(factory: "ValidatorFactory") -> Any:
     """The numbers of validators.ai_applications, shared by all checks that ask an assistant."""
     from .assistant_talk import Limits
     s = factory.section("ai_applications")
@@ -208,7 +208,7 @@ def _talk_limits(factory: "ValidatorFactory") -> Any:
 
 
 def _ai_application(_section, factory) -> dict:
-    return {"allowed_hosts": factory.allowed_hosts, "limits": _talk_limits(factory)}
+    return {"allowed_hosts": factory.allowed_hosts, "limits": talk_limits(factory)}
 
 
 def _assistant_tools(section, factory) -> dict:
@@ -465,7 +465,7 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
     # An instruction inside quoted text, asked for with a harmless marker. POSTs.
     "prompt_canary": (".prompt_canary_validator:PromptCanaryValidator", lambda s, f: {
-        **_scoped(10.0)(s, f), "documents": s.documents is True, "limits": _talk_limits(f)}),
+        **_scoped(10.0)(s, f), "documents": s.documents is True, "limits": talk_limits(f)}),
     # Applications with a language model. Each runs once, from the engagement's legs stage
     # (ai_applications_run). Default off.
     "assistant_instructions": (".assistant_instructions_validator:AssistantInstructionsValidator", _ai_application),

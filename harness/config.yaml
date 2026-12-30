@@ -1688,6 +1688,9 @@ validators:
     wait_seconds: 3                # for a connection, and for a greeting
     max_hosts: 3
     max_requests: 150              # connections and requests, all hosts together
+    # P32. Also Ollama, vLLM, LM Studio, Open WebUI, Jupyter, MLflow, Ray, Gradio, Qdrant, Weaviate and Chroma on their usual
+    # ports (about 30 connections a host): one question each that a login would refuse; runs no model, opens no notebook.
+    ai_services: false
   # P37. OFF. Keys in captured answers: asked at their issuer, once each, whether they work. Only
   # issuers named in engagement_terms.key_issuers (github, gitlab, slack, stripe, aws); needs
   # privacy.external_lookups. The key is never kept.
@@ -2330,6 +2333,11 @@ outside_tools:
     enabled: false
     image: "harness/commix:4.2"
     max_requests: 1500
+    max_seconds: 1200
+  garak:                         # the target's assistant; two harmless probes, every question of theirs is pinned in outside_tools/garak.py
+    enabled: false               # needs allow_mutating_replay and mutating_ceiling_by_check: {assistant_find: 2, outside_tool_garak: 20}
+    image: "harness/garak:0.18.0"
+    max_requests: 20             # questions; they also count against validators.ai_applications.max_questions
     max_seconds: 1200
   openvas:                       # not run by the harness: the XML report of the operator's own scan
     enabled: false

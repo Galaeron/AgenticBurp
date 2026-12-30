@@ -447,6 +447,13 @@ class OutsideToolsDalfoxSettings(BaseModel):
     max_seconds: int
 
 
+class OutsideToolsGarakSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
 class OutsideToolsMetasploitSettings(BaseModel):
     enabled: bool
     report_file: str
@@ -480,6 +487,7 @@ class OutsideToolsSettings(BaseModel):
     testssl: OutsideToolsTestsslSettings
     dalfox: OutsideToolsDalfoxSettings
     commix: OutsideToolsCommixSettings
+    garak: OutsideToolsGarakSettings
     openvas: OutsideToolsOpenvasSettings
     metasploit: OutsideToolsMetasploitSettings
 
@@ -1101,6 +1109,7 @@ class ValidatorsServiceExposureSettings(BaseModel):
     wait_seconds: int | float
     max_hosts: int
     max_requests: int
+    ai_services: bool
 
 
 class ValidatorsSessionIdentitySettings(BaseModel):

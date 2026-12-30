@@ -98,7 +98,7 @@ class _AgentSection(_Strict):
     temperature: Optional[_Number] = None
 
 
-_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl", "dalfox", "commix")
+_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl", "dalfox", "commix", "garak")
 
 # Keys config.yaml ships as null, or as an empty list/map, typed here.
 _SHIPPED_TYPES: dict[str, Any] = {

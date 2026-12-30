@@ -59,7 +59,7 @@ async def run(ctx: Any, factory: Any, exchanges: list[HttpExchange], case_for: C
     report: dict[str, Any] = {}
     asking = [leg for leg in legs if leg != mcp.LEG]
     if asking:
-        found = await talk.find(ctx, exchanges, limits, lambda x: case_for(talk.FIND_CLASS, x))
+        found = await talk.find(ctx, exchanges, limits)
         report["assistants"] = found.notes or ["no captured request with a text field and an answer in words"]
         for assistant in found.assistants:
             at = assistant.exchange

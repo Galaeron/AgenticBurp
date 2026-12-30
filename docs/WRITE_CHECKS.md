@@ -907,6 +907,7 @@ A question to an assistant is a POST as a rule, so it counts as a write. What it
 | `assistant_instructions` | up to 4 ways to ask, 12 to confirm | the questions | 16 |
 | `prompt_canary` with `documents` | at most 3 documents and 14 questions, then a DELETE for each document | the questions; a document that could not be deleted is named (LEFT IN PLACE) | 20 |
 | `assistant_tools` | 13 for an address, 13 for an object, 2 for the names of its tools, each a case of its own | the questions | 15 |
+| `outside_tool_garak` (`outside_tools.garak`) | 20 questions, only pinned ones | the questions | 20 |
 | `mcp_server` | at most 16 messages: handshakes, lists, one unknown method, at most 3 calls | what a tool named in `engagement.ai_tools_allowed` does | 20 |
 
 Nothing is placed without a captured DELETE for it. Tests: `harness/test_ai_applications.py`.

@@ -9,6 +9,8 @@ and a greeting names a service only by its first bytes: a text that mentions ano
 names nothing. A port that says nothing is asked only when it is the usual port of a service
 whose question is known here.
 
+With `ai_services` the ports and questions of services around language models are added (ai_services.py).
+
 Open ports are one observation a host. A finding is only a service that carried out a read
 without a login, twice, while it refused a command that does not exist. No key, document or
 name of the service's data is asked for or kept.
@@ -26,8 +28,10 @@ from typing import Any
 
 from harness.admitted_socket import SocketRefused, open_socket
 from harness.models import Finding, HttpExchange
+from harness.run_context_requests import TypedRequest
 from harness.tool_artifacts import record_tool_exchange
 from . import effects as fx
+from .ai_services import AI_PORTS, AI_SERVICES, AiService
 from .base import ValidationResult, Validator
 
 LEG = "service_exposure"
@@ -43,6 +47,11 @@ class Limits:
     wait_seconds: float = 3.0
     max_hosts: int = 3
     max_requests: int = 150
+    ai_services: bool = False
+
+    @property
+    def asked_ports(self) -> tuple[int, ...]:
+        return tuple(dict.fromkeys((*self.ports, *(AI_PORTS if self.ai_services else ()))))
 
 
 # What a service says by itself, by its first bytes.
@@ -131,11 +140,13 @@ class HostReport:
     not_seen_twice: list[int] = field(default_factory=list)
     unprotected: list[dict] = field(default_factory=list)
     connections: int = 0
+    by_design: list[dict] = field(default_factory=list)     # open, as such a service often is on purpose
 
     def to_dict(self) -> dict:
         return {"host": self.host, "status": self.status, "connections": self.connections,
                 "open_ports": {str(p): n for p, n in sorted(self.open_ports.items())},
-                "not_seen_twice": self.not_seen_twice, "unprotected": [u["service"] for u in self.unprotected]}
+                "not_seen_twice": self.not_seen_twice, "unprotected": [u["service"] for u in self.unprotected],
+                **({"open_by_design": [u["service"] for u in self.by_design]} if self.by_design else {})}
 
 
 class _Scan:
@@ -177,8 +188,8 @@ class _Scan:
 
     async def _ports(self, host: str, report: HostReport) -> None:
         dice = secrets.SystemRandom()
-        unexpected = dice.choice([p for p in range(49152, 65536) if p not in self.limits.ports])
-        order = [*self.limits.ports, unexpected]
+        unexpected = dice.choice([p for p in range(49152, 65536) if p not in self.limits.asked_ports])
+        order = [*self.limits.asked_ports, unexpected]
         dice.shuffle(order)
         first = {port: said for port in order if (said := await self.talk(host, port)) is not None}
         again = [port for port in first]
@@ -197,6 +208,13 @@ class _Scan:
                 report.open_ports[port] = found["service"]
                 if found["proved"]:
                     report.unprotected.append({**found, "port": port})
+            elif self.limits.ai_services and not first[port]:
+                for service in (s for s in AI_SERVICES if port in s.ports):
+                    if (known := await self._ai_service(host, port, service)) is not None:
+                        report.open_ports[port] = service.name
+                        if known["proved"]:
+                            (report.by_design if service.by_design else report.unprotected).append({**known, "port": port})
+                        break
 
     def _keep(self, case: str, at: str, asked: str, shown: str) -> str:
         return record_tool_exchange(self.ctx, case, tool=LEG, url=at, request={"sent": asked},
@@ -232,6 +250,29 @@ class _Scan:
         # A control nobody answered is no refusal.
         refused = outs[2].outcome == "ok" and not good[2]
         return {"service": name, "proved": good[0] and good[1] and refused, "asked": f"GET {path}", "answer": "HTTP 200",
+                "baseline": outs[0], "attack": outs[1], "controls": [outs[2]]}
+
+
+    async def _ai_service(self, host: str, port: int, service: AiService) -> dict | None:
+        """Its one question twice, then an address beside it that nothing answers. None when this is not the service."""
+        base = address(host, port).rstrip("/")
+        case, outs = self.case_for(HttpExchange(url=base + "/", method="GET")), []
+        beside = f"{service.path.partition('?')[0].rpartition('/')[0]}/harness-{secrets.token_hex(6)}"
+
+        def is_it(status: int | None, body: str) -> bool:
+            return status == service.status and service.fits(_object(body))
+        for path in (service.path, service.path, beside):
+            if self.used >= self.limits.max_requests:
+                raise SocketRefused("the check's own limit of connections is reached")
+            await asyncio.sleep(self.limits.pause_seconds)
+            self.used += 1
+            outs.append(await self.ctx.target_transport().execute(
+                TypedRequest("GET", base + path, answer_note=lambda status, body: "the form of its answer" if is_it(status, body) else
+                             "not the form of its answer"), capability=LEG, session_ref=None, case_ref=case, max_redirects=0))
+            if len(outs) == 1 and not is_it(outs[0].status, outs[0].body):
+                return None
+        return {"service": service.name, "proved": is_it(outs[1].status, outs[1].body) and outs[2].outcome == "ok"
+                and not is_it(outs[2].status, outs[2].body), "asked": f"GET {service.path}", "answer": service.shows or f"HTTP {service.status}",
                 "baseline": outs[0], "attack": outs[1], "controls": [outs[2]]}
 
 
@@ -273,6 +314,12 @@ def finding_records(reports: list[HostReport]):
             yield ({**base, "url": at, "severity": "high", "confidence": 0.95, "summary": summary, "evidence": evidence,
                     "suggested_test": "Set a login on the service and let only the hosts that need it reach the port."},
                    result, HttpExchange(url=at, method="GET"))
+        for hit in report.by_design:
+            at = address(report.host, hit["port"])
+            yield ({**base, "url": at, "severity": "info", "confidence": 0.3,
+                    "summary": f"Observation: {hit['service']} on port {hit['port']} of {report.host} needs no login",
+                    "evidence": f"{hit['asked']} was answered twice without a login. Such a service is often open on purpose.",
+                    "suggested_test": "Ask the owner whether it is meant for everybody."}, None, HttpExchange(url=at, method="GET"))
         if report.open_ports:
             listed = ", ".join(f"{port} ({name or 'not named'})" for port, name in sorted(report.open_ports.items()))
             at = address(report.host, min(report.open_ports))
