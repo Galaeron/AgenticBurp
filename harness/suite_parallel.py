@@ -32,7 +32,8 @@ from typing import NamedTuple
 from harness import suite_skips
 from harness.suite import ROOT, part_named, part_of, test_modules
 
-MODULE_TIMEOUT_SECONDS = 1800
+# For a module that hangs. The slowest one, every active check on a group of clean-twin pages, takes up to 1,600 s on Windows.
+MODULE_TIMEOUT_SECONDS = 3000
 # The slowest modules, started first so that none is left running alone at the end.
 SLOW_FIRST = (
     'harness.test_spa_route_xss', 'harness.test_owner_decisions_rvr',
