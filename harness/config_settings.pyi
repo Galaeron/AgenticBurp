@@ -75,6 +75,7 @@ class ConcurrencySettings(BaseModel):
     max_parallel_agents: int
     max_concurrent_validations: int
     early_termination_batch_size: int
+    max_parallel_iterative: int
 
 
 class CoordinatorSettings(BaseModel):
@@ -258,6 +259,7 @@ class HarnessConfig(BaseModel):
     ollama: OllamaSettings
     prompt_budget: PromptBudgetSettings
     concurrency: ConcurrencySettings
+    model_backups: ModelBackupsSettings
     coordinator: CoordinatorSettings
     adaptive_respin: AdaptiveRespinSettings
     throttle: ThrottleSettings
@@ -332,6 +334,14 @@ class MailSinkSettings(BaseModel):
     max_mails: int
     seconds_between_mails: int | float
     wait_seconds: int | float
+
+
+class ModelBackupsSettings(BaseModel):
+    coordinator: list[str | dict[str, str]]
+    agents: list[str | dict[str, str]]
+    iterative: list[str | dict[str, str]]
+    helpers: list[str | dict[str, str]]
+    off_machine_allowed: list[str]
 
 
 class ModelsSettings(BaseModel):
@@ -1153,6 +1163,8 @@ def typed_section(name: Literal['prompt_budget'], values: dict[str, Any] | None 
 @overload
 def typed_section(name: Literal['concurrency'], values: dict[str, Any] | None = None) -> ConcurrencySettings: ...
 @overload
+def typed_section(name: Literal['model_backups'], values: dict[str, Any] | None = None) -> ModelBackupsSettings: ...
+@overload
 def typed_section(name: Literal['coordinator'], values: dict[str, Any] | None = None) -> CoordinatorSettings: ...
 @overload
 def typed_section(name: Literal['adaptive_respin'], values: dict[str, Any] | None = None) -> AdaptiveRespinSettings: ...
@@ -1246,6 +1258,8 @@ def section_from(name: Literal['ollama'], value: Any) -> OllamaSettings: ...
 def section_from(name: Literal['prompt_budget'], value: Any) -> PromptBudgetSettings: ...
 @overload
 def section_from(name: Literal['concurrency'], value: Any) -> ConcurrencySettings: ...
+@overload
+def section_from(name: Literal['model_backups'], value: Any) -> ModelBackupsSettings: ...
 @overload
 def section_from(name: Literal['coordinator'], value: Any) -> CoordinatorSettings: ...
 @overload
@@ -1341,6 +1355,8 @@ def section_of(config: Any, name: Literal['prompt_budget']) -> PromptBudgetSetti
 @overload
 def section_of(config: Any, name: Literal['concurrency']) -> ConcurrencySettings: ...
 @overload
+def section_of(config: Any, name: Literal['model_backups']) -> ModelBackupsSettings: ...
+@overload
 def section_of(config: Any, name: Literal['coordinator']) -> CoordinatorSettings: ...
 @overload
 def section_of(config: Any, name: Literal['adaptive_respin']) -> AdaptiveRespinSettings: ...
@@ -1434,6 +1450,8 @@ def section_types_only(name: Literal['ollama'], value: Any) -> OllamaSettings: .
 def section_types_only(name: Literal['prompt_budget'], value: Any) -> PromptBudgetSettings: ...
 @overload
 def section_types_only(name: Literal['concurrency'], value: Any) -> ConcurrencySettings: ...
+@overload
+def section_types_only(name: Literal['model_backups'], value: Any) -> ModelBackupsSettings: ...
 @overload
 def section_types_only(name: Literal['coordinator'], value: Any) -> CoordinatorSettings: ...
 @overload

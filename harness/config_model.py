@@ -105,6 +105,9 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.fixture_insecure_reason": Optional[StrictStr],
     "transport.session_probe": Optional[_SessionProbe],
     "ollama.own_hosts": list[StrictStr],
+    **{f"model_backups.{role}": list[StrictStr | dict[str, StrictStr]]     # backup_settings.of_settings
+       for role in ("coordinator", "agents", "iterative", "helpers")},
+    "model_backups.off_machine_allowed": list[StrictStr],
     "ollama.api_key_env": Optional[StrictStr],
     "ollama.max_cost_usd": Optional[_Number],
     "ollama.price_per_million": Optional[dict[str, _Number]],
@@ -473,10 +476,14 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
         typed = config_model(config_path).model_validate(_without_deprecated(cfg))
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
-    from harness import config_schema
+    from harness import backup_settings, config_schema
     result = config_schema.validate_config(cfg)
     if result.errors:
         raise ConfigError(result.errors)
+    try:
+        backup_settings.of_settings(typed)
+    except ValueError as e:
+        raise ConfigError([str(e)]) from None
     return typed
 
 

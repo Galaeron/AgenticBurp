@@ -437,7 +437,7 @@ class ConfirmMixin:
             raise RuntimeError(
                 "iterative agent is disabled (set iterative_agent.enabled in config.yaml)")
 
-        from harness import prompt_budget
+        from harness import backup_models, iterative_workers, prompt_budget
         from harness.iterative_agent import IterativeAgent
         from harness import pivot_memory
 
@@ -448,7 +448,8 @@ class ConfirmMixin:
         probe_ctx, owned_ctx = self._probe_context(exchange, run_context, effective_budget)
         _ia_cfg = self.settings.iterative_agent
         async def experiment_handoff(action):
-            return await self._handoff_experiment(action, probe_ctx)
+            async with iterative_workers.proof():
+                return await self._handoff_experiment(action, probe_ctx)
         agent = IterativeAgent(
             self.ollama, chosen_model, self.allowed_hosts,
             max_steps=self.iterative_agent_max_steps, run_context=probe_ctx,
@@ -468,18 +469,21 @@ class ConfirmMixin:
                 on_step(step)
 
         try:
-            result = await agent.run(
-                exchange, hypothesis, specialty,
-                step_budget=effective_budget,
-                effort_budget=self.effort_budget,
-                on_step=_feed_step,
-            )
+            with backup_models.watch() as switches:
+                result = await agent.run(
+                    exchange, hypothesis, specialty,
+                    step_budget=effective_budget,
+                    effort_budget=self.effort_budget,
+                    on_step=_feed_step,
+                )
+            chosen_model = backup_models.label(chosen_model, switches)
             async def _review(findings, plans):
                 await self._review_iterative_findings(
                     exchange, specialty, findings, plans, model=chosen_model,
                     run_context=probe_ctx)
-            outcome = await pivot_memory.integrate(result, exchange, model=chosen_model,
-                                                   review=_review, run_id=getattr(run_context, "run_id", "") or "")
+            async with iterative_workers.proof():
+                outcome = await pivot_memory.integrate(result, exchange, model=chosen_model, review=_review,
+                                                       run_id=getattr(run_context, "run_id", "") or "")
             return {"iterative_result": result.to_dict(), "integration": outcome.to_dict()}
         finally:
             # Close ONLY a context this call owns (the standalone probe).

@@ -28,6 +28,7 @@ import threading
 import time
 from pathlib import Path
 
+from harness import backup_models
 from harness.guardrails import Groups, render_lines
 from harness.run_changes import (READ_METHODS, RESTORE_FAILED, RESTORE_NONE, SCHEMA_VERSION, ChangeLog,
                                   atomic_write, redacted_path, url_netloc)
@@ -305,6 +306,8 @@ class RunHandoff:
             "lead_recommendations": self.lead_recommendations,
             # coverage_tracker_gaps.report: what the coverage gap feed fed, and why not.
             "coverage_gap_feedback": gap_feedback,
+            # Calls a backup model answered in the place of a role's own (backup_models); absent without any.
+            **({"model_switches": switches} if (switches := backup_models.for_run(self.run_id)) else {}),
             "changes": {**changes, "failed_restores": failed,
                         "log": str(self.change_log.path) if self.change_log.path else None},
         }
@@ -477,6 +480,7 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
                      f"**{_md_escape(handoff.get('status'))}**, "
                      f"{'completed every phase' if phases.get('run_completed') else 'did not complete'}.")
         lines.extend(["", *_review_lines(handoff)])
+        lines.extend(backup_models.report_lines(handoff.get("model_switches"), limit=limit))
         not_run = phases.get("not_run") or []
         if not_run:
             lines.append("**Phases not run:** " + ", ".join(

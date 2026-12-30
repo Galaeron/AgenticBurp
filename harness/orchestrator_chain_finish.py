@@ -37,7 +37,9 @@ def _cancelled(args) -> bool:
 
 def _sweep_kwargs(args, disc, legs, budgets) -> dict:
     """The worklist sweep's arguments with the step budgets of one retry round."""
-    return dict(confirm_fn=legs._confirm, precondition_fn=legs._precondition,
+    workers = disc._worklist_kwargs.get("workers")
+    return dict(**({"workers": workers} if workers else {}),
+                confirm_fn=legs._confirm, precondition_fn=legs._precondition,
                 max_nodes=budgets["max_nodes"], step_budget=budgets["step_budget"],
                 max_precondition_legs=budgets["max_precondition_legs"],
                 stop_on_confirm=args.stop_on_confirm,

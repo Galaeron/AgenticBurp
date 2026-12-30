@@ -320,6 +320,23 @@ concurrency:
   # termination check decides whether to run the rest.
   max_concurrent_validations: 6
   early_termination_batch_size: 3
+  # Endpoints the iterative agent works on at once in a worklist sweep (1: one after
+  # another). They share the run's budgets, pace, listed accounts and breaker; while a
+  # proof runs, no other agent sends (harness/iterative_workers.py).
+  max_parallel_iterative: 1
+
+# Backup models (harness/backup_models.py): per role, best first, the models asked when the
+# role's own does not answer (not reachable, or at its limit). Empty: none, the error stands.
+# An entry is a model name on ollama.base_url, or {model, base_url, api_key_env}. Each use
+# is recorded with time and reason and shown in the report beside the findings it touched.
+model_backups:
+  coordinator: []      # routing, respin, rediscovery (only while coordinator.provider is ollama)
+  agents: []           # the passive specialist agents
+  iterative: []        # the iterative agent
+  helpers: []          # planner, ownership, prioritisation
+  # Backups that may take over from a model on this machine although they run elsewhere.
+  # ollama.allow_cloud_models must allow it too.
+  off_machine_allowed: []
 
 # The coordinator decides which specialist agents to dispatch to, and
 # synthesizes their findings into a final report. Use a stronger local

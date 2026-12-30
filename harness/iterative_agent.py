@@ -41,8 +41,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.TargetTransport
 
-from harness import (circuit_breaker, global_throttle, iterative_budget, masked_values, policy_refusal,
-                     prompt_budget, prompts)
+from harness import (backup_models, circuit_breaker, global_throttle, iterative_budget, iterative_workers,
+                     masked_values, policy_refusal, prompt_budget, prompts)
 from harness.iterative_budget import StepEntry as _StepEntry
 from harness.iterative_fence import ProbeFence
 from harness.models import (Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding,
@@ -589,9 +589,10 @@ class IterativeAgent:
         _tt, _ctx = transport_for(self._run_context, allowed_hosts=self.allowed_hosts, gate=self.gate,
                                   active_mode=True)  # model-chosen requests: an empty scope admits no host
         try:
-            await global_throttle.acquire()
-            out = await _tt.send_creds(method, url, capability="iterative_agent",
-                                       headers=headers, body=body, max_redirects=0)
+            async with iterative_workers.agent_send():
+                await global_throttle.acquire()
+                out = await _tt.send_creds(method, url, capability="iterative_agent",
+                                           headers=headers, body=body, max_redirects=0)
             # The reasons stay raw; _last_refusal says which of them the harness made.
             if not out.ok:
                 self._last_refusal = policy_refusal.category_for_outcome(out.outcome)
@@ -673,7 +674,7 @@ class IterativeAgent:
                     r = await staged(self.ollama, "iterative", run=self._run_context).chat_json_metered(
                         model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
                     from harness.effort import CallKind
-                    effort_budget.record(CallKind.ESCALATION, self.model, r.prompt_tokens, r.completion_tokens)
+                    effort_budget.record(CallKind.ESCALATION, backup_models.answered_by(self.model), r.prompt_tokens, r.completion_tokens)
                     return r.data
                 return await staged(self.ollama, "iterative", run=self._run_context).chat_json(
                     model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
@@ -816,13 +817,12 @@ class _AgentLoop:
                 "(duplicate, rejected, blocked, or failed requests). "
                 "Assessment remains inconclusive; see transcript.")
             return "break"
-        if self.effort_budget is not None:
-            allowed, reason = self.effort_budget.allow()
+        async with iterative_workers.model_call(self.effort_budget) as (allowed, reason):
             if not allowed:
                 result.stop_reason = "budget"
                 result.handoff_note = f"Halted by effort budget at step {step}: {reason}"
                 return "break"
-        action, signal = await self._ask(step, budget)
+            action, signal = await self._ask(step, budget)
         if signal is not None:
             return None if signal == "continue" else signal
         if not isinstance(action, dict) or "action" not in action:

@@ -24,6 +24,7 @@ harness.cache
 harness.cloud_redaction
 harness.cancel_guard
 harness.categories
+harness.backup_settings
 harness.config_*
 harness.control_outcome
 harness.coverage_status
@@ -129,6 +130,7 @@ harness.target_cookies
 # The model clients: local and remote providers, their guards and prompt fitting.
 harness.activity_feed
 harness.anthropic_provider
+harness.backup_models
 harness.circuit_breaker
 harness.llm_provider
 harness.model_access

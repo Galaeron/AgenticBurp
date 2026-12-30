@@ -30,6 +30,7 @@ import time
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from harness import iterative_workers
 from harness.models import HttpExchange
 from harness.safety_gate import SafetyGateBlocked
 
@@ -547,6 +548,21 @@ class _NodePlan:
 
 
 @dataclasses.dataclass
+class _Started:
+    """A probe that is due: its plan, the check it runs for and what the legs found."""
+    plan: _NodePlan
+    specialty: str | None
+    hypothesis: str
+    key: str
+    runs_agent: bool
+    later: bool = False
+    node_findings: list[dict] = dataclasses.field(default_factory=list)
+    precondition_findings: int = 0
+    policy_blocked_leg: bool = False
+    guardrail: dict | None = None
+
+
+@dataclasses.dataclass
 class _WorklistSweep:
     """One investigate_worklist sweep: its arguments and the counters it keeps.
 
@@ -817,7 +833,8 @@ class _WorklistSweep:
         policy_blocked_leg = leg_raised = False
         blocked_guardrail = None
         try:
-            precond_findings = await self.precondition_fn(node, exchange) or []
+            async with iterative_workers.proof():
+                precond_findings = await self.precondition_fn(node, exchange) or []
         except SafetyGateBlocked as blocked:
             # The leg was attempted but the safety gate denied the send --
             # a concrete, reportable reason (policy_blocked), distinct from
@@ -848,7 +865,8 @@ class _WorklistSweep:
         if self.confirm_fn is not None:
             for f in agent_findings:
                 try:
-                    await self.confirm_fn(f, exchange)  # deterministic confirmation, mutates f in place
+                    async with iterative_workers.proof():
+                        await self.confirm_fn(f, exchange)  # deterministic confirmation, mutates f in place
                 except Exception as e:  # boundary: confirmation is a bonus -- never sink the finding
                     log.debug("confirm_fn failed on %s: %s", exchange.url, e)
         return (agent_findings, (outcome or {}).get("iterative_result", {}).get("stop_reason"),
@@ -890,98 +908,113 @@ class _WorklistSweep:
 
     async def investigate(self, plan: _NodePlan) -> bool:
         """The node's first pass: legs, then its first agent probe; whether the sweep stops."""
+        started = await self.begin(plan)
+        return started if isinstance(started, bool) else await self.finish(started)
+
+    async def begin(self, plan: _NodePlan) -> "_Started | bool":
+        """The node's first pass up to its agent probe: what is due, or, when nothing is
+        left to do, whether the sweep stops."""
         # E7: a node an earlier run finished needs no work, so the deadline does not apply.
         if self.completed is not None and plan.key in self.completed:
             return self._resume_node(plan)
-        node, exchange = plan.node, plan.exchange
         if self.deadline is not None and time.monotonic() >= self.deadline:
             # Work was due here but the investigation time budget is spent.
-            self._skip(node, SKIP_TIME_BUDGET)
+            self._skip(plan.node, SKIP_TIME_BUDGET)
             return False
         # 1. Proactive, precondition-driven legs (shape, not agent label). Cheap
         #    for a node whose shape warrants nothing (returns [] with no network).
         precond_findings, policy_blocked_leg, guardrail = (
             await self._run_legs(plan) if plan.do_precond else ([], False, None))
-        node_findings: list[dict] = list(precond_findings)
         precondition_confirmed = any(f.get("confirmed") for f in precond_findings)
         # 2. The iterative agent probe -- only when a specialty derived and the
         #    agent budget remains. Objective-style runs can stop after a
         #    deterministic confirmation instead of spending their remaining
         #    wall-clock budget on a model pass that cannot improve that verdict.
-        agent_stop = agent_diag = None
         derived = plan.derived
-        if plan.do_agent and derived is not None \
-                and not (self.stop_on_confirm and precondition_confirmed):
-            specialty, hypothesis = derived
+        runs_agent = bool(plan.do_agent and derived is not None
+                          and not (self.stop_on_confirm and precondition_confirmed))
+        if runs_agent:
             self.investigated += 1
             self._defer_extra_probes(plan)
+        specialty, hypothesis = derived if derived is not None else (None, "")
+        return _Started(plan, specialty, hypothesis, plan.key, runs_agent,
+                        node_findings=list(precond_findings), precondition_findings=len(precond_findings),
+                        policy_blocked_leg=policy_blocked_leg, guardrail=guardrail)
+
+    async def finish(self, started: _Started) -> bool:
+        """The agent probe that is due, and the record of the node; whether the sweep stops."""
+        plan, specialty, node_findings = started.plan, started.specialty, started.node_findings
+        node, exchange = plan.node, plan.exchange
+        agent_stop = agent_diag = None
+        if started.runs_agent:
             try:
                 agent_findings, agent_stop, agent_diag = await self._agent_probe(
-                    exchange, hypothesis, specialty)
+                    exchange, started.hypothesis, specialty)
             except Exception as e:  # boundary: one node's failure must not sink the sweep
-                log.warning("investigate_worklist: node %s %s failed: %s",
-                            node.get("method"), node.get("path"), e)
+                if started.later:
+                    log.warning("investigate_worklist: %s probe of %s %s failed: %s", specialty,
+                                node.get("method"), node.get("path"), e)
+                else:
+                    log.warning("investigate_worklist: node %s %s failed: %s",
+                                node.get("method"), node.get("path"), e)
                 if node_findings:  # still keep any proactively-confirmed findings
                     self.state.ingest_findings(exchange.url, exchange.method, node_findings)
-                self._errored(plan, specialty, e, len(precond_findings), node_findings)
+                self._errored(plan, specialty, e, started.precondition_findings, node_findings)
                 return False
             if self.iterative_guard is not None:
                 self.iterative_guard.record(node, specialty, agent_stop, agent_findings)
             node_findings.extend(agent_findings)
-        if not plan.do_agent and not precond_findings:
+        if not plan.do_agent and not started.precondition_findings:
             # a shape-scan that confirmed nothing -- don't record an empty outcome
-            reason = (None if policy_blocked_leg else plan.guard_reason) or _skip_reason(
+            reason = (None if started.policy_blocked_leg else plan.guard_reason) or _skip_reason(
                 node, bool(plan.open_probes), self.investigated, self.max_nodes,
-                policy_blocked_leg, plan.overlap_skip)
-            self._skip(node, reason, **({"guardrail": guardrail}
-                                        if reason == SKIP_POLICY_BLOCKED and guardrail else {}))
+                started.policy_blocked_leg, plan.overlap_skip)
+            self._skip(node, reason, **({"guardrail": started.guardrail}
+                                        if reason == SKIP_POLICY_BLOCKED and started.guardrail else {}))
             return False
-        return self._record(plan, derived[0] if derived else None, plan.key, node_findings,
-                            len(precond_findings), agent_stop, agent_diag)
+        return self._record(plan, specialty, started.key, node_findings,
+                            started.precondition_findings, agent_stop, agent_diag)
 
     async def second_pass(self) -> None:
         """Each node's further probes (e.g. injection on the query of an object-scoped
         node), in worklist order, from what is left of the same max_nodes agent budget.
         A probe the budget or the deadline cannot cover is reported as skipped with its
         specialty."""
-        for plan, (specialty, hypothesis) in self.later:
-            node = plan.node
-            entry = {"path": node.get("path"), "method": node.get("method", "GET"),
-                     "specialty": specialty}
-            if self.investigated >= self.max_nodes:
-                self.skipped.append(dict(entry, reason=SKIP_BUDGET_EXHAUSTED))
+        for plan, probe in self.later:
+            started = self.begin_later(plan, probe)
+            if started is None:
                 continue
-            probe_key = f"{plan.key}#{specialty}" if plan.key else ""
-            if self.completed is not None and probe_key in self.completed:
-                stored = self.completed[probe_key]
-                if not (self.stop_on_confirm and stored.get("confirmed")):
-                    self.investigated += 1
-                if self._fold_stored(plan.exchange, stored):
-                    break
-                continue
-            if self.iterative_guard is not None:
-                why = self.iterative_guard.block_reason(node, specialty, _guard_url(node))
-                if why is not None:
-                    self.iterative_guard.note_blocked(why)
-                    self.skipped.append(dict(entry, reason=why))
-                    continue
-            if self.deadline is not None and time.monotonic() >= self.deadline:
-                self.skipped.append(dict(entry, reason=SKIP_TIME_BUDGET))
-                continue
-            self.investigated += 1
-            self.extra_probes_run += 1
-            try:
-                node_findings, agent_stop, agent_diag = await self._agent_probe(
-                    plan.exchange, hypothesis, specialty)
-            except Exception as e:  # boundary: one probe's failure must not sink the sweep
-                log.warning("investigate_worklist: %s probe of %s %s failed: %s", specialty,
-                            node.get("method"), node.get("path"), e)
-                self._errored(plan, specialty, e, 0, [])
-                continue
-            if self.iterative_guard is not None:
-                self.iterative_guard.record(node, specialty, agent_stop, node_findings)
-            if self._record(plan, specialty, probe_key, node_findings, 0, agent_stop, agent_diag):
+            if started if isinstance(started, bool) else await self.finish(started):
                 break
+
+    def begin_later(self, plan: _NodePlan, probe: tuple[str, str]) -> "_Started | bool | None":
+        """A further probe that is due; None when it was skipped or resumed without a
+        stop, True when a resumed one ends the sweep."""
+        specialty, hypothesis = probe
+        node = plan.node
+        entry = {"path": node.get("path"), "method": node.get("method", "GET"),
+                 "specialty": specialty}
+        if self.investigated >= self.max_nodes:
+            self.skipped.append(dict(entry, reason=SKIP_BUDGET_EXHAUSTED))
+            return None
+        probe_key = f"{plan.key}#{specialty}" if plan.key else ""
+        if self.completed is not None and probe_key in self.completed:
+            stored = self.completed[probe_key]
+            if not (self.stop_on_confirm and stored.get("confirmed")):
+                self.investigated += 1
+            return True if self._fold_stored(plan.exchange, stored) else None
+        if self.iterative_guard is not None:
+            why = self.iterative_guard.block_reason(node, specialty, _guard_url(node))
+            if why is not None:
+                self.iterative_guard.note_blocked(why)
+                self.skipped.append(dict(entry, reason=why))
+                return None
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            self.skipped.append(dict(entry, reason=SKIP_TIME_BUDGET))
+            return None
+        self.investigated += 1
+        self.extra_probes_run += 1
+        return _Started(plan, specialty, hypothesis, probe_key, True, later=True)
 
     def report(self, summary_out: dict | None) -> None:
         """Log the sweep's counts and fill `summary_out` (see the class docstring)."""
@@ -1043,6 +1076,7 @@ async def investigate_worklist(
     scanner_overlap_appendix: bool | None = None,
     iterative_guard=None,
     only_endpoints: set[str] | None = None,
+    workers: int = 1,
 ) -> list[dict]:
     """Drive `probe_fn` over the top `max_nodes` actionable worklist nodes.
 
@@ -1055,6 +1089,8 @@ async def investigate_worklist(
     unconfirmed streak tripped); the node's shape-driven legs still run. A node an
     earlier sweep finished (`completed`) is resumed as before. Each probe that
     returns is recorded on it. None (the default) changes nothing.
+    `workers` (concurrency.max_parallel_iterative) above 1 lets that many agent probes run
+    at once (iterative_workers.sweep); the outcomes then stand in the order they ended.
     Returns a per-node outcome list; findings are folded back into `state`."""
     sweep = _WorklistSweep(
         probe_fn, state, base_url, roles, confirm_fn=confirm_fn,
@@ -1064,6 +1100,10 @@ async def investigate_worklist(
         on_outcome=on_outcome, legs_done=legs_done,
         scanner_overlap_appendix=scanner_overlap_appendix, only_endpoints=only_endpoints,
         iterative_guard=iterative_guard)
+    if workers > 1:
+        await iterative_workers.sweep(sweep, workers)
+        sweep.report(summary_out)
+        return sweep.outcomes
     stopped = False
     for node in sweep.nodes():
         plan = sweep.plan(node)

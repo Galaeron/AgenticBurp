@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from harness.config_model import Settings
 
 from harness import model_access
+from harness.backup_settings import of_settings
 from harness.ollama_client import (ModelEndpointRefusedError, OllamaCloudModelRefusedError,
                                    cloud_refusal_reason, is_cloud_model, model_endpoint_refusal,
                                    parse_allow_cloud_models)
@@ -115,6 +116,18 @@ def model_slots(config, agent_models: dict | None = None) -> list[dict]:
     return unique
 
 
+def backup_rows(settings: "Settings") -> list[dict]:
+    """Each backup and where it runs: [{slot, model, base_url, off_machine}]."""
+    out = []
+    for role, entries in of_settings(settings).items():
+        for i, b in enumerate(entries):
+            access = model_access.access_for(b.base_url or settings.ollama.base_url, {
+                **model_access.access_settings(settings.ollama), "api_key_env": None})
+            out.append({"slot": f"model_backups.{role}[{i}]", "model": b.model, "base_url": b.base_url,
+                        "off_machine": access.off_machine or is_cloud_model(b.model)})
+    return out
+
+
 def egress_state(config, agent_models: dict | None = None) -> dict:
     """{allow_cloud_models, cloud_slots: [{slot, model}], cloud_models, egress,
     refused, remote_providers, cloud_redaction, destination, model_host}.
@@ -133,6 +146,8 @@ def egress_state(config, agent_models: dict | None = None) -> dict:
     access = access_of(settings)
     cloud = [row for row in model_slots(settings, agent_models)
              if access.off_machine or is_cloud_model(row["model"])]
+    cloud += [{"slot": row["slot"], "model": row["model"]} for row in backup_rows(settings)
+              if row["off_machine"]]
     remote = [] if _routed_to_ollama("coordinator", settings.coordinator) else ["coordinator"]
     return {"allow_cloud_models": allowed, "cloud_slots": cloud,
             "cloud_models": sorted({row["model"] for row in cloud}),
@@ -156,6 +171,8 @@ def model_endpoints(config) -> list[dict]:
     coord = settings.coordinator
     if not _routed_to_ollama("coordinator", coord) and coord.base_url:
         rows.append({"slot": "coordinator.base_url", "base_url": model_access.shown_url(coord.base_url)})
+    rows += [{"slot": row["slot"], "base_url": model_access.shown_url(row["base_url"])}
+             for row in backup_rows(settings)]
     return [row for row in rows if row["base_url"].strip()]
 
 
