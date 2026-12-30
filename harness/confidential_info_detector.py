@@ -242,13 +242,15 @@ class ConfidentialMatch:
                 "confidence": self.confidence}
 
 
-def _scan_text(text: str, location: str) -> list[ConfidentialMatch]:
+def _scan_text(text: str, location: str, categories: tuple[str, ...] = ()) -> list[ConfidentialMatch]:
     matches: list[ConfidentialMatch] = []
     if not text:
         return matches
     ts_spans = _timestamp_spans(text)
     bundle = None
     for pat in _PATTERNS:
+        if categories and pat.category not in categories:
+            continue
         found = 0
         for m in pat.rx.finditer(text):
             raw = m.group(0)
@@ -272,10 +274,11 @@ def _scan_text(text: str, location: str) -> list[ConfidentialMatch]:
     return matches
 
 
-def scan_text(text: str, location: str) -> list[ConfidentialMatch]:
+def scan_text(text: str, location: str, categories: tuple[str, ...] = ()) -> list[ConfidentialMatch]:
     """_scan_text for callers holding text that is not a captured response
-    (source_maps.py: a recovered source file named by `location`)."""
-    return _scan_text(text, location)
+    (source_maps.py: a recovered source file named by `location`; app_files: one value,
+    asked for some `categories` only)."""
+    return _scan_text(text, location, categories)
 
 
 def scan_response(exchange: HttpExchange) -> list[ConfidentialMatch]:

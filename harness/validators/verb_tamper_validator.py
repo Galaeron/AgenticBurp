@@ -25,6 +25,11 @@ only by the body is never deleted on that alone: it could be an existing object
 the override honoured. Before any override POST, a path where this run already
 saw a POST create, with no DELETE route known, gets none at all (the result says
 why and is not a negative).
+
+Where the caller may read the page (a captured GET or HEAD that got a 2xx), the first
+other identity of the run that is refused it takes the caller's place; at most three are
+asked. A caller who is refused costs no request more, and a write is never sent again as
+somebody else to find out who may send it.
 """
 from __future__ import annotations
 from harness import scope_lock
@@ -34,7 +39,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from harness import global_throttle, guardrails
+from harness import global_throttle, guardrails, security
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.private_sends import Keeper
@@ -48,6 +53,7 @@ log = logging.getLogger(__name__)
 
 _OVERRIDE_HEADERS = ("X-HTTP-Method-Override", "X-Method-Override", "X-HTTP-Method")
 _SAFE_METHODS = ("HEAD", "OPTIONS", "GET")
+_MAX_OTHERS = 3         # identities asked for the page the caller may read
 # Only reached under the explicit try_mutating_methods opt-in + allow_mutating_replay.
 _MUTATING_METHODS = ("PUT", "PATCH", "DELETE")
 
@@ -111,6 +117,7 @@ class _VerbRun:
     creates: list[dict] = field(default_factory=list)
     planned: int = 0
     stopped: bool = False
+    asked_as: str = ""      # words for the evidence, where another identity took the caller's place
     unpaid: bool = False    # the finding's write ceiling does not pay for the writes: none is sent
 
 
@@ -285,23 +292,47 @@ class VerbTamperValidator(Validator):
             return self._skip(f"host {host!r} out of scope",
                               guardrails.make("scope", reason=f"host {host!r} out of scope"))
         orig_status = exchange.response_status or 0
+        orig_method, headers, asked_as = (exchange.method or "GET").upper(), replay_headers(exchange), ""
 
         if 200 <= orig_status < 300:
-            return self._skip("original request already succeeded (2xx) — no denial to bypass")
+            refused = await self._refused_instead(finding, exchange.url, orig_method, headers)
+            if refused is None:
+                return self._skip("original request already succeeded (2xx) — no denial to bypass")
+            orig_status, headers, asked_as = refused
 
         if orig_status not in (401, 403, 405):
             return self._skip(f"original status {orig_status} is not a denial (401/403/405)")
 
-        run = _VerbRun(finding, exchange.url, (exchange.method or "GET").upper(),
-                       replay_headers(exchange), orig_status)
+        run = _VerbRun(finding, exchange.url, orig_method, headers, orig_status, asked_as=asked_as)
         observation = await self._verb_step_safe_methods(run)
         if observation is None:
             observation = await self._verb_step_overrides(run)
         if observation is None and self.try_mutating_methods and not run.unpaid:
             observation = await self._verb_step_mutating_methods(run)
-        if observation is not None:
-            return observation
-        return self._verb_step_verdict(run)
+        result = observation if observation is not None else self._verb_step_verdict(run)
+        result.evidence += run.asked_as
+        return result
+
+    async def _refused_instead(self, finding: Finding, url: str, method: str, headers: dict) -> tuple[int, dict, str] | None:
+        """The caller may read the page: (the refusal, the headers, words for the evidence) of the first other
+        identity of the run that may not. None where there is none, or the request is no plain read."""
+        from harness.crawler import _DESTRUCTIVE_NAVIGATION
+        from .transport import bind_session
+        if self.run_context is None or method not in ("GET", "HEAD") or _DESTRUCTIVE_NAVIGATION.search(urlsplit(url).path):
+            return None
+        own_ref, _ = bind_session(self.run_context, headers)
+        plain = {k: v for k, v in headers.items() if not security.is_identity_credential_header(k)}
+        others = [i for i in self.run_context.sessions.identities() if i.session_id != own_ref and i.headers]
+        for ident in others[:_MAX_OTHERS]:
+            asked = {**plain, **ident.headers}
+            try:
+                answer = await self._request(method, url, asked, case_ref=case_of(finding))
+            except SafetyGateBlocked:
+                return None
+            if answer.ok and answer.status in (401, 403):
+                return answer.status, asked, (f" Asked as identity {ident.name or ident.principal_id!r} of this run, which is "
+                                              "refused the page; the captured caller may read it.")
+        return None
 
     async def _verb_probe(self, run: _VerbRun, label: str, method: str, h: dict):
         """(status, text, answer) for one send; (None, "", None) when it was refused or unanswered."""

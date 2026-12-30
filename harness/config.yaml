@@ -2030,6 +2030,16 @@ mail_sink:
   seconds_between_mails: 3.0
   wait_seconds: 15.0
 
+# Files of the application, read offline (python -m harness.app_files FILE). Only an operator starts it; it sends
+# nothing and writes nothing of the file to the disk. The limits hold for one file and all it contains; what is past
+# one is not read, and the report says so.
+app_files:
+  max_file_mb: 400
+  max_unpacked_mb: 1000
+  max_entries: 60000
+  max_depth: 5                     # containers inside each other
+  max_seconds: 300
+
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on
 # its own to send a request to a URL a human never captured. GET-only by

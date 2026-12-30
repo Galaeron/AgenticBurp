@@ -238,9 +238,13 @@ def _is_saml_acs(endpoint: dict) -> tuple[bool, str]:
         return False, f"SAML {shape.replace('_', ' ')} endpoint; the signature check needs the ACS post"
     return False, "no SAML assertion consumer post"
 
+def _seen_statuses(endpoint: dict) -> set[str]:
+    """Every status the access matrix holds: a role whose accounts got different answers has the list of them."""
+    return {str(v) for value in (endpoint.get("access") or {}).values()
+            for v in (value if isinstance(value, (list, tuple)) else [value])}
+
 def _has_denied_role(endpoint: dict) -> tuple[bool, str]:
-    access = endpoint.get("access") or {}
-    if any(str(v) in ("401", "403", "405") for v in access.values()):
+    if _seen_statuses(endpoint) & {"401", "403", "405"}:
         return True, "a role is denied (401/403/405), so a verb alternate can be tested"
     return False, "no denied role recorded (verb tampering needs a denial to bypass)"
 
@@ -467,9 +471,7 @@ def _is_graphql_endpoint(endpoint: dict) -> tuple[bool, str]:
 def _is_denied_get(endpoint: dict) -> tuple[bool, str]:
     if not _is_get(endpoint)[0]:
         return False, "not a GET endpoint"
-    # A role whose accounts got different answers holds the list of them.
-    seen = [v for value in (endpoint.get("access") or {}).values() for v in (value if isinstance(value, (list, tuple)) else [value])]
-    if any(str(v) in ("401", "403") for v in seen):
+    if _seen_statuses(endpoint) & {"401", "403"}:
         return True, "a role is denied (401/403) a read, so another spelling can be tested"
     return False, "no role is denied (401/403) this read"
 

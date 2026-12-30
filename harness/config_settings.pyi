@@ -32,6 +32,14 @@ class AnalyzeSettings(BaseModel):
     max_requests: int | None
 
 
+class AppFilesSettings(BaseModel):
+    max_file_mb: int
+    max_unpacked_mb: int
+    max_entries: int
+    max_depth: int
+    max_seconds: int
+
+
 class AppMapSettings(BaseModel):
     report_section: bool
 
@@ -293,6 +301,7 @@ class HarnessConfig(BaseModel):
     server: ServerSettings
     validators: ValidatorsSettings
     mail_sink: MailSinkSettings
+    app_files: AppFilesSettings
     autonomous_discovery: AutonomousDiscoverySettings
     surface_prioritization: SurfacePrioritizationSettings
     oracle: OracleSettings
@@ -1232,6 +1241,8 @@ def typed_section(name: Literal['validators'], values: dict[str, Any] | None = N
 @overload
 def typed_section(name: Literal['mail_sink'], values: dict[str, Any] | None = None) -> MailSinkSettings: ...
 @overload
+def typed_section(name: Literal['app_files'], values: dict[str, Any] | None = None) -> AppFilesSettings: ...
+@overload
 def typed_section(name: Literal['autonomous_discovery'], values: dict[str, Any] | None = None) -> AutonomousDiscoverySettings: ...
 @overload
 def typed_section(name: Literal['surface_prioritization'], values: dict[str, Any] | None = None) -> SurfacePrioritizationSettings: ...
@@ -1329,6 +1340,8 @@ def section_from(name: Literal['server'], value: Any) -> ServerSettings: ...
 def section_from(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
 @overload
 def section_from(name: Literal['mail_sink'], value: Any) -> MailSinkSettings: ...
+@overload
+def section_from(name: Literal['app_files'], value: Any) -> AppFilesSettings: ...
 @overload
 def section_from(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload
@@ -1428,6 +1441,8 @@ def section_of(config: Any, name: Literal['validators']) -> ValidatorsSettings: 
 @overload
 def section_of(config: Any, name: Literal['mail_sink']) -> MailSinkSettings: ...
 @overload
+def section_of(config: Any, name: Literal['app_files']) -> AppFilesSettings: ...
+@overload
 def section_of(config: Any, name: Literal['autonomous_discovery']) -> AutonomousDiscoverySettings: ...
 @overload
 def section_of(config: Any, name: Literal['surface_prioritization']) -> SurfacePrioritizationSettings: ...
@@ -1525,6 +1540,8 @@ def section_types_only(name: Literal['server'], value: Any) -> ServerSettings: .
 def section_types_only(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
 @overload
 def section_types_only(name: Literal['mail_sink'], value: Any) -> MailSinkSettings: ...
+@overload
+def section_types_only(name: Literal['app_files'], value: Any) -> AppFilesSettings: ...
 @overload
 def section_types_only(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload

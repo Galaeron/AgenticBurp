@@ -12,13 +12,14 @@ Confirmed when a crossed request gets the refused operation's answer every time 
 in a secret random order. For the reverse the refused operation is also asked with the fields of the allowed one: when that is
 answered, the fields made the difference and not the header. An answer counts by its fields: one that the
 allowed operation's answer does not have has to be there. Some frameworks run what the action names and call the answer after the body, so
-the element in the soap:Body alone says little, and the status nothing. Needs validators.messages.soap. A fault is no answer.
+the element in the soap:Body alone says little, and the status nothing. Where the capture of the refused operation is a refusal, another
+account of the run that gets it in the same examination shows its fields; a crossed answer that waited for them is judged then. Needs validators.messages.soap. A fault is no answer.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from harness import message_settings
@@ -73,6 +74,7 @@ class Call:
     exchange: HttpExchange
     asks: soap_body.Operation
     action: str
+    shown: soap_body.Operation | None = None    # its answer to an account that gets it, where the capture has none
 
     @classmethod
     def of(cls, exchange: HttpExchange) -> Call | None:
@@ -86,6 +88,10 @@ class Call:
     def body(self) -> str:
         return self.exchange.request_body or ""
 
+    @property
+    def own_answer(self) -> soap_body.Operation | None:
+        return _given(self.exchange.response_status or 0, self.exchange.response_body)
+
     def answered_by(self, out: Any, beside: frozenset[tuple[str, ...]] = frozenset()) -> bool:
         """Whether `out` is this operation's own answer, with something in it. `beside`: the fields of the other operation's answer.
         A framework may run what the action names and call the answer after the body, so its element alone says little: a field
@@ -94,7 +100,7 @@ class Call:
         if got is None:
             return False
         has = fields_of(got)
-        seen = _given(self.exchange.response_status or 0, self.exchange.response_body)
+        seen = self.own_answer or self.shown
         if seen is not None:
             return has <= fields_of(seen) and not (beside and has <= beside) and (bool(beside) or got.name == seen.name)
         return got.name == f"{self.asks.name}Response" and not (beside and has <= beside)
@@ -191,6 +197,8 @@ class SoapActionValidator(ProbeLeg):
     async def _ask(self, sender: Any, call: Call, others: list[Call], tried: Tried) -> None:
         """Each account asks every operation, action and body agreed; one it is refused is crossed with one it gets."""
         tried.reason = "no account of the run was refused an operation of this address"
+        shown: dict[str, soap_body.Operation] = {}      # by operation: what an account that gets it was answered
+        waiting: list[tuple] = []       # crossed answers whose refused operation nobody has shown yet
         for ref, headers in self._identities(sender):
             async def send(action: str, body: str, ref: Any = ref, headers: dict = headers) -> Any:
                 return await sender.request(TypedRequest("POST", call.exchange.url, headers=with_action(headers, action), body=body), ref)
@@ -200,6 +208,7 @@ class SoapActionValidator(ProbeLeg):
                 if _refuses(out):
                     refused.append(one)
                 elif one.answered_by(out):
+                    shown[one.asks.name] = _given(out.status, out.body)     # type: ignore[assignment]
                     given.append((one, fields_of(_given(out.status, out.body))))        # type: ignore[arg-type]
             if refused:
                 tried.reason = "the action and the body have to agree, or only the refused one counts" if given else (
@@ -207,9 +216,15 @@ class SoapActionValidator(ProbeLeg):
             for barred in refused:
                 for other, beside in given:
                     for crossing in self._crossings(barred, other):
-                        if barred.answered_by(await send(crossing.action, crossing.body), beside):
-                            tried.name = barred.asks.name
+                        out = await send(crossing.action, crossing.body)
+                        if barred.answered_by(out, beside):
                             return await self._prove(sender, send, barred, other, crossing, tried, beside)
+                        if barred.own_answer is None:
+                            waiting.append((out, send, barred, other, crossing, beside))
+            for out, its_send, barred, other, crossing, beside in waiting:
+                known = replace(barred, shown=shown.get(barred.asks.name))
+                if known.shown is not None and known.answered_by(out, beside):
+                    return await self._prove(sender, its_send, known, other, crossing, tried, beside)
 
     def _identities(self, sender: Any) -> Iterator[tuple[str | None, dict[str, str]]]:
         """(session, headers) of the capture's own account, then of others of the run."""
@@ -232,6 +247,7 @@ class SoapActionValidator(ProbeLeg):
 
     async def _prove(self, sender: Any, send: Any, call: Call, other: Call, crossing: _Crossing, tried: Tried,
                      beside: frozenset[tuple[str, ...]]) -> None:
+        tried.name = call.asks.name
         tried.verdict, tried.reason = "lead", f"{crossing.words} was answered once"
         sender.cap = sender.sent + 2 * REPEATS
         last: dict[str, Any] = {}
