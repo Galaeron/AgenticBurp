@@ -1,16 +1,53 @@
 # P23 and P26 handoff: how servers read a request, and weak cryptography
 
-Branch `claude/r8a-request-parsing`, from `27fdcc8c`. P23 is built and repaired. **Of P26, part 1 (padding oracle) is built; parts 2, 3 and 4
-are not begun.** The session stopped at its context limit.
+Branch `claude/r8a-request-parsing`, from `27fdcc8c`. P23 is built and repaired. **Of P26, parts 1 (padding oracle) and 2 (weak
+cryptography in values) are built; parts 3 and 4 are not begun.** The third session stopped at its context limit.
 
 ## Exact next step
-A fresh session, same branch: read AGENTS.md, CURRENT_STATE.md, CONTRACT.md, BATCH.md and this file, then build P26.2 (weak values), P26.3
-(HTTP/2 pseudo-headers) and P26.4 (parser disagreement), and push after each.
-- First, small: a drive test for `padding_oracle` like `test_desync_drive.py` (a finding with the switch on; the same requests as before with it off).
-- For P26.3 use `wire_raw.KeptConnection(http2=True)`. `_ask_h2` writes the four pseudo-headers from the checked URL: add the way to give other
-  ones there, with the policy asked about every address they name. `testing_fixtures/two_servers.py` is the front and back for the tests.
-- `git show f640028 --stat` lists every place a new check is named. Record the capability and confirmed golden files with `--record`; the routing one has no
-  such option: add the routes that are not empty from `registry_routes()`. P26's rows go in `coverage_model_catalog_crypto.py`.
+A fresh session, same branch: read AGENTS.md, CURRENT_STATE.md, CONTRACT.md, BATCH.md and this file, then build P26.3 (HTTP/2
+pseudo-headers) and P26.4 (parser disagreement), and push after each.
+- P26.3: use `wire_raw.KeptConnection(http2=True)`. `_ask_h2` writes the four pseudo-headers from the checked URL: add the way to give other
+  ones there, with scope, policy and gate asked about every address they name (`_admit_hidden` does this for hidden requests). The proof is
+  `harness/access_shown.py`. `testing_fixtures/two_servers.py` is the front and back for the tests; it speaks HTTP/2.
+- P26.4: a finding needs two readers on the same way, one that checks and one that uses. That frameworks read a repeated parameter
+  differently is no flaw by itself.
+- `test_cipher_drive.DriveCase` is ready for both: give it `LEG`, a path and an answer function. HTTP/2 needs `transport.http2` in the
+  config, as in `test_desync_drive`.
+- `git show --stat` of the commit "P26: a check for weak cryptography in values" lists every place a new check is named. Record the
+  capability and confirmed golden files with `--record`; the routing one has no such option: add the routes that are not empty from
+  `registry_routes()`. New rows go in `coverage_model_catalog_crypto.py`; the catalog has 145 requirements now.
+- Real servers, from the Ubuntu archive: nginx-light, haproxy, apache2-bin, on 127.0.0.1 with a config in the scratch folder. Rack is not
+  installed with this Ruby (`gem install rack webrick`), Express not with this Node.
+
+## P26.2: weak cryptography in values (`validators.weak_cipher`, off; AV-CRYPTO-01; class `weak_cipher`, CWE-327)
+- Query parameters of a GET. **ECB**: one character 96 times gives three equal blocks in a row in a value of the answer (body or
+  header), a random text never. **Constant IV**: one character changed in the middle of a text keeps the value's start and changes a whole
+  block after it; other texts have another start. **Plain hash**: the captured value is md5, sha1 or sha2 of another field of the same
+  request, and a random hash in its place is refused. Each 8 of 8 against 8 in a secret random order.
+- Requests an input: 1 when no encrypted value comes back, 4 when nothing is found, 18 to 21 when confirmed. No writes.
+- Values made by the standard libraries of Python (`cryptography`), Node, PHP, Ruby, Java and Go, 25 tries each: ECB and a constant IV 25
+  of 25 each; a random IV, GCM and an HMAC 0 of 25 each.
+- Chance: 15 pages that give a weak value now and then, 400 tries each: 0 confirmations. Every random part is fixed by seed.
+
+Deviations from the brief:
+1. **Short and counted tokens are not in it**: `reset_token` judges them already (counted, by time, too short, made from a known
+   value), and `computable_ids` judges ids. So CWE-330 is not used here.
+2. The hash is looked for among the other fields of the same request only (query and path), without a salt or two fields joined.
+3. A stream cipher with a constant nonce (CTR) is not found: one changed character changes one byte, as in an encoding.
+4. WSTG-CRYP-04 is an old name of the JWT row here, so the row has an internal id.
+5. A text that is cut to less than about 60 characters is not judged.
+
+## Repairs of this session, each with a test
+- a. Blocks of 8: where the 16 changes for blocks of 16 are all answered alike, 8 more for blocks of 8 (26 requests in place of 18, for
+  that case only). Found at each of 16 lengths on real 3DES; without the flaw nothing.
+- b. Two or three changes that stand out are asked again with new random bytes. The random bytes of the tests are fixed.
+- c. A hidden request counts as a request everywhere; the number of requests in the table for P23 below grows by one for each hidden request.
+- d. `test_cipher_drive.py`: on, a finding; off, the same requests.
+- e. "The connection has ended" on Apache: a child process of Apache that has served its number of connections, or is one too many,
+  answers `Connection: close` on a kept connection. The capture check sent its second read on it. Reproduced with
+  `MaxConnectionsPerChild 12`: 4 of 28 runs. Now the connection is opened anew, and an ordinary read whose connection ends just then is
+  sent once more: 0 of 28. On that same setting 3 of 28 runs still end with "not answered the same way each time": HTTP/2 connections
+  ended twice in a row. The CL.0 and HTTP/2 checks still stop when the connection ends within a round.
 
 ## P26.1: padding oracle (`validators.padding_oracle`, off; WSTG-CRYP-02; class `padding_oracle`)
 - **CWE-649, not 209**: the message only shows the flaw. Without the message it is still there; with a checked signature it is gone.
@@ -28,10 +65,10 @@ Deviations from the brief:
    exists (a stream cipher over a number) looks the same. It is also what finds a padding of one byte.
 2. GET query parameters only. A form would need up to 36 writes, over the ceiling of 20. Cookies, headers and path parts are not asked.
 3. Time is not looked at, not as a lead either.
-4. Values of 32 bytes or more that divide by 16 are read as blocks of 16; a cipher with blocks of 8 is found only for other lengths.
+4. Values of 32 bytes or more that divide by 16 are read as blocks of 16 first, then of 8 (repair a).
 5. A page with changing short words is not judged; numbers and random words of 16 characters or more are ignored.
 
-## Repairs of P23 in this session (each with a test in `test_desync_checks`)
+## Repairs of P23 in the second session (each with a test in `test_desync_checks`)
 - HTTP/2 header names go out in lower case, all of them. The made-up front resets a stream that has a capital, as real ones do.
 - `request_capture` without HTTP/2 leaves out only H2.CL and says so. A server that hangs up on the preface counts as one without HTTP/2.
 - `ChanceTests.test_chance_and_turns` has orders fixed by seed; the allowed number is still 0.
@@ -43,11 +80,18 @@ servers behind each: servers that agree, nothing. CL.0 confirmed through HAProxy
 judged on HAProxy and Apache (nothing found, rightly) and skipped on nginx, which had it off. `request_capture` confirmed on nginx and HAProxy with reuse. On
 Apache it found nothing, and once ended with "Not tested: the connection has ended"; why was not looked into.
 
-## Checks of this session
+## Checks of the second session
 Python 3.13.18, `requirements.lock`, `requirements-lint.txt`, playwright 1.63.0.
 - Each touched module in its own process, `testing/` (445 passed), test_orchestrator_precondition, ruff, mypy, import rules: clean.
 - `python -m harness.suite smoke`: exit 0. `python -m harness.suite full`, once, on `f640028`: exit 0:
   788 modules, 12,019 tests, 10 skipped, 0 modules failed; `testing/` 445 and `evaluation_integrity/` 60 passed. The browser tests ran here.
+
+## Checks of the third session
+Python 3.13.18, `requirements.lock`, `requirements-lint.txt`, playwright 1.63.0.
+- Each touched module in its own process, test_orchestrator_precondition, ruff, mypy, import rules: clean.
+- Golden files compared as data: capability +217 rows, routing +27, nothing gone and nothing changed.
+- `python -m harness.suite smoke` and `full`: running when this was pushed; the result follows in the next commit.
+- Not tested: a live target, Windows, Python 3.14, the clean twin with real front servers.
 
 # P23
 ## What there is
@@ -138,3 +182,5 @@ the second connection left out.
 - New checks, off by default: requests that two servers cut differently (HTTP/2 rewritten to HTTP/1.1, CL.0, 0.CL with double desync),
   and on practice targets one client's request read or answered by another (`validators.http_request_smuggling`).
 - New check, off by default: an application that tells a wrong padding of an encrypted value from a right one (`validators.padding_oracle`).
+- New check, off by default: values made with weak cryptography, that is ECB, a constant IV, or a checked value that is a plain hash of
+  another field (`validators.weak_cipher`).
