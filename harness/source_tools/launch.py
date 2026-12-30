@@ -67,7 +67,7 @@ SCANNERS: dict[str, Scanner] = {one.name: one for one in (
     Scanner("bandit", "harness/bandit:1.9.4", _bandit, readers.bandit),
     Scanner("gitleaks", "harness/gitleaks:8.28.0", _gitleaks, readers.gitleaks),
     Scanner("trufflehog", "harness/trufflehog:3.90.8", _trufflehog, readers.trufflehog, empty_is_clean=True),
-    Scanner("trivy", "harness/trivy-source:0.66.0", _trivy, readers.trivy, needs_database=True, image_name="trivy-source"),
+    Scanner("trivy", "harness/trivy-source:0.77.0", _trivy, readers.trivy, needs_database=True, image_name="trivy-source"),
 )}
 
 

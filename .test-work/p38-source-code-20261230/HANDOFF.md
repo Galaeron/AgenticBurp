@@ -41,8 +41,9 @@ The map over thirteen open projects; paths read by eye, none tried live.
 The counts were not compared with a list of all known holes of these projects. Two endless loops and one crash on damaged files were found by changing
 files at random and repaired; about 17,000 folders since then ended well.
 
-Opengrep 1.12.1, Bandit 1.9.4, Gitleaks 8.28.0, TruffleHog 3.90.8 and Trivy 0.66.0 ran in the scratch folder with the entries' own arguments.
-Trivy opens its database for writing, so `tools/trivy.Dockerfile` builds it with one change (open for reading); that build worked against a read-only mount.
+Opengrep 1.12.1, Bandit 1.9.4, Gitleaks 8.28.0, TruffleHog 3.90.8 and Trivy 0.77.0 ran in the scratch folder with the entries' own arguments.
+Trivy opens its database for writing, so `tools/trivy-source.Dockerfile` builds it with one change (open for reading); that build worked against a read-only mount.
+Its image is `harness/trivy-source:0.77.0`, apart from the outside tool Trivy.
 
 ## Is there one sign that all forms of an attack have?
 A program could take that sign out and still be open, so each class was asked. `FiltersAndRepairs` in `harness/test_source_fix.py` runs filters

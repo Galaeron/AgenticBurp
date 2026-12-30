@@ -1529,7 +1529,7 @@ engagement:
 
 `source.scanners` runs other people's scanners over the same folder: Opengrep (rules in the image), Bandit, Gitleaks, TruffleHog and Trivy. Build
 the images you want once (`docker build -t harness/gitleaks:8.28.0 -f tools/gitleaks.Dockerfile tools`, the same for the others; Trivy's is
-`harness/trivy-source:0.66.0` from `tools/trivy-source.Dockerfile`), then:
+`harness/trivy-source:0.77.0` from `tools/trivy-source.Dockerfile`), then:
 
 ```yaml
 engagement:
@@ -1548,7 +1548,7 @@ A run with a source then holds the result under `crawl_loop.source.scans`; `pyth
 - Each scanner runs in a container **without any network**, with the folder mounted read-only and the limits of the sandbox. Settings and marks in the
   source (`.gitleaks.toml`, `nosec`, `.semgrepignore`) do not silence it. `forbidden_tool_categories` knows them as `source_scan`.
 - Trivy cannot fetch its database there. Fetch it before, and again when it is old:
-  `docker run --rm --user "$(id -u):$(id -g)" -v /home/me/trivy:/db harness/trivy-source:0.66.0 fs --download-db-only --cache-dir /db /tmp`.
+  `docker run --rm --user "$(id -u):$(id -g)" -v /home/me/trivy:/db harness/trivy-source:0.77.0 fs --download-db-only --cache-dir /db /tmp`.
 - What a scanner says is a **lead** with file and line, never a finding. A place that two tools name is one lead. Tests, examples, documentation, code of
   others and values that read made up are marked low and stand last. A lead that an input of a known route reaches stands first and names the route.
 - TruffleHog's own check of keys is off, and no secret stands in a report. `validators.leaked_key` is the only one that asks an issuer.
