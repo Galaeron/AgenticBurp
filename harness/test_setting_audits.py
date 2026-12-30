@@ -19,6 +19,9 @@ from harness.outside_tools.contract import ReportUnreadable
 from harness.run_context import RunContext
 from harness.setting_audits import aws, azure, calls, contract, gcp, prowler, rules, run, ways
 from harness.testing_fixtures import cloud_providers as cloud
+from harness.testing_fixtures.fake_store import module_temp_store
+
+setUpModule, tearDownModule = module_temp_store()
 
 A, S, T, P = cloud.ACCOUNT, cloud.SUBSCRIPTION, cloud.TENANT, cloud.PROJECT
 

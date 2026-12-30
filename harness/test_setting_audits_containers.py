@@ -18,6 +18,9 @@ from harness.outside_tools.contract import ReportUnreadable
 from harness.setting_audits import contract, docker_engine, kubernetes, prowler, trivy
 from harness.setting_audits.calls import Answer
 from harness.test_setting_audits import audited, config, found, seen
+from harness.testing_fixtures.fake_store import module_temp_store
+
+setUpModule, tearDownModule = module_temp_store()
 
 SERVER, TOKEN = "https://k8s.client.example:6443", "the-token-of-the-client"
 RBAC, ASK = "/apis/rbac.authorization.k8s.io/v1", "/apis/authorization.k8s.io/v1/selfsubject"

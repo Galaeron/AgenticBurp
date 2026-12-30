@@ -20,6 +20,9 @@ from harness.run_context import RunContext
 from harness.validators import infrastructure_questions as q
 from harness.validators import infrastructure_scan as infra
 from harness.validators import service_exposure_validator as services
+from harness.testing_fixtures.fake_store import module_temp_store
+
+setUpModule, tearDownModule = module_temp_store()
 
 
 @contextlib.contextmanager

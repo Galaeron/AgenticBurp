@@ -23,6 +23,9 @@ from harness.source_fix import change, forms, judge, pull_request, sandbox, writ
 from harness.source_fix.forms import Answer, Request
 from harness.source_map.build import build
 from harness.source_map.folder import Limits
+from harness.testing_fixtures.fake_store import module_temp_store
+
+setUpModule, tearDownModule = module_temp_store()
 
 APP = textwrap.dedent('''
     import html, json, os, re, shlex, sqlite3, subprocess, sys
