@@ -153,7 +153,10 @@ def _password_checks(section, factory) -> dict:
 def _platform_packs(switches) -> list:
     """The packs whose own switch is on, in the order of their names."""
     from harness.platform_packs import load
-    return [pack for name, pack in load().items() if setting(switches, name, False) is True]
+    on = {"aspnet": switches.aspnet, "django": switches.django, "fastapi": switches.fastapi, "flask": switches.flask,
+          "go": switches.go, "nestjs": switches.nestjs, "nextjs": switches.nextjs, "php": switches.php,
+          "rails": switches.rails, "spring_boot": switches.spring_boot}
+    return [pack for name, pack in load().items() if on.get(name) is True]
 
 
 def _platform_limits(per_pack, per_run):
