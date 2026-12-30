@@ -11,6 +11,26 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### How requests are read, server-side fetches, messages and known platforms
+
+Every new check is off by default.
+
+- Every send has an end: `transport.max_seconds_per_answer` (60) and `transport.max_answer_bytes` (32 MB, counted after unpacking). A check that
+  got a cut answer reports `inconclusive`.
+- **`inband_injection` needs 18 writes for a verdict on a write (was 12)**: a configuration with `mutating_ceiling_by_check: {inband_injection: 12}` has to
+  say 18. It repeats its proofs five times a side, for a server that answers by chance could pass before.
+- `access_bypass` also judges a page that only a second account of the same role is refused, whichever identity comes first.
+- `validators.http_request_smuggling`: requests that two servers cut differently (HTTP/2 rewritten to HTTP/1.1, CL.0, 0.CL), and on practice
+  targets only one client's request read or answered by another.
+- `validators.padding_oracle`, `validators.weak_cipher`: a wrong padding told from a right one; values made with ECB, a constant IV or a plain hash.
+- `validators.pseudo_headers`, `validators.parser_disagreement`: a refused page or object given because two readers of one request disagree.
+- `validators.ssrf.cloud_metadata`, `internal_services`, `other_protocols`, `filter_ways`: what a confirmed server-side fetch reaches. The sender
+  refuses every address of a cloud's metadata service but one harmless field each.
+- `validators.messages`: the fields of SOAP, gRPC-web (text form) and captured WebSocket messages as inputs, and event streams that are read for a while.
+- `validators.message_checks`: a SOAPAction that disagrees with its body, a value that ends its XML element, a line break that makes an event.
+- `validators.platform_packs`: recognises 23 platforms and confirms debug modes, open consoles and installers, readable settings, memory dumps
+  and example keys, each against its own control. API descriptions, versions and lists of authors are observations.
+
 ### Uploads, practice targets and listed logins
 
 - `engagement.practice_targets` (empty): machines the operator owns for practice, by exact host, also 127.0.0.1. A check marked
