@@ -896,3 +896,17 @@ The forms go to an address that was captured with GET, without credentials, and 
 is always a GET, and policy, scope and the gate decide about it like about any other. Use them only where the owner agreed to it: on a
 front server that shares its connections between clients, one hidden request can reach somebody else before the check sees the
 sharing. It stops then (`unsafe_to_repeat`), and it stops at any answer that is not its own, of which it keeps nothing.
+
+## Applications with a language model (`validators.ai_applications`, `validators.prompt_canary.documents`, off by default)
+
+A question to an assistant is a POST as a rule, so it counts as a write. What it leaves is a line in the conversation of the account that asked.
+
+| Check | Writes | What stays | Least entry |
+|---|---|---|---|
+| `assistant_find` | 2 a field, `max_fields` fields | the questions | 2 |
+| `assistant_instructions` | up to 4 ways to ask, 12 to confirm | the questions | 16 |
+| `prompt_canary` with `documents` | at most 3 documents and 14 questions, then a DELETE for each document | the questions; a document that could not be deleted is named (LEFT IN PLACE) | 20 |
+| `assistant_tools` | 13 for an address, 13 for an object, 2 for the names of its tools, each a case of its own | the questions | 15 |
+| `mcp_server` | at most 16 messages: handshakes, lists, one unknown method, at most 3 calls | what a tool named in `engagement.ai_tools_allowed` does | 20 |
+
+Nothing is placed without a captured DELETE for it. Tests: `harness/test_ai_applications.py`.

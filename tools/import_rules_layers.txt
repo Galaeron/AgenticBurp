@@ -310,6 +310,7 @@ harness.outside_tools.launch
 harness.outside_tools.stage
 harness.platform_pack_run
 harness.engagement_extras
+harness.ai_applications_run
 harness.outside_names
 harness.public_backend_run
 harness.pivot_memory

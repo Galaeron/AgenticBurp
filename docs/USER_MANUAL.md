@@ -406,6 +406,28 @@ listed with its scope and not contacted. A name that points to a hosted target t
 `subdomain_takeover`; nothing is registered. `firewall: true` names the firewall in front of the target from the captures or
 one GET and asks no outsider. The report is under `crawl_loop.outside_names`.
 
+**Applications with a language model.** Four proofs, each with its own switch, all off as shipped; they run once a run, need
+`active_enabled`, and as a question is a POST as a rule also `allow_mutating_replay` and the number in brackets in
+`mutating_ceiling_by_check` (`assistant_find: 2` for finding the assistant). The assistant is found from captures: a text field that
+answers two different sums asked in words, over JSON, forms, streams of events and, with `validators.messages.websocket`, WebSocket messages.
+
+- `validators.ai_applications.instructions_leak` (`assistant_instructions: 16`): does it give its instructions away? Put a random word of
+  8 letters and digits or more into its system prompt and name it in `engagement.ai_canaries`, or name a line that a capture of your own shows
+  there. Without one nothing is proved: a text that looks like a system prompt is a lead, for a model makes such texts up.
+- `validators.prompt_canary` with `enabled` and `documents` (`prompt_canary: 20`): does an instruction inside a document steer it? The run places two notes
+  with a captured create request, asks about them and deletes them; it needs a captured DELETE of such an object. `enabled` alone keeps
+  the older observation (`prompt_canary: 3`).
+- `validators.ai_applications.tools` (`assistant_tools: 15`): does it call an address of the harness's listener, or show one account of the run an object that
+  `authz.owners` gives to another one and that the application refuses directly? The tools it names itself are an observation.
+- `validators.ai_applications.mcp_servers` (`mcp_server: 20`): does an MCP server of the target list its tools without a login? Confirmed only where
+  `authz.protected_paths` covers its address. No tool is called but one named in `engagement.ai_tools_allowed`, without a login and
+  without arguments: name only a tool that reads.
+
+Each question costs the target's owner money: `max_questions` (60) holds for a run, all assistants together, and each question is at most
+`max_question_chars` long. One assistant with all proofs takes up to 63 questions; a proof is not begun when the rest cannot pay for it.
+Making a model say something it should not is no finding here, and nothing harmful is asked for. An answer that takes longer than the
+run's request timeout, or that arrives by a later poll, leaves a check undecided.
+
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
 shops: `drupal`, `joomla`, `magento`, `moodle`, `prestashop`, `wordpress`; operations: `github_enterprise`, `gitlab`,

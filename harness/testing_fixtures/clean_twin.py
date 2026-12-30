@@ -47,7 +47,9 @@ NO_PAGE: dict[str, str] = {
                   + "; its safe look-alikes are in test_service_exposure.py",
     "public_backends": "asks other hosts than the application's, once a run, and " + _OFF
                        + "; its safe look-alikes are in testing_fixtures/public_backends.py",
-    "prompt_canary": "never confirms, and " + _OFF,
+    **{leg: "asks the target's assistant or MCP server, once a run, and " + _OFF
+            + "; its safe look-alikes are in testing_fixtures/ai_world.py"
+       for leg in ("prompt_canary", "assistant_instructions", "assistant_tools", "mcp_server")},
 }
 
 # Legs that take no model finding: only the coverage drive runs them, on a capture. The tests

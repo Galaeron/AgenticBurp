@@ -637,6 +637,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # prompt_canary: the only reference is a `!= "POST": skipped` guard; its
             # TypedRequest hardcodes POST through the run's gate-routed executor.
             "prompt_canary_validator.py",
+            # assistant_talk.py and assistant_tools_validator.py: the method in guards (only GET and POST are asked, only a
+            # captured GET is read), in a key and in a text; probe_leg's sender or a hardcoded GET does the sends, through the gate.
+            "assistant_talk.py", "assistant_tools_validator.py",
             # inband_injection resends the captured method only through the gate-routed
             # RunContext executor, after checking the check's mutating headroom
             # (test_inband_injection.test_write_needs_the_ceiling_and_never_widens);

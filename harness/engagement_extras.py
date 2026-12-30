@@ -1,6 +1,6 @@
 """The engagement's one run of the checks that look past the application: open ports and
-services (service_exposure), leaked keys (leaked_key) and names seen from outside
-(outside_names). Each is off as shipped; switched off, nothing is read and nothing sent.
+services (service_exposure), leaked keys (leaked_key), names seen from outside
+(outside_names) and applications with a language model (ai_applications_run). Each is off as shipped; switched off, nothing is read and nothing sent.
 
 `run` returns {check: (report, [(finding, result or None, exchange)])} of those that are on.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from harness import config_model, outside_names
+from harness import ai_applications_run, config_model, outside_names
 from harness.engagement_terms import EngagementTerms
 from harness.models import HttpExchange
 from harness.outside_tools.stage import as_exchanges
@@ -33,7 +33,8 @@ async def run(args, captured, case_for) -> dict[str, tuple[dict, list]]:
     out: dict[str, tuple[dict, list]] = {}
     on = [leg for leg in (services.LEG, keys.LEG) if factory.enabled(leg)]
     names = config_model.section_of(ctx.config, "outside_names")
-    exchanges = as_exchanges(captured) if on or names.enabled else []
+    talking = ai_applications_run.on(factory)
+    exchanges = as_exchanges(captured) if on or talking or names.enabled else []
     for leg in on:
         if not ctx.gate.config.active_enabled:
             out[leg] = ({"reason": "not run: validators.active_enabled is off; nothing was sent"}, [])
@@ -54,6 +55,9 @@ async def run(args, captured, case_for) -> dict[str, tuple[dict, list]]:
             if not ctx.gate.config.active_enabled else \
             await outside_names.run(ctx, args.base_url, exchanges, names, lookups=external_lookups(ctx))
         out[outside_names.LEG] = report.to_dict(), list(outside_names.finding_records(report, args.base_url))
+    if talking:
+        out[ai_applications_run.LEG] = ({"reason": "not run: validators.active_enabled is off; nothing was sent"}, []) \
+            if not ctx.gate.config.active_enabled else await ai_applications_run.run(ctx, factory, exchanges, case_for)
     return out
 
 
