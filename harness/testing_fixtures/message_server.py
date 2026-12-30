@@ -7,6 +7,7 @@
                   by-body     the body is authorised, the SOAPAction carried out
                   by-action   the SOAPAction is authorised and carried out
                   renames     the answer is called after the body, whatever was carried out (as the npm package soap does)
+                  nobody      getAccounts is refused to the admin too, where it is asked by its own name
                   strict      both have to agree; without a word the body alone counts
   PUT, GET /record    a JSON record of title, note and city
                   joined      kept as XML, written without escaping (joined-last: of two equal elements the last is read)
@@ -96,7 +97,7 @@ class World:
         done = named if self.words & {"by-body", "by-action"} else asked
         judged = done if "by-action" in self.words else judged
         fields = {child.tag.rpartition("}")[2]: child.text for child in element}
-        admin = "sid=admin" in headers.get("cookie", "")
+        admin = "sid=admin" in headers.get("cookie", "") and not ("nobody" in self.words and asked == "getAccounts")
         if judged == "getAccounts" and not admin or judged == "getOrder" and not admin and fields.get("id") != "1" or done not in ANSWERS:
             return 500, XML, FAULT
         answer = ANSWERS[done].replace(f"{done}Response", f"{asked}Response") if "renames" in self.words else ANSWERS[done]

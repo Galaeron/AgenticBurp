@@ -90,6 +90,27 @@ class SoapActionTests(unittest.TestCase):
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertLessEqual(len(sent), 20)
 
+    def test_another_account_shows_the_answer_that_the_capture_lacks(self):
+        """The service calls the answer after the body, and the capture of the refused operation is a refusal."""
+        for words, said in (("by-body renames", "the action of getAccounts over the body of listProducts"),
+                            ("by-header renames", "the action of listProducts over the body of getAccounts")):
+            with self.subTest(words):
+                result, sent = drive("soap_action", ms.World(words), self.two)
+                self.assertEqual(result.status, "confirmed", result.summary)
+                self.assertIn(said, result.summary)
+                self.assertLessEqual(len(sent), 20)
+        # A third operation leaves room for the account that shows the answer.
+        three = lambda base: (*self.two(base), soap(base, "getCustomer", {"id": 1}))  # noqa: E731
+        result, sent = drive("soap_action", ms.World("by-body renames"), three)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertLessEqual(len(sent), 20)
+        # Without such an account, or where the crossed request gives the allowed operation, there is nothing to compare.
+        for words in ("by-action renames", "strict renames", "renames", "by-body renames nobody"):
+            with self.subTest(words):
+                result, sent = drive("soap_action", ms.World(words), self.two)
+                self.assertEqual(result.status, "not_confirmed", result.summary)
+                self.assertLessEqual(len(sent), 10)
+
     def test_look_alikes(self):
         order = lambda base: (soap(base, "getOrder", {"id": 7}, answer=ms.FAULT, status=500), soap(base, "getCustomer", {"id": 1}))  # noqa: E731
         for words, make in (("", self.two), ("strict", self.two), ("by-action", self.two), ("by-action renames", self.two),
