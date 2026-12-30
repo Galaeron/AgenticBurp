@@ -258,6 +258,7 @@ transport:
 | `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
 | `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
+| `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
 | `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect, in another spelling (`/%6cogout`, `/Logout`, `/logout.`), with a path parameter (`/logout;x=1`) or named by a rewrite header such as `X-Original-URL`. **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/logout.html` (only whole path parts count); an action named in the query, such as `/?do=logout` |
 | `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
 
@@ -628,6 +629,34 @@ validators:
   `upload_tools`). `remote_include` only reads. `max_files` holds for each check in one run: `upload_active` takes 6 files for one upload,
   `upload_tools` 10.
 - The checks marked practice run on the machines of `engagement.practice_targets` only. No setting changes that.
+
+### What a server-side fetch reaches (off by default)
+
+```yaml
+engagement_terms:
+  internal_addresses: ["10.0.0.5"]        # only for internal_services; single addresses or names
+validators:
+  active_enabled: true
+  ssrf: {cloud_metadata: true, internal_services: true, other_protocols: true, filter_ways: true}
+  # only where the address is in a POST, PUT or PATCH:
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {reach_metadata: 20, reach_services: 20, reach_protocols: 20, reach_filter: 20}
+```
+
+| Switch | Check | What it asks | What proves it |
+|---|---|---|---|
+| `cloud_metadata` | `reach_metadata` | Can the cloud's metadata service be read (AWS, Google, Azure, Oracle, Alibaba, DigitalOcean)? | the region, zone or instance type comes back every time, and not for a made-up path of the service |
+| `internal_services` | `reach_services` | Does it reach a service on the target's own loopback or an address of `internal_addresses`? | the page or greeting that service is known by |
+| `other_protocols` | `reach_protocols` | Does it read `file:` or speak `gopher:`, `dict:`, `ftp:`? | `/etc/hostname` or `win.ini`, or the protocol's first words at a port of ours |
+| `filter_ways` | `reach_filter` | Where 127.0.0.1 is refused: does another spelling, a redirect or a name get there? | the front page of the target itself |
+
+- They run only on an input for which `ssrf` saw a call to our listener in the same run, so `ssrf` and the listener have to be on.
+- Asked for is a fixed list and nothing else: no credentials, no user data, no command, no login. The sender refuses any other
+  address of a metadata service for **every** check, also with these switches off. It cannot know a foreign name that merely
+  resolves to such an address. A captured request that itself holds one is not sent again.
+- A finding says what was reached, not what an attacker could do there. "The port seems open" is a lead.
+- On a write, 15 is the least a ceiling has to allow; with less the check sends nothing. `other_protocols` needs a listener on this
+  machine for all but `file:`; a name for `filter_ways` needs `collaborator.dns_zone`.
 
 ### The password-reset flow, with a mailbox of the run (off by default)
 

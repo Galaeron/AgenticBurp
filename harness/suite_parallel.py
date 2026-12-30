@@ -57,6 +57,7 @@ SLOW_FIRST = (
     'harness.test_browser_storage_form', 'harness.test_browser_storage_cache', 'harness.test_browser_storage_scripts',
     'harness.test_browser_storage_worker',
     'harness.test_clean_twin_upload_folders', 'harness.test_clean_twin_uploads', 'harness.test_clean_twin_uploads_practice',
+    'harness.test_ssrf_reach', 'harness.test_clean_twin_reach',
 )
 # These assert how much real work overlaps within a real time window (throughput, reviews done
 # before a sweep ends), so a machine busy with other modules fails them.

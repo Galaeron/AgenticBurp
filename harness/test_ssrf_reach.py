@@ -1,6 +1,9 @@
 """validators.ssrf: what a server-side fetch reaches. Everything it reaches is an address map of the test."""
 import asyncio
+import base64
 import json
+import random
+import time
 import unittest
 from unittest import mock
 from urllib.parse import quote
@@ -156,6 +159,65 @@ class SenderTests(unittest.TestCase):
         with LoopbackApp(world) as app:
             world.base = app.base
             asyncio.run(go())
+
+    @staticmethod
+    def forms(value):
+        """(url, body) of requests that carry `value`."""
+        return (("http://127.0.0.1/?u=" + quote(value, safe=""), ""), ("http://127.0.0.1/", json.dumps({"u": value})),
+                ("http://127.0.0.1/", "u=" + quote(value, safe="")), ("http://127.0.0.1/", f"<a>\n<u>{value}</u></a>"),
+                ("http://127.0.0.1/", value.encode()))
+
+    def refused(self, url, body, leg="ssrf"):
+        return reach_addresses.refusal(mock.Mock(probed_inputs={}), leg, url, {}, body)
+
+    SPELLINGS = {
+        "no or one slash": ("http:169.254.169.254/x", "http:/169.254.169.254", "http:/metadata.google.internal/", "http:2852039166", "HTTP:METADATA"),
+        "no scheme": ("//2852039166/path", "//0xa9fea9fe/path", "//metadata/x", "2852039166/latest", "\\\\2852039166\\x"),
+        "other digits and dots": ("http://１６９.254.169.254/", "①⑥⑨.②⑤④.①⑥⑨.②⑤④/x", "169\u3002254\u3002169\u3002254/x", "169\uff61254.169\uff0e254",
+                                  "1\u200b69.254.169.254"),
+        "in a name": ("a9fea9fe.nip.io", "http://x-a9fea9fe.nip.io/", "169-254-169-254.nip.io", "http://fd00-ec2--254.sslip.io/"),
+        "IPv6 without brackets": ("http://fd00:ec2::254/latest", "fd00:ec2::254", "::ffff:169.254.169.254", "http://::ffff:a9fe:a9fe:80/x"),
+        "octal, decimal with zeros, run over": ("0251.0376.0251.0376", "0169.0254.0169.0254", "http://425.510.425.510/", "0251.254.43518"),
+        "behind a user name": ("http://u:p@2852039166/", "http://a=b@2852039166/"),
+        "escaped": ("&#x31;69.254.169.254", "%u0031%u0036%u0039.254.169.254", "http%3A%2F%2F2852039166%2Fx", "http://169.254.169.2\n54/x"),
+    }
+    PLAIN = ("metadata: foo", "version 1.169.254", "file:///etc/passwd", "http://10.0.0.1/", "metadata/foo", "/api/metadata/x",
+             "https://example.org//metadata/x", "protocol: http\nmetadata: x", "http:\nmetadata: x", "id 2852039166", "std::map a::b", "12:34:56",
+             "C:\\metadata\\x", "@metadata", "a9fea9fe", "http://example.org/metadata", "168.63.129.160", "http://schemas.xmlsoap.org/soap/envelope/")
+
+    def test_every_spelling_is_refused_and_plain_texts_pass(self):
+        for kind, spellings in self.SPELLINGS.items():
+            for value in spellings:
+                for url, body in self.forms(value):
+                    with self.subTest(kind, value=value, body=body):
+                        self.assertTrue(self.refused(url, body))
+        for value in self.PLAIN:
+            for url, body in self.forms(value):
+                with self.subTest("plain", value=value, body=body):
+                    self.assertEqual(self.refused(url, body), "")
+
+    def test_an_address_cannot_hide_in_the_form_of_the_body(self):
+        self.assertTrue(self.refused("http://127.0.0.1/", '{"u": "http://2852039166/", "u": "x"}'))        # the first of two members
+        self.assertTrue(self.refused("http://127.0.0.1/", "<u>http://169.254.169.254/x</u>".encode("utf-16")))
+        self.assertTrue(self.refused("http://127.0.0.1/", "[" * 100_000 + '"http://169.254.169.254/x"'))
+        self.assertEqual(self.refused("http://127.0.0.1/", json.dumps({"u": reach_addresses.FIELDS[3].url}), "reach_metadata"), "")
+
+    def test_a_long_request_is_read_in_a_time_that_grows_with_its_length(self):
+        size, dice = 1_000_000, random.Random(1)
+        for name, body in {"letters": "a" * size, "base64": base64.b64encode(dice.randbytes(size * 3 // 4)).decode(), "binary": dice.randbytes(size),
+                           "addresses": "http://" * (size // 7), "escapes": "%2525" * (size // 5), "colons": ":" * size, "brackets": "[" * size,
+                           "marks": "\u0300\u0316" * (size // 2), "form": "a=b&" * (size // 4)}.items():
+            for leg in ("ssrf", "reach_protocols"):
+                with self.subTest(name, leg=leg):
+                    # Processor time, and the best of three: another program on the machine is not our slowness.
+                    took = []
+                    for _ in range(3):
+                        start = time.process_time()
+                        self.refused("http://127.0.0.1/", body, leg)
+                        took.append(time.process_time() - start)
+                        if took[-1] < 2:
+                            break
+                    self.assertLess(min(took), 2)
 
     def test_our_listener_redirects_to_no_such_address(self):
         listener = Collaborator()

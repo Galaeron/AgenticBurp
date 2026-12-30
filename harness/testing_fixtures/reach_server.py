@@ -1,8 +1,9 @@
 """A server that fetches an address for its caller, and what it can reach: an address map, so that no real metadata service or
 internal service is ever asked. Only listeners on 127.0.0.1 that the test itself opened are really called.
 
-  GET /fetch?url=...     POST /hook {"url", "method", "headers"}     GET /   the front page
-Words: aws aws_token google azure oracle services ssh files windows gopher dict ftp front   what can be reached
+  GET /fetch?url=...     POST or PUT /hook {"url", "method", "headers"}     GET /   the front page
+Words: aws aws_token google azure oracle services inside ssh smtp ftp_server files windows gopher dict ftp front   what can be reached
+       inside    the search service stands at 10.0.0.5           open     a port that answers with a text nobody knows
        filter    127.0.0.1 and localhost are refused as they are written      follows   redirects are followed
        blind     the answer never shows what came        quotes   it quotes the address     alike   every address gives the same
        names     an error page names the port and the service      formless   a metadata page without the field's form
@@ -19,8 +20,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from harness import reach_addresses
 from harness.models import HttpExchange
+from .execution_engines import look_up
 
 REGION, HOSTNAME, FRONT = "eu-central-1", "web-7f9c", "The staff portal of Example Farms, plot 12"
+GREETINGS = {"ssh": (22, "SSH-2.0-OpenSSH_9.6"), "smtp": (25, "220 mail.example ESMTP ready"), "ftp_server": (21, "220 Welcome to FTP")}
+ZONE = "reach.test"
 AWS_TOKEN = "AQAEAtesttokenAQAEAtesttokenAQAEAtesttokenAQAEAtest=="
 _META = "http://169.254.169.254"
 
@@ -30,6 +34,8 @@ class World:
         self.words, self.base = set(words.split()), "http://127.0.0.1"
         self.asked: list[str] = []          # every address the server was sent to
         self.log: list[tuple[str, str]] = []
+        self.dns = 0                        # the port of the name server that knows ZONE
+        self.stored: str | None = None      # the last address /hook was given
         self.dice, self.turn = random.Random(seed), 0
 
     # -- what is reached ---------------------------------------------------------------
@@ -38,12 +44,18 @@ class World:
         headers = {k.lower(): v for k, v in (headers or {}).items()}
         parts = urlsplit(url)
         host = reach_addresses.canonical(parts.hostname or "")
+        if self.dns and host.endswith("." + ZONE):
+            host = look_up(host, self.dns)
+            if not host:
+                return "no such name"
         if "filter" in self.words and not hops and parts.hostname in ("127.0.0.1", "localhost") and parts.port == urlsplit(self.base).port:
             return "refused: an address of our own"
         if parts.scheme == "file":
             known = {"/etc/hostname": HOSTNAME + "\n"} if "files" in self.words else {}
             known |= {"/c:/windows/win.ini": "; for 16-bit app support\r\n[fonts]"} if "windows" in self.words else {}
             return known.get(parts.path, "not found")
+        if parts.scheme == "gopher" and (parts.port or 70) < 1024:
+            return next((text for word, (port, text) in GREETINGS.items() if word in self.words and port == parts.port), "connection refused")
         if parts.scheme in ("gopher", "dict", "ftp"):
             return self._raw(parts) if parts.scheme in self.words else "unsupported protocol"
         if parts.scheme != "http":
@@ -54,6 +66,10 @@ class World:
             return "no route"
         if "services" in self.words and (parts.port, parts.path) == (9200, "/"):
             return '{"tagline" : "You Know, for Search"}'
+        if "inside" in self.words and (host, parts.port, parts.path) == ("10.0.0.5", 9200, "/"):
+            return '{"tagline" : "You Know, for Search"}'
+        if "open" in self.words and parts.port == 8080:
+            return "a page of somebody's own"
         if parts.port == urlsplit(self.base).port and reach_addresses.is_loopback(host):
             return self.front()
         if parts.port in (1, 80, 2375, 5984, 8080, 8500, 9090, 9200, 15672) or not reach_addresses.is_loopback(host):
@@ -114,8 +130,11 @@ class World:
             return 200, {}, self.front()
         if parts.path == "/hook":
             sent = json.loads(body)
+            self.stored = sent["url"]
             got = self.reach(sent["url"], sent.get("method", "GET"), sent.get("headers"))
             url = sent["url"]
+        elif parts.path != "/fetch" or "url" not in parse_qs(parts.query):
+            return 404, {}, "no such page"
         else:
             url = parse_qs(parts.query)["url"][0]
             got = self.reach(url)
@@ -132,8 +151,8 @@ class World:
             got = f"asked for {url}: {got}"
         return 200, {}, "<p>done</p>" if "blind" in self.words else f"<pre>{got}</pre>"
 
-    def capture(self, hook: bool = False, beside: bool = True) -> HttpExchange:
+    def capture(self, hook: bool = False, beside: bool = True, method: str = "POST") -> HttpExchange:
         body = json.dumps({"url": "http://example.org/", **({"method": "GET", "headers": {}} if beside else {})}) if hook else ""
-        return HttpExchange(url=self.base + ("/hook" if hook else "/fetch?url=http%3A%2F%2Fexample.org%2F"), method="POST" if hook else "GET",
+        return HttpExchange(url=self.base + ("/hook" if hook else "/fetch?url=http%3A%2F%2Fexample.org%2F"), method=method if hook else "GET",
                             request_headers={"Content-Type": "application/json"} if hook else {}, request_body=body,
                             response_status=200, response_body="<pre></pre>", response_headers={})

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from itertools import chain
 from typing import Any
@@ -28,7 +28,7 @@ from harness.coverage_tracker_tables import (
 )
 from harness.validators import injection_targets
 from harness.validators.injection_targets import (
-    PER_PARAMETER_FIELD_CAP, PER_PARAMETER_LOCATIONS, case_target,
+    PER_PARAMETER_FIELD_CAP, PER_PARAMETER_LOCATIONS, RUNS_AFTER, case_target,
 )
 
 
@@ -55,13 +55,32 @@ def _drive_order(items, unauthenticated, spent=None):
     (`_fair_cells`); with one, they share the drive's time (`_time_fair_cells`),
     the driver adding each dispatch's seconds to `spent` as it goes."""
     if spent is None:
-        return iter(_passive_first(_tables._fair_cells(items, unauthenticated)))
+        return _sources_first(items, _passive_first(_tables._fair_cells(items, unauthenticated)))
     passive = [item for item in items
                if getattr(_check_of(item), "confirmation", "") in _PASSIVE_LEG_CONFIRMATIONS]
     sending = [item for item in items
                if getattr(_check_of(item), "confirmation", "") not in _PASSIVE_LEG_CONFIRMATIONS]
     return chain(_tables._fair_cells(passive, unauthenticated),
-                 _tables._time_fair_cells(sending, unauthenticated, spent))
+                 _sources_first(sending, _tables._time_fair_cells(sending, unauthenticated, spent)))
+
+
+def _sources_first(items, order):
+    """`order`, with each leg of RUNS_AFTER behind the last cell of its source on the same endpoint, whichever identity that
+    cell is for: what the source saw is noted for the input. The order of all other cells stays as it is."""
+    sources = set(RUNS_AFTER.values())
+    left = Counter((item[1], leg) for item in items if (leg := getattr(_check_of(item), "confirmation", "")) in sources)
+    held: dict[tuple[str, str], list] = {}
+    for item in order:
+        leg = getattr(_check_of(item), "confirmation", "")
+        source = (item[1], RUNS_AFTER.get(leg, ""))
+        if left[source] > 0:
+            held.setdefault(source, []).append(item)
+            continue
+        yield item
+        if (item[1], leg) in left:
+            left[item[1], leg] -= 1
+            if not left[item[1], leg]:
+                yield from held.pop((item[1], leg), ())
 
 
 # Worker pool for the drive (engagement.coverage_drive_workers; 1 = one cell at a
@@ -161,7 +180,8 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
     the seconds each check has used): a worker takes the first cell of the next
     `workers` that may start now. A shared cell waits while another cell of its
     identity is in flight; an exclusive cell waits until nothing is in flight, and
-    no cell behind it is claimed before it, so it always runs alone. With one
+    no cell behind it is claimed before it, so it always runs alone. A leg of
+    RUNS_AFTER waits until its source has finished on the endpoint. With one
     worker this is the plain sequential loop. Cancelling the drive cancels every
     worker; a worker that raises cancels the others and the error propagates."""
     stats.update(workers=workers, max_in_flight=0, exclusive_dispatches=0)
@@ -178,6 +198,7 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
     cond = asyncio.Condition()
     pool = {"running": 0, "exclusive": False, "stop": False, "exhausted": False}
     busy: dict[str, int] = {}
+    in_flight: Counter = Counter()      # (endpoint, leg)
 
     def refill():
         while not pool["exhausted"] and len(window) < workers:
@@ -188,15 +209,18 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
 
     def startable():
         refill()
+        passed_over = set()
         for index, item in enumerate(window):
             ident, endpoint, check = cell_of(item)
+            source = (endpoint, RUNS_AFTER.get(getattr(check, "confirmation", ""), ""))
             lane = _drive_lane(endpoint, check)
             if lane == "exclusive":
                 return index if pool["running"] == 0 else None   # never bypassed
             if pool["exclusive"]:
                 return None
-            if lane == "passive" or not busy.get(ident):
+            if (lane == "passive" or not busy.get(ident)) and source not in passed_over and not in_flight[source]:
                 return index
+            passed_over.add((endpoint, getattr(check, "confirmation", "")))
         return None
 
     async def worker():
@@ -225,6 +249,7 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
                 ident, endpoint, check = cell_of(item)
                 lane = _drive_lane(endpoint, check)
                 pool["running"] += 1
+                in_flight[endpoint, getattr(check, "confirmation", "")] += 1
                 stats["max_in_flight"] = max(stats["max_in_flight"], pool["running"])
                 if lane == "exclusive":
                     pool["exclusive"] = True
@@ -236,6 +261,7 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
             finally:
                 async with cond:
                     pool["running"] -= 1
+                    in_flight[endpoint, getattr(check, "confirmation", "")] -= 1
                     if lane == "exclusive":
                         pool["exclusive"] = False
                     elif lane == "shared":

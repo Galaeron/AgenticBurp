@@ -27,7 +27,7 @@ from harness.models import (
 from harness.orchestrator_helpers import (
     _CROSS_IDENTITY_REJECT_CAP,
     _split_off_finding,
-    bounded_gather,
+    gather_sources_first,
     log,
     per_run_gate_config,
 )
@@ -899,7 +899,8 @@ class ConfirmMixin:
         # simultaneously. Mutating validators already serialise through the safety
         # gate's per-finding budget. The getattr default tolerates test instances
         # built via object.__new__ (which bypass __init__).
-        results = await bounded_gather(dispatch.jobs, getattr(self, "max_concurrent_validations", 6))
+        results = await gather_sources_first(dispatch.jobs, [getattr(m[1], "name", "") for m in dispatch.metas],
+                                             getattr(self, "max_concurrent_validations", 6))
         out = _ConfirmOutput()
         for result, plan, meta in zip(results, dispatch.plans, dispatch.metas):
             await self._confirm_step_record(call, exchange, result, plan, meta, out)

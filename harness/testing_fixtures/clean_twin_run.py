@@ -42,6 +42,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks "
            "mail_header mail_command export_formula format_string upload_photo upload_two_kinds upload_active upload_tools "
            "upload_settings upload_archive upload_race "
+           "reach_metadata reach_services reach_protocols reach_filter "
            "browser_storage").split()
 
 
@@ -101,7 +102,7 @@ class Outcome:
 def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable[str] | None = None) -> dict[str, Any]:
     """The shipped config, scoped to the twin. `active` switches the active checks and writes on;
     `legs` leaves only those legs registered. Short waits: a loopback answer needs no more."""
-    from harness.validators.factory import SPECS
+    from harness.validators.factory import SPECS, SSRF_REACH
     config: dict[str, Any] = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
     for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         config.setdefault(name, {})["enabled"] = False
@@ -148,6 +149,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
         validators["upload_depth"].update({k: True for k, v in validators["upload_depth"].items() if v is False})
         validators["upload_depth"]["callback_timeout"] = 0.4
+        validators["ssrf"].update(dict.fromkeys(SSRF_REACH.values(), True))
         config.setdefault("engagement", {})["practice_targets"] = [HOST]
         validators["password_checks"].update(enabled=True, pause_seconds=0.0, company="Acme", max_tries_per_login=5)
         config["engagement_terms"]["password_accounts"] = [

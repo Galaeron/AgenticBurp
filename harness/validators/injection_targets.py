@@ -212,6 +212,9 @@ REQUEST_LEVEL_INPUTS = {"path_traversal": "path", "dom_xss": "fragment"}
 # At most this many parameter cases of one cell are dispatched one by one (the
 # legs' own six-parameter cap); the rest stay inconclusive.
 PER_PARAMETER_FIELD_CAP = 6
+# A check that runs only on an input for which another one saw something in this run, and that other one. The coverage drive
+# and the confirmation of findings start it after its source.
+RUNS_AFTER = dict.fromkeys(("reach_metadata", "reach_services", "reach_protocols", "reach_filter"), "ssrf")
 
 
 def case_target(confirmation: str, case_key) -> tuple[str, str] | None:

@@ -142,6 +142,10 @@ def page(name: str, *, legs: str, proves: str, captures: Captures, group: str, l
     return register
 
 
+# The front page of the application itself; one line of it is long enough to know it by.
+FRONT = "<html><body><h1>Shop</h1><p>Seeds and garden tools since 1987</p></body></html>"
+
+
 class Twin:
     """The app on an ephemeral loopback port. `vulnerable` names the pages served in
     their vulnerable form; every other page is safe. Each instance has its own state."""
@@ -222,7 +226,7 @@ class Twin:
             if request.path == root or request.path.startswith(root.rstrip("/") + "/"):
                 return p.handler(self, request, p.name in self.vulnerable)
         if request.path == "/":
-            return Reply("<html><body><h1>Shop</h1></body></html>")
+            return Reply(FRONT)
         if request.path == "/login":
             return Reply("<html><body><form method='post'><input name='username'>"
                          "<input name='password' type='password'></form></body></html>")

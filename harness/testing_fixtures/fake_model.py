@@ -173,7 +173,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
             "lookalike_account", "captcha_bypass", "passkey_bypass", "default_credentials", "guessable_password", "otp_reuse", "refresh_token_reuse", "reset_token",
              "reset_link_poisoning", "reset_token_reuse", "reset_account_swap", "reset_without_token", "reset_token_outlives_change"),
     "race_condition": ("race_condition", "toctou", "uniqueness_race", "lost_update", "rate_limit"),
-    "ssrf": ("ssrf",),
+    "ssrf": ("ssrf", "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass"),
     "deserialization": ("Insecure Deserialization",),
     "http_request_smuggling": ("http_request_smuggling",),
     "web_cache_poisoning": ("web_cache_poisoning",),
