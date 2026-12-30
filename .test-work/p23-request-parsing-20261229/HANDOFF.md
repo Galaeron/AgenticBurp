@@ -1,23 +1,58 @@
 # P23 and P26 handoff: how servers read a request, and weak cryptography
 
-Branch `claude/r8a-request-parsing`, from `27fdcc8c`. P23 is built and repaired. **Of P26, parts 1 (padding oracle) and 2 (weak
-cryptography in values) are built; parts 3 and 4 are not begun.** The third session stopped at its context limit.
+Branch `claude/r8a-request-parsing`, from `27fdcc8c`. P23 is built and repaired. **Of P26, parts 1 (padding oracle), 2 (weak
+cryptography in values) and 3 (HTTP/2 pseudo-headers) are built; part 4 (parser disagreement) is not begun.** The fourth session
+stopped at its context limit. The full suite has not run on part 3.
 
 ## Exact next step
-A fresh session, same branch: read AGENTS.md, CURRENT_STATE.md, CONTRACT.md, BATCH.md and this file, then build P26.3 (HTTP/2
-pseudo-headers) and P26.4 (parser disagreement), and push after each.
-- P26.3: use `wire_raw.KeptConnection(http2=True)`. `_ask_h2` writes the four pseudo-headers from the checked URL: add the way to give other
-  ones there, with scope, policy and gate asked about every address they name (`_admit_hidden` does this for hidden requests). The proof is
-  `harness/access_shown.py`. `testing_fixtures/two_servers.py` is the front and back for the tests; it speaks HTTP/2.
-- P26.4: a finding needs two readers on the same way, one that checks and one that uses. That frameworks read a repeated parameter
-  differently is no flaw by itself.
-- `test_cipher_drive.DriveCase` is ready for both: give it `LEG`, a path and an answer function. HTTP/2 needs `transport.http2` in the
-  config, as in `test_desync_drive`.
-- `git show --stat` of the commit "P26: a check for weak cryptography in values" lists every place a new check is named. Record the
-  capability and confirmed golden files with `--record`; the routing one has no such option: add the routes that are not empty from
-  `registry_routes()`. New rows go in `coverage_model_catalog_crypto.py`; the catalog has 145 requirements now.
-- Real servers, from the Ubuntu archive: nginx-light, haproxy, apache2-bin, on 127.0.0.1 with a config in the scratch folder. Rack is not
-  installed with this Ruby (`gem install rack webrick`), Express not with this Node.
+A fresh session, same branch: read AGENTS.md, CURRENT_STATE.md, CONTRACT.md, BATCH.md and this section, build P26.4, push, then run the
+full suite once.
+
+P26.4, a design that was thought through and not tried (`parser_disagreement`, CWE-436, off, own ceiling entry for a POST):
+- A finding needs two readers on the same way, one that checks and one that uses. `repeated_parameters_validator` has that proof already:
+  a value the caller is refused alone (`foreign_records.Wanted`) is given beside the captured one, and controls are both values alone.
+  Reuse `_InputCase` and `_prove` with other forms; that frameworks read a repeated parameter in their own manner is then never a finding.
+- Already there, not to be built again: a name twice in the query, in a form and in both (`repeated_parameters`); other spellings of
+  a refused path, `..;/` and encoded slashes included (`access_bypass`).
+- New forms: (1) one field twice in a JSON object, both orders, and once with the name written with an escape (`"\u0069d"`);
+  (2) two `Content-Type` headers over a body that reads as JSON with one value and as a form with the other, both orders. The run's client
+  cannot send a header twice: use `wire_raw.send_raw_h1`, whose headers are an ordered list; (3) a path that names the caller's own object
+  and climbs to the other one (`/orders/<own>/..;/<other>`, `..%2f`, `%2f..%2f`), and the other one with a trailing dot.
+- Writes: a POST search costs 1 + 3 to learn, 1 for the refused value alone, up to 7 forms and 2 x 4 to close: 20.
+- Names to add: `git show --stat` of "P26: a check for HTTP/2 pseudo-headers that disagree" lists every place. `python -m
+  harness.config_settings_gen` writes the stub. Record the capability and confirmed golden files with `--record`; add the new
+  routes of `registry_routes()` that are not empty to the routing one by hand. Requirements are 146 now. The rows of the capability
+  file are lists of numbers into `decisions`: compare them resolved.
+- `test_cipher_drive.DriveCase` takes `front=` (roles, HTTP/2, a front server's rule).
+
+## P26.3: HTTP/2 pseudo-headers (`validators.pseudo_headers`, off; AV-H2-PSEUDO-01; class `pseudo_header_bypass`, CWE-444)
+- A GET that one identity of the run is refused (401, 403) over ordinary HTTP/2 is asked for again as that identity: `:path` twice (both
+  orders), a whole address in `:path`, an address in `:scheme`, a path in `:authority`, and another host name of the run's captures in
+  `:authority` or in `Host` (at most two names).
+- `wire_raw.Pseudo` and `KeptConnection.send(pseudo=)`: before a connection opens, every address the headers name (each path that is an address, and
+  each scheme, authority or Host and path put together) passes scope, practice targets, the session's origins, request policy and gate. GET
+  without a body only; no spaces or control characters; the evidence shows the headers as sent.
+- Proof: `access_shown` against what another identity reads in the ordinary way, with the refusal, the start page and a missing address as
+  refusals; then 8 of 8 against 8 controls in a secret random order (the ordinary request; the same form for a missing address, or the other
+  name in every header). Without a reference: a lead. After one failed closing proof no other form is tried.
+- Requests: 9 when nothing is there (two identities), 22 or a few more when confirmed, 60 at most. No writes.
+- Chance: 8 servers (by chance, by turns, with lost answers), 300 tries each: 0 confirmations. The orders are fixed by seed.
+- Real servers on 127.0.0.1 with a refused page and an application behind that serves it to everybody: nginx 1.24, HAProxy and Apache
+  (h2c, mod_proxy): nothing found, rightly. HAProxy and Apache give most forms no answer; nginx answered all five.
+- Broken on purpose, in a copy: the named addresses not checked, the controls ignored in the closing proof, the reference not asked for: a test
+  failed each time. The single look at the control before the closing proof can go without a test failing: the closing proof asks the same.
+
+Deviations from the brief:
+1. `:scheme` is only tried with an address in it, not as `http` on an HTTPS connection.
+2. A host name is tried only when a capture of the run has it, it is in scope and the session may be sent there.
+3. A page that is refused to everybody has no reference and stays a lead.
+4. The drive runs the check once for an address, so the check itself looks for a refused identity among the run's (at most 3 more).
+5. The clean twin has a look-alike only: one server cannot disagree with itself. The flawed pair is in `test_pseudo_headers`.
+6. No positive case on a real product: none of the three had the flaw. No TLS with ALPN: the tests speak HTTP/2 in cleartext.
+
+Checks of the fourth session (Python 3.13.18): each touched module and its neighbours in its own process, test_orchestrator_precondition,
+testing/test_class_table, ruff, mypy, import rules: clean. `python -m harness.suite smoke`: exit 0, 302 tests. Golden files compared as data: capability +217 rows, routing +21,
+nothing gone, nothing changed. **Not run: the full suite**, which is due after part 4.
 
 ## P26.2: weak cryptography in values (`validators.weak_cipher`, off; AV-CRYPTO-01; class `weak_cipher`, CWE-327)
 - Query parameters of a GET. **ECB**: one character 96 times gives three equal blocks in a row in a value of the answer (body or
@@ -184,3 +219,5 @@ the second connection left out.
 - New check, off by default: an application that tells a wrong padding of an encrypted value from a right one (`validators.padding_oracle`).
 - New check, off by default: values made with weak cryptography, that is ECB, a constant IV, or a checked value that is a plain hash of
   another field (`validators.weak_cipher`).
+- New check, off by default: a refused page that opens when HTTP/2 pseudo-headers disagree with each other or with `Host`
+  (`validators.pseudo_headers`).
