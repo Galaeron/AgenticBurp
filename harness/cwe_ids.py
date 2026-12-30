@@ -184,6 +184,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                             "('HTTP Request/Response Smuggling')", _A04),
     "request_capture": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
                                    "('HTTP Request/Response Smuggling')", _A04),
+    # The message only shows it (CWE-209); the missing check of integrity is the flaw.
+    "padding_oracle": CweRef(649, "Reliance on Obfuscation or Encryption of Security-Relevant Inputs without Integrity Checking", _A02),
     "upload_race": CweRef(367, "Time-of-check Time-of-use (TOCTOU) Race Condition", _A04),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),

@@ -186,7 +186,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
     "info_disclosure": ("info_disclosure", "stack trace", "exposed_directory_listing",
                         "exposed_metrics_endpoint", "sensitive_file_exposure", "poison_null_byte",
                         "missing_headers", "error_handling"),
-    "crypto": ("crypto",),
+    "crypto": ("crypto", "padding_oracle"),
     "api_security": ("mass_assignment", "excessive data exposure", "unbounded resource consumption",
                      "verb_tamper", "type_confusion", "repeated_parameter"),
     "graphql": ("graphql", "graphql_idor"),

@@ -112,6 +112,7 @@ NOT_MEASURED = {
     "mail_command_validator": _FIRST_HIT,
     "export_formula_validator": "one cell is a formula or it is not; there is no set to count",
     "format_string_validator": _FIRST_HIT,
+    "padding_oracle_validator": "it is there or it is not; nothing is decrypted, so there is nothing to count",
     "upload_two_kinds_validator": "it is so or it is not; there is no set to count",
     "upload_leg": "the shared base of the checks of upload_depth; it judges nothing itself",
     "upload_photo_validator": "it is so or it is not; there is no set to count",

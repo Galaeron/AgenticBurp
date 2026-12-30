@@ -191,6 +191,7 @@ PER_PARAMETER_LOCATIONS = {
     "query_injection": frozenset({"query", "body_form", "body_json"}),
     "code_eval": frozenset({"query", "body_form", "body_json"}),
     "format_string": frozenset({"query", "body_form", "body_json"}),
+    "padding_oracle": frozenset({"query"}),
     "argument_option": frozenset({"query", "body_form", "body_json"}),
     "page_directives": frozenset({"query", "body_form", "body_json"}),
     "remote_include": frozenset({"query"}),

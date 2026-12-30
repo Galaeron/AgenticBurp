@@ -808,6 +808,14 @@ class ValidatorsOptimisticLockSettings(BaseModel):
     token_required_paths: list[Any]
 
 
+class ValidatorsPaddingOracleSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    seconds_between_requests: int | float
+
+
 class ValidatorsPageDirectivesSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -950,6 +958,7 @@ class ValidatorsSettings(BaseModel):
     export_formula: ValidatorsExportFormulaSettings
     upload_depth: ValidatorsUploadDepthSettings
     format_string: ValidatorsFormatStringSettings
+    padding_oracle: ValidatorsPaddingOracleSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1521,6 +1530,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['export_form
 def validator_section(validators: ValidatorsSettings, name: Literal['upload_depth']) -> ValidatorsUploadDepthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['padding_oracle']) -> ValidatorsPaddingOracleSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

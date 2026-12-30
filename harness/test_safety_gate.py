@@ -553,6 +553,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "cross_identity_validator.py",
             # The same guard; the desync checks build each request themselves.
             "desync_leg.py",
+            # Its only exchange.method reference is the GET guard of candidates().
+            "padding_oracle_validator.py",
             # request_inputs reads and rewrites a captured body. Its only exchange.method
             # reference is the GET/HEAD guard of untested_inputs; it holds no client.
             "request_inputs.py",

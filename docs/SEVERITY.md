@@ -168,6 +168,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | open_redirect | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | page_directive_injection | L | N | N | U | H/L/N | L/L/N | 8.2 high |
+| padding_oracle | H | N | N | U | H/L/N | L/N/N | 6.5 medium |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | photo_location | H | N | N | U | L/N/N | L/N/N | 3.7 low |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |

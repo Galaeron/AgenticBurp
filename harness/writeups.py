@@ -105,6 +105,7 @@ _REMEDIATION_HINTS: dict[str, str] = {
     "mail_header_injection": "Refuse line breaks in every value that becomes part of a mail header, and build mails with a library that sets headers one by one.",
     "mail_command_injection": "Refuse line breaks and control characters in folder names, message numbers and search words, and send them to the mail server as quoted strings or literals through a library.",
     "formula_injection": "Write exported values as text: put an apostrophe in front of a value that starts with =, +, -, @, a tab or a carriage return, and set the cell type to text in XLSX files.",
+    "padding_oracle": "Use authenticated encryption (AES-GCM, or an HMAC over IV and ciphertext that is checked first) and give one answer to every value that fails.",
     "format_string": "Pass user input as an argument of a fixed format (`printf(\"%s\", value)`), never as the format itself.",
     "two_kind_upload": "Choose the stored name and the served Content-Type from the type the server found, never from the uploaded name; send X-Content-Type-Options: nosniff, and serve uploads from an origin of their own.",
     "active_upload": "Store uploads outside the web root or on an origin of their own where nothing is run, give each a stored name and ending the server chose, and accept only the types the page needs.",

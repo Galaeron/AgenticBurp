@@ -135,6 +135,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["query_injection"].update(enabled=True, more_languages=True)
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
         validators["oauth"]["complete_flows"] = True
+        validators["padding_oracle"].update(enabled=True, seconds_between_requests=0.0)
         validators["reset_flow"]["enabled"] = True
         validators["mail_header"]["enabled"] = validators["export_formula"]["enabled"] = True
         for name in ("mail_command", "format_string"):

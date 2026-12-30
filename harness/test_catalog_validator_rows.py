@@ -60,6 +60,7 @@ def _registered_names() -> set[str]:
                                                 "mail_command": {"enabled": True},
                                                 "export_formula": {"enabled": True},
                                                 "format_string": {"enabled": True},
+                                                "padding_oracle": {"enabled": True},
                                                 "client_injection": {"enabled": True},
                                                 "browser_isolation": {"enabled": True},
                                                 "browser_storage": {"enabled": True},

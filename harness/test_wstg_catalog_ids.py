@@ -133,6 +133,7 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-INJT-08": ("SSI Injection", "page_directive_injection", "page_directives"),
     # P14: a command to a mail server, a format string, a formula in an exported table.
     "WSTG-INJT-10": ("IMAP SMTP Injection", "mail_command_injection", "mail_command"),
+    "WSTG-CRYP-02": ("Padding Oracle", "padding_oracle", "padding_oracle"),
     "WSTG-INJT-13": ("Format String Injection", "format_string", "format_string"),
     "WSTG-INJT-21": ("CSV Injection", "formula_injection", "export_formula"),
     # graphql-authz-20261201: GraphQL object-level authorization (class idor).
@@ -485,7 +486,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 143)
+        self.assertEqual(rep["totals"]["requirements"], 144)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

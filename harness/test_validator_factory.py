@@ -76,7 +76,7 @@ class FactoryTest(unittest.TestCase):
                   "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
                   "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass",
                   "passkey", "password_checks",
-                  "mail_header", "mail_command", "export_formula", "format_string",
+                  "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle",
                   "upload_photo",
                   "upload_two_kinds",
                   "upload_active", "upload_tools", "remote_include",
