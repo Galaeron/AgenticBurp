@@ -828,7 +828,11 @@ class ValidatorsPlatformPacksPacksSettings(BaseModel):
     drupal: bool
     fastapi: bool
     flask: bool
+    github_enterprise: bool
+    gitlab: bool
     go: bool
+    grafana: bool
+    jenkins: bool
     joomla: bool
     magento: bool
     moodle: bool
@@ -836,8 +840,11 @@ class ValidatorsPlatformPacksPacksSettings(BaseModel):
     nextjs: bool
     php: bool
     prestashop: bool
+    prometheus: bool
     rails: bool
+    spring_actuator: bool
     spring_boot: bool
+    vault: bool
     wordpress: bool
 
 

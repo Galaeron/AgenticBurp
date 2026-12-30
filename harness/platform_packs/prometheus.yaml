@@ -1,0 +1,65 @@
+name: prometheus
+label: Prometheus
+signs:
+  - {kind: text, pattern: '<title>Prometheus Time Series Collection|Prometheus Server is (Healthy|Ready)'}
+  - {kind: path, pattern: '^/(graph|query|tsdb-status|service-discovery|classic/graph|api/v1/(query|targets|rules|labels|status/\w+))$'}
+fixed:
+  - path: /api/v1/status/buildinfo
+    markers: ['\A\{"status":"success"', '"goVersion":"go\d', '"revision":']
+items:
+  - id: prometheus-admin
+    title: Anyone may delete the recorded data (the switch was read, nothing deleted)
+    proof: setting
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-306
+    severity: high
+    fix: Start without --web.enable-admin-api, and require a login (web.config.file).
+    source: https://prometheus.io/docs/prometheus/latest/querying/api/#tsdb-admin-apis
+    paths: [/api/v1/status/flags]
+    json: [status, data]
+    markers: ['"storage\.tsdb\.path"\s*:', '"config\.file"\s*:']
+    setting: '"web\.enable-admin-api"\s*:\s*"(\w+)"'
+    values: ['true']
+  - id: prometheus-config
+    title: The configuration with the inner addresses is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-306
+    severity: medium
+    fix: Require a login (web.config.file), or let only the monitoring network reach it.
+    source: https://prometheus.io/docs/operating/security/
+    paths: [/api/v1/status/config]
+    json: [status, data/yaml]
+    markers: ['"yaml"\s*:\s*"[^"]*\bscrape_interval:']
+    names: '(?:\\n|[\s\x22-])(scrape_configs|remote_write|remote_read|alerting|rule_files|basic_auth|authorization|oauth2|kubernetes_sd_configs|ec2_sd_configs):'
+  - id: prometheus-targets
+    title: The list of watched servers is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-306
+    severity: medium
+    fix: Require a login (web.config.file), or let only the monitoring network reach it.
+    source: https://prometheus.io/docs/operating/security/
+    paths: [/api/v1/targets]
+    json: [status, data/activeTargets]
+    markers: ['"scrapeUrl"\s*:', '"scrapePool"\s*:']
+    count: data/activeTargets
+  - id: prometheus-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://prometheus.io/docs/prometheus/latest/querying/api/#build-information
+    paths: [/api/v1/status/buildinfo]
+    json: [status, data/version, data/goVersion]
+    markers: ['"revision"\s*:']
+    setting: '"version"\s*:\s*"(\d+(?:\.\d+)+)'
+    ecosystem: go
+    package: github.com/prometheus/prometheus

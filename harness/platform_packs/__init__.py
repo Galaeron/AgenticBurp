@@ -8,6 +8,7 @@ test answers (harness/testing_fixtures/platform_pages.py): test_platform_packs f
   name, label, switch
   signs:   [{kind: header|cookie|path|text, name, pattern}]   two kinds must match in the run's captures
   fixed:   [{path, markers}]    harmless addresses, one of which decides when only one kind matched
+  own_503: a pattern of the platform's own 503 (a sealed Vault): an answer like others, not a busy server
   items:   [{id, title, proof, paths, markers, json, control, class, cwe, severity, fix, source, ...}]
 
 Proofs: page (all markers, and at least two), echo (markers with {token}, a random word of ours in the
@@ -87,6 +88,7 @@ class Pack:
     signs: tuple[Sign, ...]
     items: tuple[Item, ...]
     fixed: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())     # (path, markers)
+    own_503: str = ""
 
 
 def _need(ok: Any, where: str, what: str) -> None:
@@ -145,7 +147,8 @@ def parse(text: str) -> Pack:
     _need(all(len(markers) >= 2 for _, markers in fixed), where, "the fixed address needs two markers")
     items = tuple(_item(where, i) for i in raw["items"])
     _need(items and len({i.id for i in items}) == len(items), where, "items with names of their own are needed")
-    return Pack(raw["name"], raw["label"], signs, items, fixed)
+    re.compile(raw.get("own_503", ""))
+    return Pack(raw["name"], raw["label"], signs, items, fixed, raw.get("own_503", ""))
 
 
 @functools.cache

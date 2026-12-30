@@ -233,6 +233,7 @@ class Visitor:
     def __init__(self, run, origin: str, limits: Limits, case_for: Callable[[HttpExchange], str]):
         self.run, self.origin, self.limits, self.case_for = run, origin, limits, case_for
         self.spent = self.in_pack = 0
+        self.own_503 = ""                   # of the pack that is running
         self.absent: set[str] = set()       # addresses this check found to be missing
         self.ref = self._new_visitor()
         self.case_ref = case_for(HttpExchange(url=origin + "/", method="GET"))
@@ -264,7 +265,8 @@ class Visitor:
             raise PackEnded(f"a request was not sent ({out.error or out.outcome})", out.guardrail)
         if not out.ok or out.status is None:
             raise PackEnded("the target did not answer a request")
-        if why := throttled(out.status):
+        own = out.status == 503 and self.own_503 and re.search(self.own_503, out.body or "")
+        if not own and (why := throttled(out.status)):
             raise PackEnded(why)
         if vendor := intermediary_block(out.body or ""):
             raise PackEnded(f"a {vendor} page answered, not the application")
@@ -493,7 +495,7 @@ async def check_origin(run, origin: str, packs: Iterable[Pack], exchanges: Itera
         for pack in packs:
             entry = PackReport(pack)
             report.packs.append(entry)
-            visitor.in_pack = 0
+            visitor.in_pack, visitor.own_503 = 0, pack.own_503
             try:
                 check = _PackCheck(visitor, pack, own, asked, advisories)
                 entry.recognised = await check.recognise()

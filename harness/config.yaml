@@ -1618,7 +1618,11 @@ validators:
       drupal: false
       fastapi: false
       flask: false
+      github_enterprise: false
+      gitlab: false
       go: false
+      grafana: false
+      jenkins: false
       joomla: false
       magento: false
       moodle: false
@@ -1626,8 +1630,11 @@ validators:
       nextjs: false
       php: false
       prestashop: false
+      prometheus: false
       rails: false
+      spring_actuator: false
       spring_boot: false
+      vault: false
       wordpress: false
   # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
   # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once

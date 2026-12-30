@@ -154,10 +154,13 @@ def _platform_packs(switches) -> list:
     """The packs whose own switch is on, in the order of their names."""
     from harness.platform_packs import load
     on = {"aspnet": switches.aspnet, "django": switches.django, "drupal": switches.drupal,
-          "fastapi": switches.fastapi, "flask": switches.flask, "go": switches.go, "joomla": switches.joomla,
-          "magento": switches.magento, "moodle": switches.moodle, "nestjs": switches.nestjs,
-          "nextjs": switches.nextjs, "php": switches.php, "prestashop": switches.prestashop, "rails": switches.rails,
-          "spring_boot": switches.spring_boot, "wordpress": switches.wordpress}
+          "fastapi": switches.fastapi, "flask": switches.flask, "github_enterprise": switches.github_enterprise,
+          "gitlab": switches.gitlab, "go": switches.go, "grafana": switches.grafana, "jenkins": switches.jenkins,
+          "joomla": switches.joomla, "magento": switches.magento, "moodle": switches.moodle,
+          "nestjs": switches.nestjs, "nextjs": switches.nextjs, "php": switches.php,
+          "prestashop": switches.prestashop, "prometheus": switches.prometheus, "rails": switches.rails,
+          "spring_actuator": switches.spring_actuator, "spring_boot": switches.spring_boot, "vault": switches.vault,
+          "wordpress": switches.wordpress}
     return [pack for name, pack in load().items() if on.get(name) is True]
 
 

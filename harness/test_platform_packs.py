@@ -115,7 +115,8 @@ class EveryItemTests(unittest.TestCase):
             front = pages.SIGNS[pack.name]
             seen = HttpExchange(url="", method="GET", response_status=200, response_headers=front[0],
                                 response_body=pages.FRONT.replace("{extra}", front[1]))
-            with self.subTest(item=item.id), pages.quick(lambda *a, c=code, k=kind, b=body: (c, {"Content-Type": k}, b)) as app:
+            with self.subTest(item=item.id), pages.quick(lambda *a, c=code, k=kind, b=body, f=front[0]: (
+                    c, {**f, "Content-Type": k}, b)) as app:
                 seen.url = app.base + "/"
                 report, found, _, _ = run(app, pack, [seen])
                 self.assertEqual(found, [])
@@ -156,6 +157,27 @@ class LookAlikeTests(unittest.TestCase):
         for pack, (at, body) in done.items():
             with self.subTest(pack=pack):
                 self.silent(pages.server(pack, override=lambda m, p, h, at=at, b=body: (200, {}, b) if p == at else None), pack)
+
+    def test_what_an_operations_tool_shows_to_everybody(self):
+        """A login page with 200, a public start page, a health address that says UP, an empty list."""
+        login = f'<title>Sign in</title><form action="/login">{pages.PASSWORD}</form>'
+        shown = {"spring_actuator": {"/actuator/health": '{"status":"UP"}', "/actuator": '{"_links":{"self":{"href":"/actuator"}}}',
+                                     "/actuator/httpexchanges": '{"exchanges":[]}', "/actuator/env": login},
+                 "grafana": {"/login": login, "/api/search": "[]", "/api/datasources": '{"message":"Unauthorized"}'},
+                 "prometheus": {"/-/healthy": "Prometheus Server is Healthy.\n", "/api/v1/status/config": login,
+                                "/api/v1/status/flags": pages.ITEMS["prometheus-admin"][3].replace('"true"', '"false"')},
+                 "jenkins": {"/script": login, "/api/json": json.dumps({**pages._JENKINS, "jobs": []})},
+                 "github_enterprise": {"/api/v3/users": '{"message":"Must authenticate to access this API."}'},
+                 "gitlab": {"/-/metrics": login, "/users/sign_in": login, "/api/v4/version": '{"message":"401 Unauthorized"}'},
+                 "vault": {"/v1/sys/health": json.dumps(pages._SEAL), "/v1/sys/metrics": '{"errors":["permission denied"]}'}}
+        for pack, answers in shown.items():
+            with self.subTest(pack=pack):
+                self.silent(pages.server(pack, override=lambda m, p, h, a=answers: (200, {}, a[p]) if p in a else None), pack)
+
+    def test_a_blog_post_that_shows_an_actuator_answer(self):
+        post = "<html><h1>What Actuator tells</h1><pre>" + pages.ITEMS["actuator-env"][3] + "</pre></html>"
+        self.silent(pages.server("spring_actuator", override=lambda m, p, h: (200, {}, post) if p == "/actuator/env" else None),
+                    "spring_actuator")
 
     def test_a_debug_page_without_debugging_and_a_copy_of_one(self):
         copy = pages.ITEMS["django-debug"][3].replace("{token}", "accounts")
@@ -298,14 +320,14 @@ class ManyTurnsTests(unittest.TestCase):
     """Servers that answer by chance, by turns or fail: over several hundred seeds nothing is confirmed."""
     SEEDS = 300
 
-    def tries(self, answer, item="go-expvar", pack="go") -> int:
+    def tries(self, answer, item="go-expvar", pack="go", seen=(), status="confirmed") -> int:
         confirmed = 0
         spec = next(i for i in PACKS[pack].items if i.id == item)
         for seed in range(self.SEEDS):
-            confirmed += asyncio.run(self.one(answer(random.Random(seed)), spec, PACKS[pack]))
+            confirmed += asyncio.run(self.one(answer(random.Random(seed)), spec, PACKS[pack], list(seen), status))
         return confirmed
 
-    async def one(self, answer, item, pack) -> bool:
+    async def one(self, answer, item, pack, seen, wanted) -> bool:
         class Quick:
             origin = "http://127.0.0.1:9"
 
@@ -315,15 +337,14 @@ class ManyTurnsTests(unittest.TestCase):
                     raise check.PackEnded("the target did not answer a request")
                 return type("Out", (), {"status": status, "body": body, "headers": {}, "artifact": None})()
         try:
-            return (await check._PackCheck(Quick(), pack, [], lambda _u: None).item(item)).status == "confirmed"
+            return (await check._PackCheck(Quick(), pack, seen, lambda _u: None).item(item)).status == wanted
         except check.PackEnded:
             return False
 
-    def test_chance_turns_noise_and_failures(self):
-        page = pages.ITEMS["go-expvar"][3]
-
+    @staticmethod
+    def servers(page, refused):
         def chance(share):
-            return lambda rng: lambda url: (200, page) if rng.random() < share else (404, "")
+            return lambda rng: lambda url: (200, page) if rng.random() < share else refused
 
         def turns(every):
             def make(rng):
@@ -331,13 +352,31 @@ class ManyTurnsTests(unittest.TestCase):
 
                 def answer(_url):
                     count[0] += 1
-                    return (200, page) if count[0] % every else (404, "")
+                    return (200, page) if count[0] % every else refused
                 return answer
             return make
 
+        def noise(rng):
+            return lambda url: (200, page + str(rng.random())) if rng.random() < .7 else (200, str(rng.random()))
+        return {"half": chance(.5), "most": chance(.8), "turns": turns(2), "thirds": turns(3), "all": chance(1.1), "noise": noise}
+
+    def test_a_version_and_a_page_without_a_login(self):
+        at, page, _ = pages.MEMBERS["wordpress-draft"]
+        seen = [HttpExchange(url="http://127.0.0.1:9" + at, method="GET", request_headers={"Cookie": "a=b"}, response_status=200,
+                             response_headers={}, response_body=page)]
+        for name, answer in self.servers(page, (401, '{"message":"no"}')).items():
+            with self.subTest(proof="shown", server=name):
+                self.assertEqual(self.tries(answer, "wordpress-draft", "wordpress", seen), 0)
+        for name, answer in self.servers(pages.ITEMS["drupal-version"][3], (404, "")).items():
+            with self.subTest(proof="version", server=name):
+                self.assertEqual(self.tries(answer, "drupal-version", "drupal", status="observed"), 0)
+
+    def test_chance_turns_noise_and_failures(self):
+        page = pages.ITEMS["go-expvar"][3]
+
         def failing(rng):
             return lambda url: (None, "") if rng.random() < 0.3 else (200, page) if "vars" in url else (404, "")
-        for name, answer in {"half": chance(.5), "most": chance(.8), "turns": turns(2), "thirds": turns(3), "all": chance(1.1)}.items():
+        for name, answer in self.servers(page, (404, "")).items():
             with self.subTest(server=name):
                 self.assertEqual(self.tries(answer), 0)
         self.assertLessEqual(self.tries(failing), 10)      # the flaw is there; a failed read ends the proof
@@ -376,6 +415,12 @@ class LimitTests(unittest.TestCase):
         with pages.server("php", override=lambda m, p, h: (429, {}, "slow down") if p != "/" else None) as app:
             report, found, sent, _ = run(app, PACKS["php"])
         self.assertEqual((found, len(sent)), ([], 1))
+
+    def test_a_503_in_the_platforms_own_words_is_an_answer_and_any_other_ends_the_pack(self):
+        for body, ended in (('{"errors":["Vault is sealed"]}', False), ("<h1>Service Unavailable</h1>", True)):
+            with self.subTest(body=body), pages.server("vault", override=lambda m, p, h, b=body: (503, {}, b) if p != "/" else None) as app:
+                report, found, _, _ = run(app, PACKS["vault"])
+                self.assertEqual((found, "503" in report.packs[0].reason), ([], ended))
 
     def test_a_dump_is_cut_after_its_first_bytes(self):
         """The server ignores Range and offers far more than is read: the connection is closed."""

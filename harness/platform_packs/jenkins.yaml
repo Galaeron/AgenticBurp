@@ -1,0 +1,74 @@
+name: jenkins
+label: Jenkins
+signs:
+  - {kind: header, name: x-jenkins, pattern: '^\d'}
+  - {kind: header, name: x-hudson, pattern: '^\d'}
+  - {kind: cookie, pattern: '^JSESSIONID\.[0-9a-f]{8}$'}
+  - {kind: path, pattern: '^/(static/[0-9a-f]{8}|adjuncts/[0-9a-f]{8}|securityRealm)/'}
+  - {kind: text, pattern: '\[Jenkins\]</title>|data-model-type="hudson\.model\.'}
+items:
+  - id: jenkins-console
+    title: The script console is open (seen, not used)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-306
+    severity: critical
+    fix: Switch security on and give the right "administer" to named people only.
+    source: https://www.jenkins.io/doc/book/managing/script-console/
+    paths: [/script]
+    markers: ['<h1[^>]*>\s*Script Console', '<textarea [^>]*name="script"', 'println\(Jenkins\.instance\.pluginManager\.plugins\)']
+  - id: jenkins-installer
+    title: The first set-up is still open (seen, nothing sent)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Finish the set-up, or take the server off the network until then.
+    source: https://www.jenkins.io/doc/book/installing/#setup-wizard
+    paths: [/login]
+    password_page: true
+    markers: ['Unlock Jenkins', 'initialAdminPassword']
+  - id: jenkins-unprotected
+    title: Jenkins says that its security is switched off
+    proof: setting
+    control: beside_and_known_page
+    class: auth
+    cwe: CWE-306
+    severity: critical
+    fix: Switch security on (Manage Jenkins, Security).
+    source: https://www.jenkins.io/doc/book/security/managing-security/
+    paths: [/api/json]
+    json: [mode, numExecutors, jobs]
+    markers: ['"primaryView"\s*:']
+    setting: '"useSecurity"\s*:\s*(true|false)'
+    values: ['false']
+  - id: jenkins-jobs
+    title: The list of jobs is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-306
+    severity: medium
+    fix: Take the right "overall read" from the anonymous user, unless the jobs are meant for everyone.
+    source: https://www.jenkins.io/doc/book/security/access-control/
+    paths: [/api/json]
+    json: [mode, numExecutors, jobs]
+    markers: ['"jobs"\s*:\s*\[\s*\{', '"primaryView"\s*:']
+    count: jobs
+  - id: jenkins-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://www.jenkins.io/changelog/
+    paths: [/login]
+    markers: ['x-jenkins: \d', '<form [^>]*action="j_\w*security_check"|name="j_username"']
+    setting: '^x-jenkins: (\d+(?:\.\d+)+)$'
+    ecosystem: maven
+    package: org.jenkins-ci.main:jenkins-core

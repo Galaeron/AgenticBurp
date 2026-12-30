@@ -1,0 +1,63 @@
+name: vault
+label: HashiCorp Vault
+signs:
+  - {kind: path, pattern: '^/(ui/(vault|assets|favicon)|v1/sys/)'}
+  - {kind: text, pattern: '<meta name="vault/config/environment"|<title>(HashiCorp )?Vault|"cluster_name":"vault-cluster-'}
+fixed:
+  - path: /v1/sys/seal-status
+    markers: ['"type"\s*:\s*"\w+"', '"initialized"\s*:\s*(true|false)', '"sealed"\s*:\s*(true|false)']
+own_503: '\A\s*\{"errors":\["(error performing token check: )?Vault is sealed"\]\}\s*\Z'
+items:
+  - id: vault-installer
+    title: Vault was never initialised, and the first visitor would get its keys (seen, nothing sent)
+    proof: setting
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Initialise it, or take it off the network until then.
+    source: https://developer.hashicorp.com/vault/api-docs/system/seal-status
+    paths: [/v1/sys/seal-status]
+    json: [type, version]
+    markers: ['"sealed"\s*:\s*true', '"build_date"\s*:']
+    setting: '"initialized"\s*:\s*(true|false)'
+    values: ['false']
+  - id: vault-metrics
+    title: The server's own figures are readable without a token
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: medium
+    fix: Set unauthenticated_metrics_access = false on the listener.
+    source: https://developer.hashicorp.com/vault/docs/configuration/listener/tcp#unauthenticated_metrics_access
+    paths: [/v1/sys/metrics]
+    json: [Timestamp, Gauges, Counters]
+    markers: ['"Name"\s*:\s*"vault\.']
+  - id: vault-profiles
+    title: The profiles of the running server are readable without a token
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-489
+    severity: high
+    fix: Set unauthenticated_pprof_access = false on the listener.
+    source: https://developer.hashicorp.com/vault/docs/configuration/listener/tcp#unauthenticated_pprof_access
+    paths: [/v1/sys/pprof/]
+    markers: ['<title>/debug/pprof/</title>', 'goroutine\?debug=\d']
+  - id: vault-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; the address cannot be closed.
+    source: https://developer.hashicorp.com/vault/api-docs/system/seal-status
+    paths: [/v1/sys/seal-status]
+    json: [type, version]
+    markers: ['"sealed"\s*:']
+    setting: '"version"\s*:\s*"(\d+(?:\.\d+)+)'
+    ecosystem: go
+    package: github.com/hashicorp/vault

@@ -43,8 +43,24 @@ SIGNS: dict[str, tuple[dict[str, str], str]] = {
                '<meta name="generator" content="Joomla! - Open Source Content Management">'),
     "magento": ({"Set-Cookie": "mage-messages=x; Path=/"}, '<script type="text/x-magento-init">{}</script>'),
     "prestashop": ({"Set-Cookie": "PrestaShop-0123456789abcdef0123456789abcdef=x; Path=/"}, "<script>var prestashop = {};</script>"),
+    "spring_actuator": ({"Set-Cookie": "JSESSIONID=1; Path=/"}, "<h1>Whitelabel Error Page</h1>"),
+    "grafana": ({}, '<title>Grafana</title><link href="/public/build/grafana.dark.1a2b.css">'),
+    "prometheus": ({}, '<title>Prometheus Time Series Collection and Processing Server</title><a href="/graph">x</a>'),
+    "jenkins": ({"X-Jenkins": "2.426.1"}, "<title>Dashboard [Jenkins]</title>"),
+    "github_enterprise": ({"X-GitHub-Enterprise-Version": "3.11.2", "Set-Cookie": "_gh_ent=x; Path=/"}, ""),
+    "gitlab": ({"Set-Cookie": "_gitlab_session=x; Path=/"}, '<meta content="GitLab" property="og:site_name">'),
+    "vault": ({}, '<title>Vault</title><link rel="stylesheet" href="/ui/assets/vault-1a2b.css">'),
     "moodle": ({"Set-Cookie": "MoodleSession=x; Path=/"}, '<meta name="keywords" content="moodle, Home" />'),
 }
+
+_NODE = {"id": 1, "node_id": "x", "login": SECRET, "site_admin": False}
+_JENKINS = {"mode": "NORMAL", "numExecutors": 2, "jobs": [{"name": SECRET, "url": "x"}], "primaryView": {"name": "All"}, "useSecurity": True}
+_SEAL = {"type": "shamir", "initialized": True, "sealed": False, "version": "1.15.2", "build_date": "2023-11-06T11:33:28Z"}
+
+
+def _data(data: dict[str, Any]) -> str:
+    return json.dumps({"status": "success", "data": data}, separators=(",", ":"))
+
 
 _DRUPAL_INSTALL = ('<title>Choose language | Drupal</title><body class="install-page db-offline"><span class="site-version">10.1.1</span>'
                    '<form class="x" data-drupal-selector="install-select-language-form" action="/core/install.php"></form>')
@@ -130,6 +146,52 @@ ITEMS: dict[str, tuple[str, int, str, str]] = {
     "moodle-installer-version": ("/install.php", 200, HTML, _MOODLE_INSTALL),
     "moodle-version": ("/lib/upgrade.txt", 200, TEXT, "This files describes API changes in core libraries and APIs,\ninformation provided "
                        "here is intended especially for developers.\n\n=== 4.1 ===\n\n* x\n\n=== 4.0 ===\n"),
+    "actuator-heapdump": ("/actuator/heapdump", 200, "application/octet-stream", f"JAVA PROFILE 1.0.2\0{SECRET * 40}"),
+    "actuator-env": ("/actuator/env", 200, JSON, json.dumps({"activeProfiles": [], "propertySources": [
+        {"name": "systemProperties", "properties": {"shop.key": {"value": SECRET}}}]})),
+    "actuator-requests": ("/actuator/httpexchanges", 200, JSON, json.dumps({"exchanges": [
+        {"timestamp": "2026-12-30T07:00:00Z", "request": {"uri": "http://x/", "headers": {"cookie": [SECRET]}}}]})),
+    "actuator-threads": ("/actuator/threaddump", 200, JSON, json.dumps({"threads": [{"threadName": SECRET, "stackTrace": []}]})),
+    "actuator-mappings": ("/actuator/mappings", 200, JSON, json.dumps({"contexts": {"application": {"mappings": {
+        "dispatcherServlets": {"dispatcherServlet": [{"predicate": "{GET [/a]}"}]}}}}})),
+    "grafana-datasources": ("/api/datasources", 200, JSON, json.dumps([{"id": 1, "uid": "a", "typeName": "MySQL", "access": "proxy",
+                            "url": SECRET, "user": SECRET}], separators=(",", ":"))),
+    "grafana-dashboards": ("/api/search", 200, JSON, json.dumps(
+        [{"id": 1, "uid": "a", "title": SECRET, "uri": "db/a", "type": "dash-db"}], separators=(",", ":"))),
+    "grafana-metrics": ("/metrics", 200, TEXT, "# TYPE go_goroutines gauge\n# TYPE grafana_build_info gauge\n"
+                        'grafana_build_info{version="10.2.0"} 1\n'),
+    "grafana-version": ("/api/health", 200, JSON, '{"commit": "1a2b", "database": "ok", "version": "10.2.0"}'),
+    "prometheus-admin": ("/api/v1/status/flags", 200, JSON, _data(
+        {"config.file": SECRET, "storage.tsdb.path": SECRET, "web.enable-admin-api": "true"})),
+    "prometheus-config": ("/api/v1/status/config", 200, JSON, _data(
+        {"yaml": f"global:\n  scrape_interval: 15s\nscrape_configs:\n- job_name: {SECRET}\n"})),
+    "prometheus-targets": ("/api/v1/targets", 200, JSON, _data(
+        {"activeTargets": [{"scrapePool": "shop", "scrapeUrl": SECRET}], "droppedTargets": []})),
+    "prometheus-version": ("/api/v1/status/buildinfo", 200, JSON, _data({"version": "2.48.0", "revision": "1a2b", "goVersion": "go1.21.4"})),
+    "jenkins-console": ("/script", 200, HTML, '<h1>Script Console</h1><pre>println(Jenkins.instance.pluginManager.plugins)</pre>'
+                        '<form action="script" method="post"><textarea id="script" name="script" class="script"></textarea></form>'),
+    "jenkins-installer": ("/login", 200, HTML, "<title>Sign in [Jenkins]</title><h1>Unlock Jenkins</h1><code>/var/jenkins_home/secrets/"
+                          f"initialAdminPassword</code>{PASSWORD}"),
+    "jenkins-unprotected": ("/api/json", 200, JSON, json.dumps({**_JENKINS, "useSecurity": False})),
+    "jenkins-jobs": ("/api/json", 200, JSON, json.dumps(_JENKINS)),
+    "jenkins-version": ("/login", 200, HTML, '<title>Sign in [Jenkins]</title><form method="post" name="login" '
+                        f'action="j_spring_security_check">{PASSWORD}</form>'),
+    "github-enterprise-accounts": ("/api/v3/users", 200, JSON, json.dumps([{"login": SECRET, **_NODE}])),
+    "github-enterprise-repositories": ("/api/v3/repositories", 200, JSON, json.dumps(
+        [{"id": 1, "node_id": "x", "full_name": SECRET, "private": False, "owner": _NODE}])),
+    "github-enterprise-version": ("/api/v3/meta", 200, JSON, json.dumps(
+        {"verifiable_password_authentication": True, "installed_version": "3.11.2"})),
+    "gitlab-metrics": ("/-/metrics", 200, TEXT, "# HELP gitlab_banzai_cache x\n# TYPE gitlab_banzai_cache counter\n# TYPE ruby_gc_duration gauge\n"),
+    "gitlab-sign-up": ("/users/sign_up", 200, HTML, '<form><input name="new_user[username]"><input type="password" '
+                       'name="new_user[password]"></form>'),
+    "gitlab-projects": ("/api/v4/projects", 200, JSON, json.dumps(
+        [{"id": 1, "path_with_namespace": SECRET, "http_url_to_repo": SECRET}], separators=(",", ":"))),
+    "gitlab-version": ("/api/v4/version", 200, JSON, '{"version":"16.7.0-ee","revision":"1a2b3c4d5e6"}'),
+    "vault-installer": ("/v1/sys/seal-status", 200, JSON, json.dumps({**_SEAL, "initialized": False, "sealed": True})),
+    "vault-metrics": ("/v1/sys/metrics", 200, JSON, json.dumps(
+        {"Timestamp": "x", "Gauges": [{"Name": "vault.core.active", "Value": 1}], "Counters": []})),
+    "vault-profiles": ("/v1/sys/pprof/", 200, HTML, "<title>/debug/pprof/</title><a href='goroutine?debug=1'>goroutine</a>"),
+    "vault-version": ("/v1/sys/seal-status", 200, JSON, json.dumps(_SEAL)),
 }
 
 
@@ -192,6 +254,8 @@ def handler(pack: str, wrong: Iterable[str] = (), *, key: str = "", everything: 
                 at, status, kind, body = ITEMS.get(item, ("", 0, "", ""))
                 if at and (path == at or ("{token}" in at and path.count("/") == 1)):
                     return status, {**out, "Content-Type": kind}, body.replace("{token}", path[1:])
+        if "vault-installer" in wrong and path.startswith("/v1/"):
+            return 503, {**out, "Content-Type": JSON}, '{"errors":["Vault is sealed"]}\n'
         return (200, out, front) if path == "/" or everything else (
             404, out, "404 page not found\n" if pack == "go" and not hidden else "<h1>Not found</h1>")
     return answer
