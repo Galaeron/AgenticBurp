@@ -1523,3 +1523,36 @@ engagement:
   and time. No source text goes to a model; a model hears the name of a parameter and the kind of call.
 - Not seen: what goes through a database or a field of an object, code made at run time, routes a program builds, and most library calls. An empty
   list is no proof.
+
+### Scanners over the source, and package names (off by default)
+
+`source.scanners` runs other people's scanners over the same folder: Opengrep (rules in the image), Bandit, Gitleaks, TruffleHog and Trivy. Build
+the images you want once (`docker build -t harness/gitleaks:8.28.0 -f tools/gitleaks.Dockerfile tools`, the same for the others), then:
+
+```yaml
+engagement:
+  source: /home/me/shop
+source:
+  scanners:
+    enabled: true
+    opengrep: {enabled: true}
+    gitleaks: {enabled: true}
+    trivy: {enabled: true, database: /home/me/trivy}
+  packages: {enabled: true}
+```
+
+A run with a source then holds the result under `crawl_loop.source.scans`; `python -m harness.source_tools ../shop` gives it without a run.
+
+- Each scanner runs in a container **without any network**, with the folder mounted read-only and the limits of the sandbox. Settings and marks in the
+  source (`.gitleaks.toml`, `nosec`, `.semgrepignore`) do not silence it. `forbidden_tool_categories` knows them as `source_scan`.
+- Trivy cannot fetch its database there. Fetch it before, and again when it is old:
+  `docker run --rm --user "$(id -u):$(id -g)" -v /home/me/trivy:/db harness/trivy:0.66.0 fs --download-db-only --cache-dir /db /tmp`.
+- What a scanner says is a **lead** with file and line, never a finding. A place that two tools name is one lead. Tests, examples, documentation, code of
+  others and values that read made up are marked low and stand last. A lead that an input of a known route reaches stands first and names the route.
+- TruffleHog's own check of keys is off, and no secret stands in a report. `validators.leaked_key` is the only one that asks an issuer.
+- `source.packages` reads lock files (npm, yarn, poetry, uv, pipenv, requirements, Bundler, Composer) and names packages one letter off a known one. With
+  `ask_registries: true`, `privacy.external_lookups` and the registry in `engagement_terms.outside_services` (`npm_registry`, `pypi_registry`,
+  `rubygems_registry`, `packagist_registry`) it asks which names the public registry does not know: a stranger could register those. **The registry learns the
+  names it is asked for.** Names your lock file takes from a private registry are never asked. Nothing is registered.
+- Leads that name a CVE are ordered by CISA's list of exploited holes (`kev_check.local_file`) and FIRST's EPSS (`source.likelihood.epss_file`), or from their
+  fixed addresses with `privacy.external_lookups`. Both change the order, never a severity.

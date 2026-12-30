@@ -2071,6 +2071,31 @@ source:
   max_seconds: 120
   max_seeds: 300                   # routes given to discovery
   max_leads: 60                    # paths given to a check in one run, the best read first
+  # P39. OFF. Other people's scanners over the folder, each in a container without any network and with the folder mounted
+  # read-only (harness/source_tools; the images are built with tools/<name>.Dockerfile). What they say is a lead with file and
+  # line, never a finding. In a run they follow engagement.source; alone: python -m harness.source_tools FOLDER.
+  scanners:
+    enabled: false
+    max_seconds: 900               # a scanner
+    max_leads: 100                 # shown; the rest is counted
+    opengrep: {enabled: false, image: "harness/opengrep:1.12.1"}
+    bandit: {enabled: false, image: "harness/bandit:1.9.4"}             # Python only
+    gitleaks: {enabled: false, image: "harness/gitleaks:8.28.0"}
+    trufflehog: {enabled: false, image: "harness/trufflehog:3.90.8"}     # its own check of keys at their issuer is off
+    # database: a folder with the database you fetched before (docs/USER_MANUAL.md); the container cannot fetch it.
+    trivy: {enabled: false, image: "harness/trivy:0.66.0", database: ""}
+  # Names in lock files: one letter off a known package, and names the public registry does not know. Asking tells the registry
+  # these names: it needs ask_registries, privacy.external_lookups and the registry in engagement_terms.outside_services
+  # (npm_registry, pypi_registry, rubygems_registry, packagist_registry). A name held by a private registry is never asked for.
+  packages:
+    enabled: false
+    ask_registries: false
+    max_names: 200
+    pause_seconds: 0.5
+  # The order of the leads that name a CVE: FIRST's EPSS file (epss_scores-current.csv.gz), and CISA's list (kev_check above).
+  # Without a file each comes from its fixed address, when privacy.external_lookups allows it.
+  likelihood:
+    epss_file: ""
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

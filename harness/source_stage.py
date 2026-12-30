@@ -214,6 +214,17 @@ async def decide(args: Any, disc: Any, captured: Iterable[Any], decide_lead: Any
     return source.report(), [lead.finding for lead in source.leads]
 
 
+async def add_scans(args: Any, disc: Any, settings: Any, report: dict) -> None:
+    """The scanners and package checks of `source` (P39) into the report of the source. They send nothing to the target."""
+    if not (settings.source.scanners.enabled or settings.source.packages.enabled):
+        return
+    from harness.source_tools import stage
+    try:
+        report["scans"] = await stage.run(settings, settings.engagement.source, disc.source.map, cancel=getattr(args.run_context, "cancel", None))
+    except (ValueError, OSError) as exc:
+        report["scans"] = {"reason": f"not run ({type(exc).__name__})"}
+
+
 def _raise(state: Any, base_url: str, lead: Lead) -> None:
     """Put the open lead's endpoint to the front of the worklist."""
     fits = shape(_under(base_url, lead.path))
@@ -245,4 +256,4 @@ def name_places(findings: list[dict], source: SourceRun | None, base_url: str) -
     return out
 
 
-__all__ = ["BASIS", "CAPABILITY", "Lead", "SourceRun", "compare", "decide", "exchange_for", "finding_of", "leads_of", "name_places", "read", "seed_paths", "shape"]
+__all__ = ["BASIS", "CAPABILITY", "Lead", "SourceRun", "add_scans", "compare", "decide", "exchange_for", "finding_of", "leads_of", "name_places", "read", "seed_paths", "shape"]

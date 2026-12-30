@@ -575,6 +575,54 @@ class SessionProbe(BaseModel):
     expect_status: int | list[int] | None
 
 
+class SourceLikelihoodSettings(BaseModel):
+    epss_file: str
+
+
+class SourcePackagesSettings(BaseModel):
+    enabled: bool
+    ask_registries: bool
+    max_names: int
+    pause_seconds: int | float
+
+
+class SourceScannersBanditSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
+class SourceScannersGitleaksSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
+class SourceScannersOpengrepSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
+class SourceScannersSettings(BaseModel):
+    enabled: bool
+    max_seconds: int
+    max_leads: int
+    opengrep: SourceScannersOpengrepSettings
+    bandit: SourceScannersBanditSettings
+    gitleaks: SourceScannersGitleaksSettings
+    trufflehog: SourceScannersTrufflehogSettings
+    trivy: SourceScannersTrivySettings
+
+
+class SourceScannersTrivySettings(BaseModel):
+    enabled: bool
+    image: str
+    database: str
+
+
+class SourceScannersTrufflehogSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
 class SourceSettings(BaseModel):
     max_files: int
     max_file_mb: int
@@ -583,6 +631,9 @@ class SourceSettings(BaseModel):
     max_seconds: int
     max_seeds: int
     max_leads: int
+    scanners: SourceScannersSettings
+    packages: SourcePackagesSettings
+    likelihood: SourceLikelihoodSettings
 
 
 class StatedCookie(BaseModel):

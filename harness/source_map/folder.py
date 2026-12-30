@@ -21,7 +21,7 @@ _OTHERS = frozenset({"node_modules", "bower_components", "vendor", "third_party"
                      ".venv", "venv", "virtualenv", "__pycache__", ".tox", ".mypy_cache", ".gradle", ".idea", ".vs", "jspm_packages"})
 _BUILT = frozenset({"dist", "build", "target", "out", "bin", "obj", "coverage", ".next", ".nuxt"})
 _TEST = re.compile(r"(?i)(?:^|/)(?:tests?|specs?|__tests__|__mocks__|testing|fixtures|mocks?|examples?|e2e|cypress)/"
-                   r"|(?:^|/)(?:test_[^/]*|conftest|[^/]*[._-](?:test|tests|spec|mock))\.[a-z]+$|(?:Tests?|Spec|IT)\.(?:java|cs|php)$")
+                   r"|(?:^|/)(?:test|tests|test_[^/]*|conftest|[^/]*[._-](?:test|tests|spec|mock))\.[a-z]+$|(?:Tests?|Spec|IT)\.(?:java|cs|php)$")
 _GENERATED = re.compile(r"(?i)\b(?:auto-?generated|generated (?:by|from|code)|do not edit|@generated)\b")
 _ODD = re.compile(r"[^\w./@+,()\[\]{}$ =~-]")
 

@@ -272,6 +272,7 @@ class ChainLegsMixin:
             made = await source_stage.decide(args, disc, legs._all_captured, bound.decide_lead)
             if made is not None:
                 legs.source = {"report": made[0], "findings": made[1]}
+                await source_stage.add_scans(args, disc, self.settings, made[0])
         except Exception as e:  # boundary: error recorded in the result's errors
             disc._errors.append({"phase": "source", "error": type(e).__name__})
 
