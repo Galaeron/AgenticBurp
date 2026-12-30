@@ -373,6 +373,8 @@ class OwnSocketTargetPolicyTests(_RvpBase, unittest.TestCase):
             # a cloud provider's pinned hosts, no target: setting_audits.calls.turn asks the terms, the
             # budget and the pace before each connection
             "setting_audits/ways.py",
+            # the operator's alerts, no target: the exact hosts of Slack and Discord, nothing else
+            "alert_channels.py",
             # hand their socket.create_connection to admitted_socket.open_socket
             "validators/crypto_validator.py", "validators/websocket_validator.py",
             # admit each request first (_admit / run_context_send.admit_hop), then connect to

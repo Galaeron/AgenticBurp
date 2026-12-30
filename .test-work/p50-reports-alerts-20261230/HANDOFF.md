@@ -40,7 +40,18 @@ Branch `claude/r11a-reports-alerts`, from `83064e2`. P50 is `4487a2c`, P51 the c
 11. The network census now also looks for `SMTP` and `SMTP_SSL`.
 
 ## Verification
-- Full suite on Linux (`python -m harness.suite full`): still running when this was committed; the result follows in a later commit.
+- Full suite on Linux (`python -m harness.suite full`, once): **exit 1**. Unit tier 832 modules, 12,812 tests, 10 skipped, 5 modules failed;
+  the pytest-native, coverage-gate and evaluation steps ran after it and show no failure. The five:
+  - `test_target_policy_every_channel`: from this batch, `alert_channels.py` was missing in its list of raw connections. Added; that test
+    passes now, the full suite was not run again.
+  - `test_execution_proof_table` (`source_map/rules.py`) and `test_prompt_files` (`source_fix.md`): fail on the base `83064e2` too.
+  - `test_browser_no_network` (`ClosingPageTests`, way `_cross_site`: one POST /tick arrived): failed once under full load. Alone it passed
+    8 of 8 here and 8 of 8 on the base. Cause not found; this batch moved that proof's policy, unchanged, to another file.
+  - `test_value_probes` (`test_calls_that_change_later`): failed once under full load, passed 3 of 3 alone. Cause not found.
+  - The suite also reports that a test wrote the real `harness_state.db`. Its rows come from the setting-audit and source-fix tests; the
+    new modules of this batch leave none.
+  - Three new test modules got a temporary cache while the run was going; they pass on their own since.
+- `python -m mypy --platform win32`: 2 errors, both in `testing_fixtures/fake_docker.py`, which this batch does not touch.
 - The nine modules the session's brief names, the new modules, ruff, mypy, import rules, error policy, history refs, settings stub: pass.
 - Eight conditions removed on purpose, one at a time (proof state, newer proof after a retest, code spans, redirect, proven only in
   alerts, STARTTLS, masking, a secret that cannot be covered): a test failed each time.
