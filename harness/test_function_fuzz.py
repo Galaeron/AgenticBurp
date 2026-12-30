@@ -1,7 +1,9 @@
 """Fuzzing one pure function (P49): observations with their input, in a container without a network."""
+import base64
 import io
 import json
 import shutil
+import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -91,11 +93,21 @@ class FunctionFuzzTests(unittest.TestCase):
             self.assertEqual(code, 2, args)
             self.assertIn("refused", out.getvalue())
 
+    def test_a_linked_folder_is_followed_and_an_empty_one_refused(self):
+        real, link = self.folder, self.folder / "link"
+        resolve = Path.resolve
+        with mock.patch.object(Path, "resolve", lambda p, *a, **k: resolve(real) if p == link else resolve(p, *a, **k)):
+            self.assertEqual(self.names(function_fuzz.pack(link)), ["shop/prices.py"])
+        (self.folder / "shop" / "prices.py").unlink()
+        with self.assertRaisesRegex(ValueError, "no Python file"):
+            function_fuzz.pack(self.folder)
+
+    def names(self, packed):
+        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(packed))) as tar:
+            return tar.getnames()
+
     def test_only_python_files_are_handed_over(self):
-        import base64
-        import tarfile
-        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(self.job()["source"]))) as tar:
-            self.assertEqual(tar.getnames(), ["shop/prices.py"])
+        self.assertEqual(self.names(self.job()["source"]), ["shop/prices.py"])
 
 
 if __name__ == "__main__":

@@ -51,7 +51,7 @@ Manual: USER_MANUAL.md, from "Several iterative agents, and backup models" to "S
 ## Checks
 Each new module in its own process: test_iterative_workers 14, test_backup_models 19, test_run_knowledge 22,
 test_run_steering 10, test_web_search 10, test_planted_secrets 11, test_unsafe_agent_scripts 10,
-test_function_fuzz 7. One worker: 12 prompts and 8 requests of a loopback sweep are identical to `f634a3a`
+test_function_fuzz 8. One worker: 12 prompts and 8 requests of a loopback sweep are identical to `f634a3a`
 (compared once by hash; the request list is pinned in the test). ruff, mypy, import rules, error policy, history
 references and the settings stub pass. Smoke and the full suite: see the last lines.
 

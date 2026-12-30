@@ -32,11 +32,15 @@ _NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*")
 
 def pack(source: Path) -> str:
     """The folder's .py files as base64 of a tar; links and everything else stay out."""
-    out = io.BytesIO()
+    source = source.resolve()       # the folder itself may be named by a link; what is in it may not
+    out, packed = io.BytesIO(), 0
     with tarfile.open(fileobj=out, mode="w:gz") as tar:
         for path in sorted(source.rglob("*.py")):
             if path.is_file() and not any(p.is_symlink() for p in (path, *path.parents) if source in (p, *p.parents)):
                 tar.add(path, arcname=path.relative_to(source).as_posix(), recursive=False)
+                packed += 1
+    if not packed:
+        raise ValueError("--source holds no Python file")
     text = base64.b64encode(out.getvalue()).decode("ascii")
     if len(text) > _MAX_PACKED:
         raise ValueError("the folder's Python files are too large: name a smaller folder")
