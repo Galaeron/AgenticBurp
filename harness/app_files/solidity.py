@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .report import LEAD, LOOKS_LIKE, SHOWN, Note, Part, Report, Secret
-from .texts import of_library, without_comments
+from .texts import _EXAMPLE_PLACE, of_library, without_comments
 
 _SOURCE = re.compile(r"(?m)^\s{0,20}pragma\s+solidity\b|^\s{0,20}(?:abstract\s+)?contract\s+\w{1,80}\s*(?:is\s[^{]{1,400})?\{")
 _PRAGMA = re.compile(r"\bpragma\s+solidity\s+([^;]{1,100});")
@@ -23,13 +23,31 @@ _DESTROY = re.compile(r"\b(?:selfdestruct|suicide)\s*\(")
 _OWNER = re.compile(r"(?<=[;{}])\s*(_?(?:owner|admin|governance|governor|controller))\s*=(?!=)\s*([^;]{1,200});", re.I)
 _VARIABLE = re.compile(r"\baddress(?:\s+(?:payable|public|private|internal|override))*\s+(\w{1,80})\s*[;=]")
 _PLAIN_WORDS = {"public", "external", "payable", "virtual", "view", "pure", "nonpayable", "constant", "returns", "override", "memory", "calldata"}
-_GUARD = re.compile(r"\bmsg\s*\.\s*sender\b|\b_msgSender\b|\b_?(?:check|only|require|auth|assert|verify|enforce|is|has|init)[A-Z_]\w*\s*\(|\brequire\s*\(|\brevert\b|\binitiali[sz]ed\b")
+_GUARD = re.compile(r"\bmsg\s*\.\s*sender\b|\b_msgSender\b|\b_?(?:check|only|require|auth|assert|verify|enforce|is|has|init)[A-Z_]\w*\s*\(")
+# Any condition: what stands behind it may happen once only, or never.
+_CONDITION = re.compile(r"\b(?:if|else|while|for|try|catch|assembly|require|assert|revert)\b|\?|&&|\|\|")
+# Contracts nobody puts on a chain, beside the places of texts._EXAMPLE_PLACE.
+_PRACTICE = re.compile(r"(?i)(?:mock|harness|\.t|test)\.sol$|(?:^|/)mock\w*\.sol$|\.(?:md|rst)$")
+_SCRIPT = re.compile(r"(?:^|/)scripts?/|\.s\.sol$")
+_FAR = 1 << 64          # a key this close to 0 or to the order of the curve is a bound somebody wrote down
 _KEY = re.compile(r"(?i)(?:priv(?:ate)?_?key|deployer\w{0,12}|signer\w{0,12}|accounts|wallet|secret|\bpk\b)[^\n]{0,60}?(?:[\"'\[=\s(,])(?:0x)?([0-9a-f]{64})(?![0-9a-f])")
 _ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 # Keys that the test chains of Hardhat, Anvil and Ganache print for everybody (by their first digits).
 _KNOWN = ("ac0974bec39a17e3", "59c6995e998f97a5", "5de4111afa1a4b94", "7c85211829409", "47e179ec19748859", "8b3a350cf5c34c91",
           "92db14e403b83dfe", "4bbbf85ce3377467", "dbda1821b80551c9", "2a871d0798f97d79", "4f3edf983ac636a6", "6cbed15c793ce57", "0123456789abcdef")
 _POWERS = re.compile(r"(?i)^(?:kill|destroy|selfdestruct|shutdown|setOwner|changeOwner|setAdmin|initialize|init|mint|upgradeTo\w*|setImplementation|sweep|withdrawAll|execute|delegate\w*)$")
+
+
+def _practice(path: str) -> bool:
+    return bool(_EXAMPLE_PLACE.search(path) or _PRACTICE.search(path))
+
+
+def _note(report: Report, note: Note, *, once: bool = False) -> None:
+    """A finding in a contract. In a test, a mock, a script or a document it is a small lead at most."""
+    if _practice(note.file) or _SCRIPT.search(note.file):
+        note = replace(note, state=LEAD, severity="info" if note.severity == "info" else "low",
+                       evidence=f"{note.evidence} It stands in a test, a mock, a script or a document.".strip())
+    report.note(note, once=once)
 
 
 def is_source(text: str) -> bool:
@@ -52,6 +70,11 @@ class _Function:
     def open(self) -> bool:
         """Callable from outside. Before Solidity 0.5 that was so without a word."""
         return not re.search(r"\b(?:internal|private)\b", self.head)
+
+    def hides(self, name: str) -> bool:
+        """Whether an argument, a result or a local variable of this name stands for the contract's own."""
+        return name in self.arguments or bool(re.search(
+            rf"\b(?:address|payable|I?[A-Z]\w*)(?:\s+(?:payable|memory|storage|calldata))?\s+{re.escape(name)}\s*[;=,)]", self.head + self.body))
 
     @property
     def builds(self) -> bool:
@@ -107,7 +130,7 @@ def source(path: str, text: str, report: Report) -> None:
         if one.kind != "interface":
             _judge(path, one, line, report)
     for m in _COMPARED.finditer(code):
-        report.note(Note("bfla", "CWE-477", "high", SHOWN, "tx.origin decides who may do this", path, line(m.start()),
+        _note(report, Note("bfla", "CWE-477", "high", SHOWN, "tx.origin decides who may do this", path, line(m.start()),
                          "Whoever gets the owner to call any contract of theirs passes this test.", "Compare msg.sender."))
     if not _COMPARED.search(code) and (m2 := _ORIGIN.search(code)):
         report.fact(f"{path}: reads tx.origin without comparing it with an account ({line(m2.start())})")
@@ -117,25 +140,29 @@ def _judge(path: str, one: _Function, line: Any, report: Report) -> None:
     if one.builds or not one.open:
         return
     for rx, title, cwe in ((_DESTROY, "destroy the contract", "CWE-284"), (_OWNER, "take over the contract", "CWE-284")):
-        m = rx.search(one.body)
+        m = next((m for m in rx.finditer(one.body) if rx is _DESTROY or not one.hides(m[1])), None)
         if m is None:
             continue
-        before = one.body[:m.start()]
+        before, behind = one.body[:m.start()], one.body[one.body.find(";", m.end() - 1) + 1:]
         modifiers = one.modifiers
         if _GUARD.search(before) or any(re.match(r"(?i)only|auth|initiali[sz]er|requires|is[A-Z]|when[A-Z]", w) for w in modifiers):
             continue
-        calls = [w for w in re.findall(r"\b([A-Za-z_]\w*)\s*\(", before) if w not in ("if", "for", "while", "address", "payable", "uint256", "emit")]
-        sure = not modifiers and not calls
+        calls = [w for w in re.findall(r"\b([A-Za-z_]\w*)\s*\(", before) if w not in ("if", "for", "while", "require", "assert", "revert", "catch", "address", "payable", "uint256", "emit")]
+        # What follows may still take everything back.
+        conditions = bool(_CONDITION.search(before) or _GUARD.search(behind) or re.search(r"\b(?:require|revert|assert|assembly)\b", behind))
+        sure = not modifiers and not calls and not conditions
         if rx is _OWNER:
             # The caller has to choose the new owner, and the name has to be kept by the contract.
             chosen = re.sub(r"^(?:payable|address)\s*\(\s*|\s*\)$", "", m[2].strip())
             sure = sure and chosen in (*one.arguments, "msg.sender") and m[1] in one.kept
             if chosen.startswith("address(0") or chosen == "0":
                 continue
-        report.note(Note("bfla", cwe, "critical" if sure else "medium", SHOWN if sure else LEAD,
+        others = (modifiers + calls)[:4]
+        doubts = ([f"{', '.join(others)} does"] if others else []) + (["a condition in it does: the first caller may do it, once"] if conditions else [])
+        _note(report, Note("bfla", cwe, "critical" if sure else "medium", SHOWN if sure else LEAD,
                          f"Anyone can {title} with {one.unit}.{one.name or 'fallback'}", path, line(one.at + (m.start() if m else 0)),
                          "The function is open and nothing in it asks who calls." if sure else
-                         f"Nothing in it asks who calls, unless {', '.join((modifiers + calls)[:4])} does."))
+                         f"Nothing in it asks who calls, unless {' or '.join(doubts)}."))
 
 
 def _compiler(path: str, wanted: str, place: str, report: Report) -> None:
@@ -146,7 +173,7 @@ def _compiler(path: str, wanted: str, place: str, report: Report) -> None:
     if lowest and (int(lowest[1]), int(lowest[2])) < (0, 8):
         ceiling = re.search(r"<\s*=?\s*0\.(\d+)", wanted)
         old = not wanted.startswith(">") or ceiling is not None and int(ceiling[1]) <= 8
-        report.note(Note("supply_chain", "CWE-1395", "low", SHOWN if old else LEAD, "Written for a compiler older than 0.8", path, place,
+        _note(report, Note("supply_chain", "CWE-1395", "low", SHOWN if old else LEAD, "Written for a compiler older than 0.8", path, place,
                          f"pragma solidity {wanted}" + ("; sums run over their limit without an error" if old else "; a newer one may have been used")), once=True)
 
 
@@ -156,12 +183,12 @@ def keys_in_scripts(path: str, text: str, report: Report) -> None:
         if number >= 200:
             return
         value = m[1].lower()
-        if not 0 < int(value, 16) < _ORDER or len(set(value)) < 8:
+        if not _FAR < int(value, 16) < _ORDER - _FAR or len(set(value)) < 8:
             continue
-        known = value.startswith(_KNOWN)
+        known, practice = value.startswith(_KNOWN), _practice(path)
         report.secret(Secret("Private key of a chain account", "(64 digits)", path, f"line {text.count(chr(10), 0, m.start()) + 1}",
-                             "info" if known else "critical", LOOKS_LIKE if known else SHOWN,
-                             "a key that test chains print for everybody" if known else "whether the account holds anything was not looked up"), value)
+                             "info" if known else "low" if practice else "critical", LOOKS_LIKE if known else LEAD if practice else SHOWN,
+                             "a key that test chains print for everybody" if known else "it stands in a test, a mock or a document" if practice else "whether the account holds anything was not looked up"), value)
 
 
 def interface(path: str, data: Any, report: Report) -> None:

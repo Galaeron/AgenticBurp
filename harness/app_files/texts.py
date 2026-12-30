@@ -49,7 +49,7 @@ _SYSTEM = re.compile(r"^/(?:system|proc|sys|dev|data|etc|usr|lib\d*|bin|sbin|tmp
 _SPACES = re.compile(r"(?i)^(?:schemas\.android\.com|schemas\.xmlsoap\.org|schemas\.microsoft\.com|www\.w3\.org|ns\.adobe\.com|xmlpull\.org|"
                      r"json-schema\.org|xml\.org|java\.sun\.com|xmlns\.jcp\.org|xml\.apache\.org|purl\.org|www\.apple\.com)$")
 _LIBRARY = re.compile(r"(?:^|/)(?:node_modules|bower_components|site-packages|vendor|third[_-]?party|webpack)(?:/|$)")
-_EXAMPLE_PLACE = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|specs?|examples?|samples?|docs?|fixtures?|testdata|licen[cs]es?)(?:/|\.|$)")
+_EXAMPLE_PLACE = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|specs?|examples?|samples?|docs?|fixtures?|testdata|mocks?|harness(?:es)?|licen[cs]es?)(?:/|\.|$)")
 _EXAMPLE_VALUE = re.compile(r"(?i)example|sample|dummy|changeme|change_me|placeholder|your[_-]|insert[_-]|xxxx|1234567|abcdef|test[_-]?key|foobar")
 _HOST = re.compile(r"(?i)^(?:[a-z0-9_](?:[a-z0-9_\-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9\-]{1,30}$|^\d{1,3}(?:\.\d{1,3}){3}$|^localhost$")
 _JS_PIECES = re.compile(

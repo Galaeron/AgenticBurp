@@ -76,13 +76,15 @@ def _transport(path: str, rules: dict[str, Any], report: Report) -> None:
 
 
 def _entitlements(path: str, rights: dict[str, Any], report: Report) -> None:
+    inside = path.find(".app/")
+    program = path[:inside + 4] if inside >= 0 else path
     if rights.get("get-task-allow") is True or rights.get("com.apple.security.get-task-allow") is True:
-        report.note(Note("misconfig", "CWE-489", "medium", SHOWN, "A debugger may attach to the app", path, "get-task-allow",
+        report.note_together(program, Note("misconfig", "CWE-489", "medium", SHOWN, "A debugger may attach to the app", path, "get-task-allow",
                          "It is signed for development."))
     for right, words in (("com.apple.security.cs.disable-library-validation", "loads libraries of other makers"),
                          ("com.apple.security.cs.allow-dyld-environment-variables", "lets the environment add libraries")):
         if rights.get(right) is True:
-            report.note(Note("misconfig", "CWE-426", "low", LEAD, f"The program {words}", path, right))
+            report.note_together(program, Note("misconfig", "CWE-426", "low", LEAD, f"The program {words}", path, right))
     for domain in _texts(rights.get("com.apple.developer.associated-domains")):
         host = domain.partition(":")[2].partition("?")[0].removeprefix("*.")
         if (address := route_of(f"https://{host}", report)):

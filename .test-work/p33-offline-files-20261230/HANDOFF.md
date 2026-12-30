@@ -41,6 +41,8 @@ Branch `claude/r9c-offline-files`, from `f634a3a`. Two repairs, P33 and P45 are 
 - Not read, but named: LZO, LZ4, UBI, JFFS2, CramFS, EROFS, ext, S7comm-plus, protected OPC UA. Shrouded or packed programs say little.
 - A Boolean of the manifest that a resource holds is named and not looked up. `shell.openExternal` is always a lead.
 - Minified scripts: the names of settings survive, "a check is near" is a guess within 600 characters.
+- Contracts: "shown" only where no condition stands before the act; behind one it is a lead. In a test, a mock, a script or a document it is a
+  small lead (a chain key in a deployment script stays shown). A key that reads like a sentence is not recognised.
 - Logins are recognised by port or form; HTTP/2 and WebSocket are not read. 200 kB of each side of a connection are kept.
 - A crafted program can hide a value from every search by building it while it runs.
 

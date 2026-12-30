@@ -87,7 +87,8 @@ class RefusedAccountTests(unittest.TestCase):
                 self.assertIs(_has_denied_role({"access": access})[0], seen)
 
 
-class DriveTests(cipher_drive.DriveCase):
+# unittest.TestCase is named so that the static guard against orphan tests collects these.
+class DriveTests(cipher_drive.DriveCase, unittest.TestCase):
     LEG = "verb_tamper"
     PACE: dict = {}
 

@@ -210,6 +210,7 @@ def read(data: bytes, name: str, *, limits: Limits | None = None, allowed_hosts:
         reading.open(name, data)
     except Spent as exc:
         report.trouble(name, f"reading stopped: {exc}")
+    report.together()
     report.protections()
     for count, words in ((reading.links, "links were not followed"), (reading.beside, "files are kept beside an asar archive and were read only if they came with it")):
         if count:

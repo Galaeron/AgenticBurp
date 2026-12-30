@@ -1328,4 +1328,4 @@ python -m harness.app_files Shop.apk --json report.json --target https://app.exa
 - Addresses are compared with `server.allowed_hosts`; those outside are listed only. `--out` writes the body for
   `POST /engagement/{host}/investigate` with at most 200 GET routes of `--target`: none with a value to fill in or a name that reads like a change.
 - No outside tool is needed. Code that was shrouded, values that a program puts together while it runs, and apps the App Store has encrypted
-  show little: `jadx` or `apktool` help with the first.
+  show little: `jadx` or `apktool` help with the first. A key that reads like a sentence is not recognised.

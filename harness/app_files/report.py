@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 SHOWN = "shown by the file"         # the file alone proves it
@@ -84,6 +84,7 @@ class Report:
     incomplete: list[str] = field(default_factory=list)
     programs: int = 0                                   # programs whose protections were read
     lacks: dict[str, list[str]] = field(default_factory=dict)       # protection -> the programs without it
+    alike: dict[tuple[str, str], tuple[Note, list[str]]] = field(default_factory=dict)      # one finding of several files of a program
     more: Counter = field(default_factory=Counter)      # rows past MOST, by kind
     _examples: int = field(default=0, repr=False)
     _hidden: set[str] = field(default_factory=set, repr=False)
@@ -127,6 +128,17 @@ class Report:
             self.more["secrets"] += 1
             return
         self._add("secrets", secret, (secret.kind, value, secret.file))
+
+    def note_together(self, program: str, note: Note) -> None:
+        """A finding that several files of one program may have: one row for all of them (`together`)."""
+        self.alike.setdefault((program, note.title), (note, []))[1].append(note.file)
+
+    def together(self) -> None:
+        for (program, _), (note, files) in self.alike.items():
+            if len(files) > 1:
+                note = replace(note, file=program, evidence=f"{len(files)} files: {', '.join(files[:3])}" + (" ..." if len(files) > 3 else ""))
+            self.note(note)
+        self.alike.clear()
 
     def protections(self) -> None:
         """One finding a protection, for all programs together."""

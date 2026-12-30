@@ -183,6 +183,13 @@ class AppleTests(unittest.TestCase):
             self.assertTrue(any("shop://" in f for f in report.facts))
             self.assertIn("https://new.shop.test/", addresses(report))
 
+    def test_the_files_of_one_program_are_one_finding(self):
+        rights = make.plist({"com.apple.security.cs.disable-library-validation": True}, binary=False)
+        part = b"\xcf\xfa\xed\xfe" + bytes(64) + b"\xfa\xde\x71\x71" + struct.pack(">I", len(rights) + 8) + rights
+        report = read(make.archive({**{f"One.app/Contents/{i}": part for i in range(5)}, "Two.app/Contents/x": part}))
+        self.assertEqual([(n.file, n.evidence) for n in report.notes], [
+            ("One.app", "5 files: One.app/Contents/0, One.app/Contents/1, One.app/Contents/2 ..."), ("Two.app/Contents/x", "")])
+
     def test_a_closed_app_and_a_library_say_nothing(self):
         loose = make.plist({"CFBundleIdentifier": "lib", "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True}})
         for report in self.ipa({"NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False}}, **{"Payload/Shop.app/Frameworks/L.framework/Info.plist": loose}):
@@ -236,6 +243,41 @@ class ContractTests(unittest.TestCase):
             with self.subTest(body):
                 report = self.contract(body)
                 self.assertEqual((said(report, SHOWN), len(said(report, LEAD))), (set(), 1))
+
+    def test_a_condition_makes_it_a_lead(self):
+        for body in ("function setup() external { if (owner == address(0)) { owner = msg.sender; } }",
+                     "function setup(address o) external { if (done) { return; } done = true; owner = o; }",
+                     "function setup(address o) external { require(!done); owner = o; }", "function setup(address o) external { owner = o; require(gate); }",
+                     "function setup(address o) external { assembly { if sload(0) { stop() } } owner = o; }",
+                     "function end() external { if (late) { selfdestruct(payable(msg.sender)); } }"):
+            with self.subTest(body):
+                report = self.contract(body)
+                self.assertEqual([(n.state, n.severity) for n in report.notes], [(LEAD, "medium")])
+                self.assertIn("the first caller may do it, once", report.notes[0].evidence)
+
+    def test_a_name_that_hides_the_contracts_own_is_none(self):
+        for body in ("function mk(address o) external { address owner; owner = o; }", "function mk(address owner, address o) external { owner = o; }",
+                     "function mk(address o) external returns (address owner) { owner = o; }"):
+            with self.subTest(body):
+                self.assertEqual(self.contract(body).notes, [])
+        both = "function mk(address o) external { address admin; admin = o; owner = o; }"
+        self.assertEqual(said(self.contract(both), SHOWN), {"Anyone can take over the contract with Shop.mk"})
+
+    def test_places_where_nothing_goes_on_a_chain(self):
+        text = f'pragma solidity 0.7.6;\ncontract A {{ address owner; function f(address o) public {{ owner = o; }} }}\n// PRIVATE_KEY="{make.CHAIN_KEY}"\n'
+        for path, key in (("test/A.sol", LEAD), ("src/mocks/A.sol", LEAD), ("ext/TokenMock.sol", LEAD), ("a/MockToken.sol", LEAD), ("b/PoolHarness.sol", LEAD),
+                          ("src/A.t.sol", LEAD), ("README.md", LEAD), ("script/Deploy.s.sol", SHOWN), ("src/A.sol", SHOWN), ("hardhat.config.js", SHOWN)):
+            with self.subTest(path):
+                report = read(make.archive({path: text}))
+                self.assertEqual([(s.state, s.severity) for s in report.secrets if "chain" in s.kind], [(key, "critical" if key == SHOWN else "low")])
+                if key == LEAD or path.endswith(".s.sol"):
+                    self.assertEqual({(n.state, n.severity) for n in report.notes} - {(LEAD, "low")}, set())
+                elif path == "src/A.sol":
+                    self.assertIn(("critical", SHOWN), {(n.severity, n.state) for n in report.notes})
+
+    def test_a_bound_of_the_curve_is_no_key(self):
+        for value in ("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140", "0" * 52 + "123456789abc"):
+            self.assertEqual(read(f"_bound(privateKey, 1, 0x{value})", "a.txt").secrets, [])
 
     def test_compilers(self):
         old = "Written for a compiler older than 0.8"
