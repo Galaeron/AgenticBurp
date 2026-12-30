@@ -196,6 +196,15 @@ class SenderTests(unittest.TestCase):
                 with self.subTest("plain", value=value, body=body):
                     self.assertEqual(self.refused(url, body), "")
 
+    def test_a_tab_or_a_break_at_any_place_changes_nothing(self):
+        for value in ("http://169.254.169.254/x", "http://169%2e254%2E169&#46;254/x", "http://metadata/x", "http://%31%36%39.254.169.254/"):
+            for at in range(1, len(value)):
+                for gap in ("\t", "\r\n"):
+                    for leg in ("ssrf", "reach_metadata", "reach_protocols"):
+                        for url, body in self.forms(value[:at] + gap + value[at:]):
+                            with self.subTest(value=value, at=at, leg=leg, body=body):
+                                self.assertTrue(self.refused(url, body, leg))
+
     def test_an_address_cannot_hide_in_the_form_of_the_body(self):
         self.assertTrue(self.refused("http://127.0.0.1/", '{"u": "http://2852039166/", "u": "x"}'))        # the first of two members
         self.assertTrue(self.refused("http://127.0.0.1/", "<u>http://169.254.169.254/x</u>".encode("utf-16")))
@@ -206,7 +215,8 @@ class SenderTests(unittest.TestCase):
         size, dice = 1_000_000, random.Random(1)
         for name, body in {"letters": "a" * size, "base64": base64.b64encode(dice.randbytes(size * 3 // 4)).decode(), "binary": dice.randbytes(size),
                            "addresses": "http://" * (size // 7), "escapes": "%2525" * (size // 5), "colons": ":" * size, "brackets": "[" * size,
-                           "marks": "\u0300\u0316" * (size // 2), "form": "a=b&" * (size // 4)}.items():
+                           "marks": "\u0300\u0316" * (size // 2), "form": "a=b&" * (size // 4), "schemes": "a:" * (size // 2),
+                           "numbers": "::a9fe" * (size // 6), "special": "http:" * (size // 5), "breaks": "%2\n5" * (size // 4)}.items():
             for leg in ("ssrf", "reach_protocols"):
                 with self.subTest(name, leg=leg):
                     # Processor time, and the best of three: another program on the machine is not our slowness.
