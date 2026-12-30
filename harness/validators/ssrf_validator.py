@@ -43,7 +43,7 @@ _URL_VALUE = re.compile(r"^https?://", re.IGNORECASE)
 # the server may still have fetched the callback URL, so an out-of-band send
 # that fails this way still waits for its callback. A send that never
 # connected (ConnectError, ConnectTimeout, a refusal) is not waited on.
-_DELIVERED = ("ReadTimeout", "ReadError", "RemoteProtocolError")
+_DELIVERED = ("ReadTimeout", "ReadError", "RemoteProtocolError", "AnswerTooSlow", "AnswerTooLarge")
 
 # Connection-failure signatures a server-side fetcher surfaces when its target is
 # unreachable. Their presence/absence across two loopback targets is one candidate

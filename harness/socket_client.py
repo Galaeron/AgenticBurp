@@ -8,11 +8,13 @@ before anything connects. A message that is not certain to read only is a POST t
 What came back is a plain answer: 200 with the messages that came, 204 when none came, the status of a refused handshake, 401 or
 403 for a close code that says so. Pings of the protocols are answered; they are no messages of ours. The answer ends with the
 reply that belongs to the message (GraphQL id, socket.io acknowledgement), else when nothing came for QUIET_SECONDS, and after
-validators.messages.connection_seconds or max_stream_bytes in any case.
+validators.messages.connection_seconds or max_stream_bytes in any case; the outcome then says that it was cut. The whole exchange,
+a server that never reads what is written included, has an end at transport.max_seconds_per_answer (answer_limits).
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from dataclasses import replace
@@ -21,10 +23,11 @@ from urllib.parse import urlsplit
 
 import httpx
 from websockets.client import ClientProtocol
+from websockets.exceptions import PayloadTooBig
 from websockets.frames import Frame, Opcode
 from websockets.uri import WebSocketURI
 
-from harness import message_settings, origin_quiet, socket_messages, transport_politeness
+from harness import answer_limits, message_settings, origin_quiet, socket_messages, transport_politeness
 from harness.admitted_socket import connect_address
 from harness.run_context_requests import ExecutionOutcome, TypedRequest
 from harness.run_context_scope import ScopePolicy
@@ -33,13 +36,14 @@ from harness.socket_messages import GRAPHQL, SOCKET_IO, Conversation
 
 QUIET_SECONDS = 0.5
 _CLOSED = {1008: 403, 1011: 500, 3000: 401, 3003: 403, 4401: 401, 4403: 403}
-_REFUSAL_BYTES = 65_536
 
 
 class _Socket:
     """One open connection: whole text messages in, text messages out."""
 
-    def __init__(self, reader: Any, writer: Any, protocol: ClientProtocol, room: int) -> None:
+    def __init__(self, reader: Any, writer: Any, protocol: ClientProtocol, room: int, until: float) -> None:
+        self.until, self.limits = until, answer_limits.current()      # when the whole exchange is given up
+        self.cut = ""               # why the answer is not known to be whole
         self.reader, self.writer, self.protocol, self.room = reader, writer, protocol, room
         self.ready: list[str] = []
         self.parts: list[bytes] = []
@@ -48,10 +52,12 @@ class _Socket:
 
     async def flush(self) -> None:
         self.writer.writelines([d for d in self.protocol.data_to_send() if d])
-        await self.writer.drain()
+        await answer_limits.ended_by(self.until, self.writer.drain(), self.limits)
 
-    async def more(self) -> list[Any]:
-        data = await self.reader.read(65_536)
+    async def more(self, until: float) -> list[Any]:
+        """What the next bytes bring; TimeoutError when none come by `until`. What came is never lost to that time."""
+        async with asyncio.timeout_at(until):
+            data = await self.reader.read(65_536)
         if data:
             self.protocol.receive_data(data)
         else:
@@ -73,18 +79,24 @@ class _Socket:
             self.parts.append(bytes(frame.data))
             if frame.fin and self.text:
                 self.ready.append(b"".join(self.parts).decode("utf-8", "replace"))
-        if self.protocol.parser_exc is not None:        # broken frames, or a message past the limit
+        if isinstance(self.protocol.parser_exc, PayloadTooBig):
+            raise answer_limits.AnswerTooLarge(f"the answer was cut: a message of more than {self.room} bytes")
+        if self.protocol.parser_exc is not None:        # broken frames
             self.ended = True
 
     async def receive(self, until: float) -> str | None:
         """The next message, or None when the time is over or the connection has ended."""
         while not self.ready and not self.ended:
-            left = until - time.monotonic()
-            if left <= 0:
+            now = time.monotonic()
+            if now >= self.until:
+                raise self.limits.too_slow()
+            if now >= until:
                 return None
             try:
-                self.take(await asyncio.wait_for(self.more(), left))
-            except (asyncio.TimeoutError, OSError) as error:
+                self.take(await self.more(min(until, self.until)))
+            except TimeoutError:
+                continue            # the loop says which of the two times is over
+            except OSError as error:
                 if isinstance(error, ConnectionError):
                     self.ended = True
                 return None
@@ -110,6 +122,7 @@ async def _hear(sock: _Socket, spoken: Conversation, seconds: float, ends: Any) 
     """The messages that come until `ends(message)`, or a quiet time after the first, or the time is over."""
     over = time.monotonic() + seconds
     quiet, heard, room = over, list[str](), sock.room
+    sock.cut = ""
     while (text := await sock.receive(min(over, quiet))) is not None:
         if (reply := _heartbeat(spoken.kind, text)) is not None:
             await sock.say(reply)
@@ -118,9 +131,14 @@ async def _hear(sock: _Socket, spoken: Conversation, seconds: float, ends: Any) 
             continue
         heard.append(text)
         room -= len(text)
-        if room <= 0 or ends(text):
-            break
+        if ends(text):
+            return heard
+        if room <= 0:
+            sock.cut = f"the answer was cut after {sock.room} bytes (validators.messages.max_stream_bytes)"
+            return heard
         quiet = time.monotonic() + QUIET_SECONDS
+    if not sock.ended and time.monotonic() >= over:
+        sock.cut = (f"messages still came after {seconds:g} s" if heard else f"no message came within {seconds:g} s")
     return heard
 
 
@@ -168,11 +186,13 @@ async def _talk(sock: _Socket, spoken: Conversation, lead: list[str], text: str)
     return _CLOSED.get(closed.code, 204) if closed else 204, "", "text/plain"
 
 
-async def _exchange(ctx: Any, url: str, headers: dict, spoken: Conversation, lead: list[str], text: str) -> tuple[int, str, str]:
+async def _exchange(ctx: Any, url: str, headers: dict, spoken: Conversation, lead: list[str], text: str) -> tuple[int, str, str, str]:
+    """(status, body, content type, why it is not known to be whole)."""
     settings = message_settings.current()
     host, address, port = await connect_address(ctx, url)
     at = urlsplit(url)
-    timeout = float(ctx.timeout)
+    limits = answer_limits.current()
+    until, timeout = limits.until(), min(float(ctx.timeout), limits.seconds)
     tls = ctx.tls_policy.profile_for(url).context if at.scheme == "https" else None
     if tls is not None:
         tls.set_alpn_protocols(["http/1.1"])        # set per connect, as httpcore does
@@ -189,26 +209,28 @@ async def _exchange(ctx: Any, url: str, headers: dict, spoken: Conversation, lea
         for name, value in given.items():
             request.headers[name] = value
         protocol.send_request(request)
-        sock = _Socket(reader, writer, protocol, settings.max_stream_bytes)
+        sock = _Socket(reader, writer, protocol, settings.max_stream_bytes, until)
         await sock.flush()
         events: list[Any] = []
-        until = time.monotonic() + timeout
+        by = min(until, time.monotonic() + timeout)
         while protocol.handshake_exc is None and not events:
-            events = await asyncio.wait_for(sock.more(), max(0.01, until - time.monotonic()))
+            events = await sock.more(by)
             if sock.ended and not events:
                 break
         if protocol.handshake_exc is not None or not events:
             answer = getattr(protocol.handshake_exc, "response", None)
             if answer is None:
                 raise ConnectionError("the server did not finish the WebSocket handshake")
-            return answer.status_code, bytes(answer.body or b"")[:_REFUSAL_BYTES].decode("utf-8", "replace"), answer.headers.get("Content-Type", "text/plain")
+            return answer.status_code, bytes(answer.body or b"").decode("utf-8", "replace"), answer.headers.get("Content-Type", "text/plain"), ""
         sock.take(events)
         try:
-            return await _talk(sock, spoken, lead, text)
+            return *await _talk(sock, spoken, lead, text), sock.cut
         finally:
-            if not sock.ended:
-                protocol.send_close(1000)
-                await sock.flush()
+            if not sock.ended and protocol.parser_exc is None:
+                sock.until = time.monotonic() + 1       # a goodbye, and no part of the answer
+                with contextlib.suppress(OSError, httpx.TransportError):
+                    protocol.send_close(1000)
+                    await sock.flush()
     finally:
         writer.close()
         try:
@@ -266,10 +288,13 @@ async def send(transport: Any, request: TypedRequest, *, capability: str, sessio
     try:
         async with (origin_quiet.entered(ScopePolicy.origin_of(url), lambda: ctx.cancel.cancelled and not allow_cancelled_cleanup),
                     transport_politeness.in_flight(ctx, url, capability)):
-            status, body, kind = await _exchange(ctx, hops[0].url, hops[0].send_headers, spoken, [str(h.body) for h in hops[1:-1]], str(hops[-1].body))
+            with answer_limits.for_run(ctx):
+                status, body, kind, cut = await _exchange(ctx, hops[0].url, hops[0].send_headers, spoken,
+                                                          [str(h.body) for h in hops[1:-1]], str(hops[-1].body))
     except Exception as error:  # boundary: transport error -> honest artifact, never a crash
         return send_failed(transport, call, request.url, error)
-    answer = httpx.Response(status, headers={"content-type": kind}, content=body.encode("utf-8", "replace"), request=httpx.Request("GET", url))
+    answer = httpx.Response(status, headers={"content-type": kind}, content=body.encode("utf-8", "replace"), request=httpx.Request("GET", url),
+                            extensions={answer_limits.CUT: cut})
     shown = replace(hops[0], method=(request.method or "GET").upper(), url=request.url, body=hops[-1].body, route_key=hops[-1].route_key)
     await after_response(transport, call, shown, answer)
     return ok_outcome(transport, call, shown, answer, (time.perf_counter() - started) * 1000.0)

@@ -43,7 +43,7 @@ import httpcore
 import httpx
 
 from harness import evidence
-from harness import event_streams, global_throttle, message_settings, private_sends, socket_messages
+from harness import answer_limits, event_streams, global_throttle, message_settings, private_sends, socket_messages
 from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
 from harness import form_prerequisites
@@ -487,15 +487,16 @@ class TargetTransport:
                 async with (origin_quiet.entered(ScopePolicy.origin_of(hop.url), lambda: (
                                 self.ctx.cancel.cancelled and not allow_cancelled_cleanup)),
                             transport_politeness.in_flight(self.ctx, url, capability)):
-                    started = time.perf_counter()
-                    if request.wait_seconds is not None:
-                        resp, elapsed_ms = await timed_send(self, client, hop, request.wait_seconds)
-                    else:
-                        ask = (functools.partial(event_streams.request, client) if message_settings.current().event_streams
-                               else client.request)
-                        resp = await ask(method, hop.url, headers=hop.send_headers or None,
-                                         content=wire_content(request, hop.body))
-                        elapsed_ms = (time.perf_counter() - started) * 1000.0
+                    with answer_limits.for_run(self.ctx, request.wait_seconds):
+                        started = time.perf_counter()
+                        if request.wait_seconds is not None:
+                            resp, elapsed_ms = await timed_send(self, client, hop, request.wait_seconds)
+                        else:
+                            ask = (functools.partial(event_streams.request, client) if message_settings.current().event_streams
+                                   else client.request)
+                            resp = await ask(method, hop.url, headers=hop.send_headers or None,
+                                             content=wire_content(request, hop.body))
+                            elapsed_ms = (time.perf_counter() - started) * 1000.0
             except Exception as e:  # boundary: transport error (or DestinationBlocked: refused at connect) -> honest artifact, never a crash
                 return send_failed(self, call, url, e)
             await after_response(self, call, hop, resp)
@@ -526,10 +527,11 @@ class TargetTransport:
         from harness import transport_burst
         requests = list(requests)
         async with origin_quiet.together(self.ctx, requests[0].url if requests else ""):
-            return await transport_burst.execute_burst(
-                self, requests, capability=capability, session_ref=session_ref,
-                session_refs=session_refs, case_ref=case_ref, sync=sync,
-                allow_cancelled_cleanup=allow_cancelled_cleanup)
+            with answer_limits.for_run(self.ctx):
+                return await transport_burst.execute_burst(
+                    self, requests, capability=capability, session_ref=session_ref,
+                    session_refs=session_refs, case_ref=case_ref, sync=sync,
+                    allow_cancelled_cleanup=allow_cancelled_cleanup)
 
     # -- E5a: session health ----------------------------------------------------
 

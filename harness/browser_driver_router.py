@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from harness import listed_accounts, masked_values, withheld_values
+from harness import answer_limits, listed_accounts, masked_values, withheld_values
 from harness.browser_driver_policy import (
     _JS_ISSUED_RESOURCE_TYPES, BrowserRequestDecision, _extra_headers_and_cookies, _quietly,
     evaluate_browser_request, is_cancelled,
@@ -560,8 +560,9 @@ class _IdentityRouter:
             client = self._clients[profile.pool_key] = run_context_destination._target_client(
                 verify=profile.context, timeout=self.timeout_s, http2=False, pins=self.pins)
         client.cookies.clear()   # the browser's jar is the only cookie store
-        response = await client.send(client.build_request(method, url, headers=headers,
-                                                          content=body or None))
+        with answer_limits.for_run(self.run_context):       # the page's request fails when its answer has no end
+            response = await client.send(client.build_request(method, url, headers=headers,
+                                                              content=body or None))
         if self.probe is not None:
             self.probe.note_answer(response.content)
         return response

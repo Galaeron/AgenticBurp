@@ -93,6 +93,13 @@ transport:
   # At most this many transport sends to one origin await a response at once,
   # process-wide (the burst legs are counted, never held). 0 = unbounded.
   max_in_flight_per_origin: 0
+  # Every send has an end (harness/answer_limits.py). The first number holds for the whole send, from its start to the last
+  # byte of the answer, whatever the server does in between; a proof by delay adds the seconds it asks the target to wait.
+  # The second holds for the body as it is after its Content-Encoding is undone, and is counted while it is read. An answer
+  # past either is an error that says it was cut: never a proof, and never a sign that nothing is there. Zero or less gives
+  # the default, not "without end".
+  max_seconds_per_answer: 60.0
+  max_answer_bytes: 33554432
   # How a race leg's burst (race_condition, toctou, the business-flow settlement race)
   # is sent (harness/transport_burst.py). gather: today's path, one transport send per
   # copy released together. last_byte: HTTP/1.1 on pre-opened connections; each copy is

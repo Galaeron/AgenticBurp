@@ -315,6 +315,12 @@ deserialization validator proves RCE by making the target call back to a
 local collaborator — treat that as a different class of test that your rules
 of engagement may require explicit sign-off for.
 
+**How long may one answer take, and how large may it be?** `transport.max_seconds_per_answer` (60) ends every
+send, from its start to the last byte of the answer, and `transport.max_answer_bytes` (32 MB) ends an answer
+that is larger, counted after it is unpacked. A proof by delay gets the seconds it asks the target to wait on
+top. An answer past either limit is recorded as an error that says "the answer was cut"; a check that got one
+reports `inconclusive` instead of `not_confirmed`. Raise them for a target with slow exports or large files.
+
 **Does the input run something?** Two switches, off as shipped, ask that question with one call to your
 own callback listener and nothing else. They need `validators.active_enabled` and, for a GET too,
 `validators.allow_mutating_replay`:

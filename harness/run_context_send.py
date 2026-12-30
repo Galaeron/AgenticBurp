@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
+from harness import (adaptive_pacing, answer_limits, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
                      practice_targets, private_sends, reach_addresses, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
@@ -434,10 +434,13 @@ def send_failed(transport, call: SendCall, url: str, exc: BaseException):
                            guardrail=_guardrails.make("destination_blocked", reason=str(exc)))
     if isinstance(exc, origin_quiet.RunCancelled) and not exc.sent:
         return call.refuse(transport, "cancelled", url, "cancelled", str(exc))
+    if isinstance(exc, answer_limits.AnswerCut):
+        answer_limits.note(transport.ctx, str(exc), lost=True)
     # transport error -> honest error artifact, never a crash
     # (the text of a protocol error can quote the answer: a withheld one gives its kind only)
     return call.refuse(transport, "error", url, f"error:{type(exc).__name__}",
-                       private_sends.shown_text(str(exc)) if call.answer_note is None else f"no readable answer ({type(exc).__name__})")
+                       private_sends.shown_text(str(exc)) if call.answer_note is None or isinstance(exc, answer_limits.AnswerCut)
+                       else f"no readable answer ({type(exc).__name__})")
 
 
 async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
@@ -524,8 +527,10 @@ def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float)
             principal_id=session.principal_id if session and hop.credential_destination else "",
             response_body=resp.text, request_body=body if isinstance(body, str) else None)
     content = getattr(resp, "content", None)
+    if cut := str((getattr(resp, "extensions", None) or {}).get(answer_limits.CUT) or ""):
+        answer_limits.note(ctx, cut, lost=False)
     return ExecutionOutcome(
-        outcome="ok", status=resp.status_code, body=resp.text, headers=dict(resp.headers),
+        cut=cut, outcome="ok", status=resp.status_code, body=resp.text, headers=dict(resp.headers),
         final_url=hop.url, elapsed_ms=elapsed_ms, body_bytes=content if isinstance(content, bytes) else None,
         artifact=transport._artifact(
             hop.url, "ok", call.session_ref, status=resp.status_code, case_ref=call.case_ref,

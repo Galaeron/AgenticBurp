@@ -48,6 +48,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
+from harness import answer_limits
 from harness.target_request_policy import TargetRequestPolicy
 
 log = logging.getLogger("harness.safety_gate")
@@ -615,6 +616,7 @@ class GatedAsyncClient:
         import httpx
         self._case_ref = case_ref
         self._client = httpx.AsyncClient(**httpx_kwargs)
+        answer_limits.limit_client(self._client)
         self._gate = gate
         # A client built with a run (the validator's bound run) sends through THAT run;
         # one built without a run authorizes on `gate` and sends on its own client.
@@ -738,7 +740,7 @@ def _transport_error(outcome, request):
     import httpx
     recorded = getattr(getattr(outcome, "artifact", None), "transport_outcome", "") or ""
     name = recorded.split(":", 1)[1] if recorded.startswith("error:") else ""
-    cls = getattr(httpx, name, None) if name else None
+    cls = (getattr(httpx, name, None) or getattr(answer_limits, name, None)) if name else None
     if not (isinstance(cls, type) and issubclass(cls, httpx.TransportError)):
         cls = httpx.ConnectError
     return cls(outcome.error or "transport error", request=request)

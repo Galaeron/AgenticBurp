@@ -529,6 +529,8 @@ class TransportSettings(BaseModel):
     route_circuit_cooldown_seconds: int
     backoff: TransportBackoffSettings
     max_in_flight_per_origin: int
+    max_seconds_per_answer: int | float
+    max_answer_bytes: int
     burst_sync: str
     identification: TransportIdentificationSettings
     http2: bool | None

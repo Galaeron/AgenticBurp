@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from harness import message_settings
+from harness.answer_limits import CUT, AnswerTooSlow
 
 _END = re.compile(rb"\r\n\r\n|\n\n|\r\r")
 
@@ -46,7 +47,7 @@ async def request(client: httpx.AsyncClient, method: str, url: str, *, headers: 
             ended = True
         try:
             await asyncio.wait_for(events(), settings.connection_seconds)
-        except (asyncio.TimeoutError, httpx.ReadTimeout):
+        except (asyncio.TimeoutError, httpx.ReadTimeout, AnswerTooSlow):
             pass
         except httpx.RemoteProtocolError:       # the server broke off: what came is what there is
             if not read:
@@ -54,7 +55,8 @@ async def request(client: httpx.AsyncClient, method: str, url: str, *, headers: 
         raw = bytes(read[:settings.max_stream_bytes])
         kept = {k: v for k, v in answer.headers.multi_items() if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")}
         return httpx.Response(answer.status_code, headers=kept, content=raw if ended else whole_events(raw),
-                              request=answer.request, extensions={"stream_ended": ended})
+                              request=answer.request, extensions={"stream_ended": ended, CUT: "" if ended else
+                                                                     f"the stream had not ended after {len(raw)} bytes"})
 
 
 __all__ = ["is_stream", "request", "whole_events"]
