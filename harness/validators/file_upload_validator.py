@@ -44,8 +44,10 @@ from harness import global_throttle, guardrails, upload_files
 from harness.control_outcome import CONTROL_HELD
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from .send_failures import write_shortfall
 from . import effects as fx
 from .injection_targets import replay_headers
 
@@ -343,6 +345,9 @@ class FileUploadValidator(Validator):
             return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)",
                               guardrails.make("mutating_replay_off", reason="the upload is a write"))
 
+        short = write_shortfall(run, self.name, finding.finding_id or "", method, 1, "an upload")
+        if short is not None:
+            return self._skip(*short)
         url = exchange.url
         headers = replay_headers(exchange)
 
@@ -359,7 +364,7 @@ class FileUploadValidator(Validator):
             await global_throttle.acquire(self.run_context)
             # Every send through the run's executor (its gate, scope, budget,
             # cancellation and change log), as verb_tamper's _request.
-            client_cm = GatedAsyncClient(run.gate, self.name, run_context=run,
+            client_cm = GatedAsyncClient(run.gate, self.name, run_context=run, case_ref=finding.finding_id or "",
                                          timeout=self.timeout, follow_redirects=True,
                                          verify=False)
             async with client_cm as client:
@@ -391,7 +396,7 @@ class FileUploadValidator(Validator):
                         files={file_field: (name, io.BytesIO(data), mime)})
 
                 policy_ctx = {"exchange": exchange, "form_accept": form_accept,
-                              "upload": upload}
+                              "upload": upload, "method": method, "case_ref": finding.finding_id or ""}
                 return await self._after_upload(client, resp, url, read_headers, marker, filename,
                                                 source_failures, policy_ctx=policy_ctx)
         except SafetyGateBlocked as e:
@@ -473,10 +478,10 @@ class FileUploadValidator(Validator):
                 fetch.refused, fetch.held = e.decision.reason, guardrails.from_authorization(e.decision)
                 break
             except httpx.HTTPError as e:
-                fetch.errors.append(f"GET {cand}: {e.__class__.__name__}")
+                fetch.errors.append(f"GET {Keeper().url(cand)}: {e.__class__.__name__}")
                 continue
             if throttled(r.status_code):
-                fetch.errors.append(f"GET {cand}: {throttled(r.status_code)}")
+                fetch.errors.append(f"GET {Keeper().url(cand)}: {throttled(r.status_code)}")
                 continue
             fetch.answered += 1
             if r.status_code < 400 and marker in (r.text or ""):
@@ -486,7 +491,7 @@ class FileUploadValidator(Validator):
 
     def _served_verdict(self, fetch: _FetchBack, marker: str, filename: str) -> ValidationResult:
         """The verdict on a stored copy that was fetched back."""
-        retrieve, upload_url = fetch.retrieve, fetch.upload_url
+        retrieve, upload_url = fetch.retrieve, Keeper().url(fetch.upload_url or "")
         if marker in (retrieve.text or ""):
             content_type = retrieve.headers.get("content-type", "") or ""
             disposition = (retrieve.headers.get("content-disposition", "") or "").lower()
@@ -601,8 +606,16 @@ class FileUploadValidator(Validator):
         html_allowed = not tokens or upload_files._allows(tokens, "html", ("htm",), ("text/html",))
         benign = upload_files.benign_file(",".join(tokens), secrets.token_hex(6))
         notes, leads, held, refusals = [], [], [], []
+        # The conforming control and the over-size file, stated before either is sent.
+        need = (int(not html_allowed and benign is not None and _accepted(resp))
+                + int(bool(max_size and max_size <= _SIZE_PROBE_CAP)))
+        short = write_shortfall(self.run_context, self.name, policy_ctx.get("case_ref", ""),
+                                policy_ctx.get("method", "POST"), need, "the comparison with the app's declared policy")
 
         async def send(name, data, mime):
+            if short is not None:
+                refusals.append(short[1])
+                return None, short[0]
             try:
                 return await upload(name, data, mime), ""
             except SafetyGateBlocked as e:

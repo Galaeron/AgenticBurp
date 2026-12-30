@@ -29,6 +29,8 @@ from harness.testing_fixtures.fake_store import temp_store
 
 from .clean_twin import HOST, PAGES, TOKENS, USERS, Capture, Twin
 from .clean_twin_execution import ZONE, dns_port
+from .clean_twin_passwords import LISTED
+from .clean_twin_reset import ADDRESSES, mail_folder
 
 _CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 # Enough writes for every leg that restores what it changed.
@@ -36,7 +38,10 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "prototype_pollution write_integrity saml_signature password_change_session auth_sequence "
            "query_injection type_confusion repeated_parameters "
            "reset_token toctou race_condition_validator rate_limit command_injection business_flow verb_tamper "
-           "code_eval argument_option page_directives execution_proof oauth_flow").split()
+           "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
+           "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks "
+           "mail_header mail_command export_formula format_string "
+           "browser_storage").split()
 
 
 class _Sinks(HTMLParser):
@@ -129,11 +134,27 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["query_injection"].update(enabled=True, more_languages=True)
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
         validators["oauth"]["complete_flows"] = True
+        validators["reset_flow"]["enabled"] = True
+        validators["mail_header"]["enabled"] = validators["export_formula"]["enabled"] = True
+        for name in ("mail_command", "format_string"):
+            validators[name].update(enabled=True, timeout=0.1)
+        # clean_twin_reset.py and clean_twin_outputs.py drop their mails in this folder
+        if any(p.group.startswith(("reset", "outputs")) for p in known):
+            config["mail_sink"].update(enabled=True, folder=mail_folder(), addresses=dict(ADDRESSES), max_mails=100,
+                                       seconds_between_mails=0.0, wait_seconds=2.0)
+        # The rule that makes a second working session a finding.
+        config.setdefault("engagement_terms", {})["one_session_per_account"] = any(p.group == "one_session" for p in known)
+        validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
+        validators["password_checks"].update(enabled=True, pause_seconds=0.0, company="Acme", max_tries_per_login=5)
+        config["engagement_terms"]["password_accounts"] = [
+            {"login": f"http://{HOST}:{port}/{p.name}/login", "account": LISTED[p.name]} for p in known if p.name in LISTED]
         for name in ("browser_xss", "dom_xss"):
             validators.setdefault(name, {}).update(wait_ms=150, max_visits=3)
         validators["browser_messages"].update(enabled=True, wait_ms=300)
         validators["client_injection"].update(enabled=True, wait_ms=100, max_pages=100)
         validators["browser_isolation"].update(enabled=True, wait_ms=150, max_pages=100)
+        validators["browser_storage"].update(enabled=True, wait_ms=100, max_pages=100, **dict.fromkeys(
+            ("stored_credentials", "logout", "cached_pages", "script_policy", "service_worker"), True))
         for name in ("command_injection", "ssrf", "xxe", "deserialization_oob"):
             validators.setdefault(name, {})["timeout"] = 1.5
     if legs is not None:

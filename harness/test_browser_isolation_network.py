@@ -7,6 +7,7 @@ network, and handed over the way the router does it with `refused_by_network` in
 sees must be the same for each.
 """
 import asyncio
+import contextlib
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -138,6 +139,17 @@ class SameAsChromiumTests(unittest.TestCase):
                                                                      probe_type=IsolationProbe, scope=ScopePolicy(
                                                                          allowed_hosts=frozenset({"127.0.0.1", "localhost"})))
 
+    @contextlib.asynccontextmanager
+    async def native(self):
+        """A browser with a network of its own, which a probe's has not."""
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            try:
+                yield browser
+            finally:
+                await browser.close()
+
     def test_what_a_script_tag_and_an_image_get(self):
         async def fulfil(route, request):
             name = urlsplit(request.url).path.strip("/")
@@ -150,9 +162,9 @@ class SameAsChromiumTests(unittest.TestCase):
 
         async def go():
             seen = []
-            async with self.probe() as probe:
+            async with self.native() as browser:
                 for handed_over in (False, True):
-                    context = await probe._new_context()
+                    context = await browser.new_context(service_workers="block")
                     if handed_over:
                         await context.route("**/*", fulfil)
                     page = await context.new_page()
@@ -168,8 +180,8 @@ class SameAsChromiumTests(unittest.TestCase):
 
     def test_the_sec_fetch_headers(self):
         async def go():
-            async with self.probe() as probe:
-                context = await probe._new_context()
+            async with self.native() as browser, self.probe() as probe:
+                context = await browser.new_context(service_workers="block")
                 page = await context.new_page()
                 await page.goto(f"http://localhost:{self.site.port}/our-page")
                 for kind, name in (("iframe", "frame"), ("img", "image"), ("script", "script")):

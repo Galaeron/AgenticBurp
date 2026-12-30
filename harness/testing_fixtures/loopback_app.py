@@ -24,7 +24,7 @@ class LoopbackApp:
                 sent.append((self.command, self.path, body))
                 headers_sent.append(headers)
                 status, out_headers, text = handler(self.command, self.path, headers, body)
-                raw = text.encode()
+                raw = text if isinstance(text, bytes) else text.encode()
                 self.send_response(status)
                 for name, value in {"Content-Type": "text/html", **out_headers}.items():
                     self.send_header(name, value)

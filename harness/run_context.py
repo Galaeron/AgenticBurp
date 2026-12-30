@@ -83,6 +83,7 @@ from harness.run_context_send import (  # noqa: E402
     TRANSPORT_CONTROLLED_HEADERS, is_transport_controlled_header, _drop_transport_controlled,
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
     _session_expired_message, _take_send, _SEARCH_CAPABILITIES, _headers_to_send, host_name_refusal,  # noqa: F401
+    _OWN_HOST_CAPABILITIES,  # noqa: F401
     timed_send, _CANCEL_POLL_S, _send_clock, WITHHELD, _kept_answer,  # noqa: F401
 )
 
@@ -297,6 +298,8 @@ class TargetTransport:
                   elapsed_ms: float | None = None,
                   size_bytes: int | None = None) -> "evidence.ExchangeArtifact":
         url, req_body = private_sends.shown_url(url), private_sends.shown_body(req_body)
+        resp_body = private_sends.without_values(resp_body)
+        url = security.redact_secrets_in_url(url)      # what is written down below is only for a reader
         req_headers, resp_headers = private_sends.shown_headers(req_headers), private_sends.shown_headers(resp_headers)
         artifact = evidence.ExchangeArtifact.make(
             request_ref=url, response_ref="" if status is None else f"HTTP {status}",
@@ -353,18 +356,18 @@ class TargetTransport:
                     if size_bytes is not None:
                         data["bytes"] = size_bytes
                     try:
-                        from harness import security, store
+                        from harness import store
                         req_record = {
                             "method": method,
-                            "url": security.redact_secrets_in_url(url),
+                            "url": url,
                             "headers": security.redact_headers(req_headers or {}),
-                            "body": (security.redact_secrets_in_body(req_body)
+                            "body": (security.redact_stored_body(req_body)
                                      if req_body is not None else None),
                         }
                         resp_record = {
                             "status": status,
-                            "headers": security.redact_headers(resp_headers or {}),
-                            "body": (security.redact_secrets_in_body(resp_body)
+                            "headers": security.stored_headers(resp_headers),
+                            "body": (security.redact_stored_body(resp_body)
                                      if resp_body is not None else None),
                         }
                         req_bytes = json.dumps(req_record, sort_keys=True).encode("utf-8")
@@ -822,6 +825,8 @@ class RunContext:
     # fixture: its sends skip the shared rate and per-origin pacing
     # (global_throttle.pacing_exempt). Every other run is paced.
     pacing_exempt: bool = field(default=False, repr=False, compare=False)
+    # What a check opened for this run (its mailbox, mail_sink.mailroom) is closed with it.
+    closers: list = field(default_factory=list, repr=False, compare=False)
     # identity_headers.Lease of the engagement running on this run (set and restored by
     # identity_headers.leased), so its readers see the roles it registered. None: only
     # the operator's identities.
@@ -971,6 +976,12 @@ class RunContext:
         return self.target_transport()
 
     async def aclose(self) -> None:
+        while self.closers:
+            try:
+                await self.closers.pop()()
+            except Exception as exc:  # boundary: a check's own cleanup; the clients below are closed all the same
+                logging.getLogger(__name__).warning(
+                    "closing what a check opened for this run failed (%s)", type(exc).__name__)
         if self._default_client is not None:
             await self._default_client.aclose()
             self._default_client = None

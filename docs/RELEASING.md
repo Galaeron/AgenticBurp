@@ -8,7 +8,7 @@ The version scheme, the tag format and which artifacts to publish are the owner'
 
 - Both versions are `0.1.0`: `version` in `pyproject.toml` and in `burp-extension/build.gradle`.
   `harness/test_security_and_changelog.py` fails when they differ.
-- CI (`.github/workflows/ci.yml`): the `full` job and the `burp-extension-build` job run on every
+- CI (`.github/workflows/ci.yml`): the `unit` and `full` jobs (the whole suite) and the `burp-extension-build` job run on every
   push and pull request. `dependency-audit-blocking` runs on pushes to `main` and on `v*` tags, fails on
   any known vulnerability that is not in `.github/pip-audit-allowlist.toml`, and on a tag also
   uploads the CycloneDX SBOM. Nothing in CI builds or publishes a release jar.

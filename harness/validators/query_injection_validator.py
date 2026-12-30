@@ -285,6 +285,8 @@ class QueryInjectionValidator(Validator):
                 left, used, _ = gate.mutating_headroom(finding_id or None, self.name)
             except Exception:  # boundary: an unreadable gate counts as no headroom, so nothing is sent
                 left = used = 0
+            if limit := guardrails.finding_limit(gate, finding_id, self.name, MIN_WRITES):
+                return self._skip(f"one verdict needs at least {MIN_WRITES} POST sends, and {limit.reason}", guardrail=limit)
             if left < MIN_WRITES:
                 entry = self.name in (gate.config.mutating_ceiling_by_check or {})
                 return self._skip(f"the per-finding mutating ceiling leaves {left} POST "

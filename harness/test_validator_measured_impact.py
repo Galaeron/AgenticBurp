@@ -56,6 +56,7 @@ NOT_MEASURED = {
     "api_security_validator": _CHECKS,
     "auth_sequence_validator": _ONE_PROBE,
     "browser_isolation_validator": _FIRST_HIT,
+    "browser_storage_validator": _FIRST_HIT,
     "browser_messages_validator": _FIRST_HIT,
     "browser_xss_validator": _FIRST_HIT,
     "challenge_echo_validator": _ONE_PROBE,
@@ -98,6 +99,19 @@ NOT_MEASURED = {
     "probe_leg": "the shared base of two checks; it judges nothing itself",
     "type_confusion_validator": _FIRST_HIT,
     "repeated_parameters_validator": _FIRST_HIT,
+    "reset_flow_validator": "a password is set or it is not; there is no set to count",
+    "session_puzzling_validator": "it is so or it is not; there is no set to count",
+    "parallel_sessions_validator": "it is so or it is not; there is no set to count",
+    "computable_ids_validator": "it is so or it is not; there is no set to count",
+    "lookalike_name_validator": "it is so or it is not; there is no set to count",
+    "captcha_bypass_validator": "it is so or it is not; there is no set to count",
+    "passkey_validator": "it is so or it is not; there is no set to count",
+    "password_checks_validator": "a password signs in or it does not; there is no set to count",
+    "run_visitor": "the shared base of the checks of session_identity; it judges nothing itself",
+    "mail_header_validator": "a header arrives or it does not; there is no set to count",
+    "mail_command_validator": _FIRST_HIT,
+    "export_formula_validator": "one cell is a formula or it is not; there is no set to count",
+    "format_string_validator": _FIRST_HIT,
     "oauth_flow_validator": "a flow is finished or it is not; there is no set to count",
     "public_backend_cross": "cross_identity counts for it",
     "public_backend_validator": "one row a table is asked for, so there is no set to count",
@@ -267,7 +281,7 @@ class RateLimitImpactTests(unittest.TestCase):
         login = SimpleNamespace(method="POST", url="http://127.0.0.1/login", label="eval-user-1",
                                 credential_headers=lambda *_a: {"Authorization": "Bearer t"})
 
-        async def send(_login, password):
+        async def send(_login, password, _case_ref=""):
             return (_answer(200, '{"token":"t"}') if password is None else wrong_answer), ""
         with patch.object(leg, "_send_login", AsyncMock(side_effect=send)):
             return asyncio.run(leg._failed_login_burst(login))

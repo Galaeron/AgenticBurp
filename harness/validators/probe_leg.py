@@ -47,13 +47,16 @@ class Sender:
             headers["Content-Type"] = content_type
         return await self.request(TypedRequest(self.method, url, headers=headers, body=body or None), self.session_ref)
 
-    async def request(self, request, session_ref: str | None = None, *, counted: bool = True) -> Any:
-        """`counted=False`: a read beside a login proof, which the write ceiling does not hold."""
+    async def request(self, request, session_ref: str | None = None, *, counted: bool = True,
+                      cleanup: bool = False) -> Any:
+        """`counted=False`: a read beside a login proof, which the write ceiling does not hold.
+        `cleanup`: puts back what the check changed, and goes out after a cancel too."""
         if counted and self.sent >= self.cap:
             raise Stopped(f"the limit of {self.cap} requests for one input was reached")
         await global_throttle.acquire(self.run)
         out = await self.run.target_transport().execute(
-            request, capability=self.leg, session_ref=session_ref, case_ref=self.case_ref, max_redirects=0)
+            request, capability=self.leg, session_ref=session_ref, case_ref=self.case_ref, max_redirects=0,
+            **({"allow_cancelled_cleanup": True} if cleanup else {}))
         if not out.executed:
             raise Stopped(f"a request was not sent ({out.error or out.outcome})", guardrails.from_outcome(out))
         self.sent += counted

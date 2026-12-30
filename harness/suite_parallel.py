@@ -11,6 +11,9 @@ A module fails on a non-zero exit, which includes one that ran no test, and on t
 Nothing is retried. A module's output is printed only when it fails. All modules write their
 coverage evidence under the one COVERAGE_RUN_ID that harness.suite sets.
 
+`--part K/N` runs the K-th of N parts: every module is in exactly one, and the slow ones are spread.
+CI runs the parts side by side, each on a machine of its own.
+
 State that one module leaves for the next inside a process cannot show here; the nightly CI
 run keeps the one-process discovery for that.
 """
@@ -27,7 +30,7 @@ import time
 from typing import NamedTuple
 
 from harness import suite_skips
-from harness.suite import PYTEST_NATIVE, ROOT
+from harness.suite import ROOT, part_named, part_of, test_modules
 
 MODULE_TIMEOUT_SECONDS = 1800
 # The slowest modules, started first so that none is left running alone at the end.
@@ -44,7 +47,13 @@ SLOW_FIRST = (
     'harness.test_clean_twin_messages', 'harness.test_clean_twin_injected', 'harness.test_client_injection',
     'harness.test_clean_twin_isolation', 'harness.test_browser_isolation_reads', 'harness.test_browser_isolation',
     'harness.test_clean_twin_values', 'harness.test_clean_twin_oauth', 'harness.test_clean_twin_oauth_codes',
-    'harness.test_clean_twin_oauth_rights',
+    'harness.test_clean_twin_oauth_rights', 'harness.test_clean_twin_identity', 'harness.test_session_identity_accounts',
+    'harness.test_session_identity', 'harness.test_clean_twin_passwords', 'harness.test_password_checks_chance',
+    'harness.test_password_checks',
+    'harness.test_clean_twin_reset', 'harness.test_clean_twin_reset_tokens',
+    'harness.test_clean_twin_outputs', 'harness.test_output_checks',
+    'harness.test_clean_twin_storage', 'harness.test_clean_twin_storage_scripts', 'harness.test_browser_storage',
+    'harness.test_browser_storage_cache', 'harness.test_browser_storage_scripts', 'harness.test_browser_storage_worker',
 )
 # These assert how much real work overlaps within a real time window (throughput, reviews done
 # before a sweep ends), so a machine busy with other modules fails them.
@@ -72,9 +81,7 @@ class ModuleResult(NamedTuple):
 
 def unit_modules(root: Path = ROOT) -> list[str]:
     """Every harness/test_*.py unittest can collect from, the slow ones first."""
-    native = {Path(p).name for p in PYTEST_NATIVE}
-    found = [f'harness.{p.stem}' for p in sorted((root / 'harness').glob('test_*.py'))
-             if p.name not in native]
+    found = test_modules(root)
     slow = [m for m in SLOW_FIRST if m in found]
     return slow + [m for m in found if m not in slow]
 
@@ -117,6 +124,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     parser.add_argument('--workers', type=int, default=default_workers(),
                         help='modules run at once (default: twice the CPUs; on Windows, the CPUs)')
+    parser.add_argument('--part', type=part_named, default=(1, 1), metavar='K/N', help='only the K-th of N parts of the modules')
     args = parser.parse_args(argv)
     if args.workers < 1:
         parser.error('--workers must be at least 1')
@@ -124,7 +132,7 @@ def main(argv=None) -> int:
     # must not turn printing it into a crash.
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(errors='replace')
-    modules = unit_modules()
+    modules = part_of(unit_modules(), args.part)
     if not modules:
         print('no test modules found', file=sys.stderr)
         return 1

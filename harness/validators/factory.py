@@ -116,6 +116,21 @@ def _redirects(default: int) -> Callable[[Any], int]:
     return lambda s: int(setting(s, "max_redirects", default))
 
 
+# leg -> its switch in validators.session_identity.
+SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parallel_sessions", "computable_ids": "computable_ids",
+                    "lookalike_name": "lookalike_names", "captcha_bypass": "captcha", "passkey": "passkeys"}
+
+
+def _session_identity(_section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.run_visitor").Settings.of(factory.section("session_identity"))
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
+def _password_checks(section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.password_checks_validator").PasswordSettings.of(section)
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
 SPECS: dict[str, _Spec] = {
     "sqlmap": (".sqlmap:SqlmapValidator", lambda s, f: {
         "binary": s.binary, "timeout_seconds": s.timeout_seconds,
@@ -143,11 +158,32 @@ SPECS: dict[str, _Spec] = {
     "oauth_flow": (".oauth_flow_validator:OAuthFlowValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts,
         "settings": importlib.import_module("harness.validators.oauth_finish").Settings.of(f.section("oauth"))}),
+    # The whole reset flow with accounts and a mailbox of the run (mail_sink). Default off.
+    "reset_flow": (".reset_flow_validator:ResetFlowValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts,
+        "settings": importlib.import_module("harness.validators.reset_flow").Settings.of(s)}),
+    # Default and guessable passwords, only for the accounts the engagement terms list. Default off.
+    "password_checks": (".password_checks_validator:PasswordChecksValidator", _password_checks),
+    # Whose session, whose name, which identifier; each has its switch in validators.session_identity. Default off.
+    "session_puzzling": (".session_puzzling_validator:SessionPuzzlingValidator", _session_identity),
+    "parallel_sessions": (".parallel_sessions_validator:ParallelSessionsValidator", _session_identity),
+    "computable_ids": (".computable_ids_validator:ComputableIdsValidator", _session_identity),
+    "lookalike_name": (".lookalike_name_validator:LookalikeNameValidator", _session_identity),
+    "captcha_bypass": (".captcha_bypass_validator:CaptchaBypassValidator", _session_identity),
+    "passkey": (".passkey_validator:PasskeyValidator", _session_identity),
+    # P14: a line break into a mail header, a command to a mail server, a formula in an export, a format string. Default off.
+    "mail_header": (".mail_header_validator:MailHeaderValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "own_forms": setting(s, "own_forms", None) or ()}),
+    "mail_command": (".mail_command_validator:MailCommandValidator", _value_probe),
+    "export_formula": (".export_formula_validator:ExportFormulaValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "restore_routes": f.validators.write_integrity.restore_routes or ()}),
+    "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
                                          "max_redirects": _redirects(3)(s)}),
     "crypto": (".crypto_validator:CryptoValidator", lambda s, f: {
-        "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts}),
+        "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts,
+        "cookie_prefixes": f.section("session_identity").cookie_prefixes is True}),
     "csp": (".csp_validator:CspValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "max_redirects": _redirects(5)(s),
         "allowed_hosts": f.allowed_hosts}),
@@ -305,6 +341,15 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
         "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
         "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
+    # What a page keeps in the browser, and whether its script policy holds; a browser of its own kind.
+    "browser_storage": (".browser_storage_validator:BrowserStorageValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 100),
+        "parts": frozenset(cls for cls, on in {
+            "stored_credential": s.stored_credentials, "credential_kept_after_logout": s.logout,
+            "cached_account_page": s.cached_pages, "script_policy_gap": s.script_policy,
+            "service_worker_script": s.service_worker}.items() if on is True),
+        "page_seconds": min(float(s.page_timeout), 15.0), "wait_ms": s.wait_ms,
+        "cdp_endpoint": f.option("browser_xss", "cdp_endpoint", None) or None}),
     # A JSON value of another type, and a name sent twice: reads, a captured POST search, and (types)
     # the login of an identity the run owns. Both default off.
     "type_confusion": (".type_confusion_validator:TypeConfusionValidator",
@@ -354,7 +399,8 @@ _DEFAULT_OFF = frozenset({
     "prompt_canary", "public_backends", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
-    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow"})
+    "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",
+    "mail_header", "mail_command", "export_formula", "format_string", "browser_storage", *SESSION_IDENTITY})
 
 
 def validator_class(name: str):
@@ -400,6 +446,9 @@ class ValidatorFactory:
         return setting(self.section(name), key, default)
 
     def enabled(self, name: str) -> bool:
+        if name in SESSION_IDENTITY:    # each is a switch of one section
+            return getattr(self.section("session_identity"), SESSION_IDENTITY[name], None) is True \
+                and self.section(name).enabled is not False
         if name == "oauth_flow":        # a part of the oauth section, not one of its own
             return self.section("oauth").complete_flows is True and self.section(name).enabled is not False
         flag = self.section(name).enabled

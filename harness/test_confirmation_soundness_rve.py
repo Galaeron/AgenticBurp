@@ -69,7 +69,8 @@ class _CallerBase(unittest.TestCase):
     def _orch(self, hosts=("shop.invalid",)):
         cfg = _config()
         cfg["server"]["allowed_hosts"] = list(hosts)
-        cfg["validators"].update(active_enabled=True, allow_mutating_replay=True)
+        cfg["validators"].update(active_enabled=True, allow_mutating_replay=True, mutating_ceiling_by_check={
+            "auth_sequence": 4, "open_redirect": 6, "ssrf": 8})
         orch = Orchestrator(cfg)
         model = _RecordingModel()
         orch.ollama = model

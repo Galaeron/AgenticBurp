@@ -44,6 +44,8 @@ def record_tool_exchange(run_context, case_ref: str, *, tool: str, url: str, req
     from harness.run_context import ScopePolicy
     outcome = "ok" if complete else "incomplete"
     clean_url = security.sanitize_text(url)
+    if isinstance(response.get("headers"), dict):
+        response = {**response, "headers": security.stored_headers(response["headers"])}
     artifact = evidence.ExchangeArtifact.make(
         request_ref=clean_url, response_ref=f"{tool}.response",
         actual_destination=ScopePolicy.origin_of(url), transport_outcome=outcome,

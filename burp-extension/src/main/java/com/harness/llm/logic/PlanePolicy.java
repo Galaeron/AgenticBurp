@@ -79,6 +79,11 @@ public final class PlanePolicy {
      */
     public String stop(String reason) { return refuse(reason); }
 
+    /** Whether `sends` more requests fit the budget now (nothing is counted, nothing refused). */
+    public boolean affords(int sends) {
+        return refusal.get() == null && (requestBudget == NO_BUDGET || sent.get() + sends <= requestBudget);
+    }
+
     /** The first refusal, or null when nothing was refused. */
     public String refusal() { return refusal.get(); }
 

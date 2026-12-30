@@ -27,8 +27,9 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
+from .send_failures import within_ceiling, write_shortfall
 from . import effects as fx
-from .injection_targets import (param_targets, mutate, select_targets, coverage_note, tested_inputs,
+from .injection_targets import (param_targets, mutate, select_targets, coverage_note, tested_inputs, PARTIAL_COVERAGE,
                                 NAMED_PARAMETER_UNTESTED)
 from .request_inputs import body_inputs, body_value, leaf_name
 
@@ -120,6 +121,17 @@ class _SsrfRun:
     headers: dict
     unsent: _Unsent = field(default_factory=_Unsent)
     sends: int = 0
+    left_out: str = ""      # the parameters the write ceiling did not pay for
+
+    @property
+    def case_ref(self) -> str:
+        return self.finding.finding_id or ""
+
+
+def writes_needed(parameters: int) -> int:
+    """On a write: the in-band pair for the first two parameters, one callback address for
+    each, and a confirmation's two proof exchanges."""
+    return 2 * min(parameters, 2) + parameters + 2
 
 
 class SsrfValidator(Validator):
@@ -151,7 +163,7 @@ class SsrfValidator(Validator):
         return mutate(exchange, loc, param, value)
 
     async def _send(self, method: str, url: str, headers: dict, body: str,
-                    unsent: list | None = None, label: str = ""):
+                    unsent: list | None = None, label: str = "", case_ref: str = ""):
         """Send one replay through the safety gate; return (status, text) or None
         when the gate blocks it or the request errors, recording why in `unsent`
         as ("blocked" | "delivered" | "error", description), "delivered" being a
@@ -161,8 +173,8 @@ class SsrfValidator(Validator):
             await global_throttle.acquire(self.run_context)
             run = self.run_context
             if run is not None:
-                return await self._send_in_run(run, method, url, headers, body, unsent, label)
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+                return await self._send_in_run(run, method, url, headers, body, unsent, label, case_ref)
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(method, url, headers=headers or None,
                                             content=body or None)
@@ -176,12 +188,12 @@ class SsrfValidator(Validator):
             self._record_failure(unsent, label, e.__class__.__name__)
             return None
 
-    async def _proof_send(self, method: str, url: str, headers: dict, body: str, label: str):
+    async def _proof_send(self, method: str, url: str, headers: dict, body: str, label: str, case_ref: str = ""):
         """One extra exchange a confirmation's proof names (Ticket 6): the answer,
         or None when it got none. Best effort -- any failure leaves that artifact
         unnamed and never changes the verdict the callback already established."""
         try:
-            return await self._send(method, url, headers, body, None, label)
+            return await self._send(method, url, headers, body, None, label, case_ref)
         except Exception:  # boundary: proof artifact only; never changes the verdict
             return None
 
@@ -191,7 +203,7 @@ class SsrfValidator(Validator):
             unsent.append(("delivered" if failure in _DELIVERED else "error", f"{label}: {failure}"))
 
     async def _send_in_run(self, run, method: str, url: str, headers: dict, body: str,
-                           unsent: list | None, label: str):
+                           unsent: list | None, label: str, case_ref: str = ""):
         """The path GatedAsyncClient takes inside an entered run, taken here
         because GatedAsyncClient reports every run transport failure as a
         ConnectError, and a lost response must be told apart from a refused
@@ -200,7 +212,7 @@ class SsrfValidator(Validator):
         url = str(httpx.URL(url))
         outcome = await run.target_transport().send_creds(
             method, url, capability=self.name, headers=dict(headers or {}), body=body or None,
-            max_redirects=0)
+            case_ref=case_ref, max_redirects=0)
         if outcome.ok:
             return SentAnswer((outcome.status or 0, (outcome.body or "")), outcome.artifact_id)
         if outcome.outcome == "error":
@@ -225,21 +237,26 @@ class SsrfValidator(Validator):
                                          available=param_targets(exchange), exchange=exchange)
         if not cands:
             return self._no_ssrf_target(finding)
-        tested = tested_inputs(finding, cands)
         if not self.oob_callbacks_enabled:
             return self._ssrf_disabled_by_policy()
+        method, case_ref = (exchange.method or "GET").upper(), finding.finding_id or ""
+        short = write_shortfall(self.run_context, self.name, case_ref, method, writes_needed(1),
+                                "an SSRF check of one parameter of a write")
+        if short is not None:
+            return self._skip(*short)
+        cands, left_out = within_ceiling(self.run_context, self.name, case_ref, method, cands, writes_needed)
+        tested = tested_inputs(finding, cands)
         collab = self.collab()
-        run = _SsrfRun(finding, exchange, cands, coverage, tested, collab,
-                       (exchange.method or "GET").upper(),
+        run = _SsrfRun(finding, exchange, cands, PARTIAL_COVERAGE if left_out else coverage, tested, collab, method,
                        {k: v for k, v in (exchange.request_headers or {}).items()
-                        if k.lower() not in ("host", "content-length")})
+                        if k.lower() not in ("host", "content-length")}, left_out=left_out)
         # 1) In-band differential: fast (two loopback reads) and needs no reachable
         #    collaborator, but it is a CANDIDATE signal only. An app that
         #    merely validates URL syntax (rejects port 1, accepts port 80) answers
         #    the two probes differently without ever making a request.
         # Every send that got no response, as ("blocked" | "error", description):
         # a check that never reached the target is not a negative.
-        inband = await self._inband_differential(exchange, cands, run.method, run.headers, run.unsent)
+        inband = await self._inband_differential(exchange, cands, run.method, run.headers, run.unsent, run.case_ref)
         run.sends += 2 * len(cands[:2])
         # 2) Out-of-band proof: the target calling back to a unique collaborator
         #    URL is independent fetch evidence (blind SSRF included).
@@ -285,7 +302,7 @@ class SsrfValidator(Validator):
         # Routes the (possibly mutating) replay through the safety gate --
         # a non-GET send needs the allow_mutating_replay opt-in.
         reply = await self._send(run.method, url, run.headers, body, run.unsent,
-                                 f"out-of-band send via {loc} {param!r}")
+                                 f"out-of-band send via {loc} {param!r}", run.case_ref)
         if reply is None and run.unsent[-1][0] != "delivered":
             return None  # never reached the target: no callback to wait for
         if await run.collab.wait_for_hit(token, timeout=self.timeout):
@@ -307,11 +324,11 @@ class SsrfValidator(Validator):
         baseline = control = None
         if self.run_context is not None:  # outside a run they would name nothing
             baseline = await self._proof_send(run.method, exchange.url, run.headers,
-                                              exchange.request_body or "", "proof baseline")
+                                              exchange.request_body or "", "proof baseline", run.case_ref)
             ctrl_url, ctrl_body = self._mutated(exchange, loc, param, self._INBAND_CLOSED)
             # Rules out the request alone causing the callback; named only if answered.
             control = await self._proof_send(run.method, ctrl_url, run.headers, ctrl_body,
-                                             "proof control")
+                                             "proof control", run.case_ref)
         return ValidationResult(
             self.name, "confirmed", "ssrf", confidence=0.95,
             severity_cap="medium",
@@ -359,7 +376,7 @@ class SsrfValidator(Validator):
             evidence=f"Tried {len(cands)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in cands)}); no collaborator hit and the "
                      f"response did not depend on internal-target reachability."
-                     + coverage_note(run.coverage, run.finding, run.exchange),
+                     + run.left_out + coverage_note(run.coverage, run.finding, run.exchange),
             control_outcome=run.coverage, tested_parameters=run.tested)
 
     # A served vs a closed loopback port on the same host: identical URL strings
@@ -367,7 +384,7 @@ class SsrfValidator(Validator):
     _INBAND_REACHABLE = "http://127.0.0.1:80/"
     _INBAND_CLOSED = "http://127.0.0.1:1/"
 
-    async def _inband_differential(self, exchange, cands, method, headers, unsent=None):
+    async def _inband_differential(self, exchange, cands, method, headers, unsent=None, case_ref=""):
         """Evidence text when a served vs a closed loopback target change the
         response (after removing the echoed URL), else None. Candidate only.
         Sends that got no response are recorded in `unsent`."""
@@ -375,9 +392,9 @@ class SsrfValidator(Validator):
             ra_url, ra_body = self._mutated(exchange, loc, param, self._INBAND_REACHABLE)
             rc_url, rc_body = self._mutated(exchange, loc, param, self._INBAND_CLOSED)
             a = await self._send(method, ra_url, headers, ra_body, unsent,
-                                 f"in-band read via {loc} {param!r}")
+                                 f"in-band read via {loc} {param!r}", case_ref)
             c = await self._send(method, rc_url, headers, rc_body, unsent,
-                                 f"in-band read via {loc} {param!r}")
+                                 f"in-band read via {loc} {param!r}", case_ref)
             if a is None or c is None:
                 continue
             (sa, ta), (sc, tc) = a, c

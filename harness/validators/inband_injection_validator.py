@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from functools import partial
 from urllib.parse import quote, quote_plus, unquote, urlsplit
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from . import effects as fx
 from .base import ValidationResult, Validator
@@ -235,6 +235,21 @@ class InbandInjectionValidator(Validator):
             return {"boolean_differential": True}
         return None
 
+    def _writes_unpaid(self, finding_id: str, method: str) -> str:
+        """Why the finding's writes left do not pay for one verdict; "" when they do."""
+        gate = self.run_context.gate
+        try:
+            left, used, ceiling = gate.mutating_headroom(finding_id, self.name)
+        except Exception:  # boundary: an unreadable gate counts as no headroom, so nothing is sent
+            left, used, ceiling = 0, 0, 0
+        if left >= _SENDS_PER_VERDICT:
+            return ""
+        needs = f"one verdict replays this {method} {_SENDS_PER_VERDICT} times"
+        if limit := guardrails.finding_limit(gate, finding_id, self.name, _SENDS_PER_VERDICT):
+            return f"{needs}, and {limit.reason}"
+        return (f"{needs}; the per-finding write ceiling allows {left} more ({used}/{ceiling} used; raise "
+                f"validators.mutating_ceiling_by_check.{self.name})")
+
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         language = self.language_of(finding)
         if not self.applies(finding, exchange):
@@ -265,16 +280,9 @@ class InbandInjectionValidator(Validator):
                                 "nor an id-like path segment, to inject into" + note)
         finding_id = getattr(finding, "finding_id", "") or ""
         if not read_only:
-            try:
-                left, used, ceiling = ctx.gate.mutating_headroom(finding_id, self.name)
-            except Exception:  # boundary: an unreadable gate counts as no headroom, so nothing is sent
-                left, used, ceiling = 0, 0, 0
-            if left < _SENDS_PER_VERDICT:
-                return self._result(
-                    "skipped", language,
-                    f"one verdict replays this {method} {_SENDS_PER_VERDICT} times; the per-finding "
-                    f"write ceiling allows {left} more ({used}/{ceiling} used; raise "
-                    f"validators.mutating_ceiling_by_check.{self.name})" + note)
+            unpaid = self._writes_unpaid(finding_id, method)
+            if unpaid:
+                return self._result("skipped", language, unpaid + note)
         from harness.run_context import TypedRequest
         session_ref, headers = bind_session(ctx, replay_headers(exchange))
         counts = {"sent": 0}

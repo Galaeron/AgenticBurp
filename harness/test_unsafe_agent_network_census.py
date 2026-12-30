@@ -44,6 +44,7 @@ CHANNELS = {
     ("browser_driver_router.py", "_IdentityRouter._send"): BEHIND,  # _decide_send
     ("browser_driver.py", "PlaywrightDriver._open_browser"): BEHIND,    # every request is routed
     ("browser_driver.py", "PlaywrightDriver.cross_site_submit"): BEHIND,    # its own route handler
+    ("browser_driver.py", "PlaywrightDriver.storage_probe"): BEHIND,    # its one way out is the router's port
     ("safety_gate.py", "GatedAsyncClient.__init__"): BEHIND,        # with a run it sends through it
     ("tool_runner.py", "_spawn"): SHELL,
     ("tool_runner.py", "_ToolRun.launch"): SHELL,
@@ -58,6 +59,7 @@ CHANNELS = {
                              "OllamaClient._probe_show_window", "OllamaClient._send_once",
                              "OllamaClient.list_models", "OllamaClient.health_check"],
         "github_advisories.py": ["GitHubAdvisoryClient._lookup_network"],
+        "mail_sink.py": ["Catcher.open"],           # the operator's mail catcher, read only
         "kev_check.py": ["KevClient._ensure_loaded"],
         "package_registry_checks.py": ["PackageRegistryClient._check_npm",
                                        "PackageRegistryClient._check_pypi"],
@@ -225,9 +227,15 @@ class ChannelTests(unittest.IsolatedAsyncioTestCase):
             readback_url=self.base + path, victim_method="POST", cookie_name="s", cookie_value="1",
             cookie_domain="127.0.0.1", admission=run.admission)
 
+    async def _tunnel(self, run, path):
+        async with browser_driver.default_driver().storage_probe(
+                self.base + path, scope=run.scope, gate=run.gate, budget=run.budget, cancel=run.cancel,
+                run_context=run, wait_ms=10) as probe:
+            await (await probe.context(None)).visit(self.base + path)
+
     def drives(self):
         rows = [self._transport, self._burst, self._wire, self._socket]
-        return rows + ([self._page, self._submit] if browser_driver.playwright_available() else [])
+        return rows + ([self._page, self._submit, self._tunnel] if browser_driver.playwright_available() else [])
 
     async def arrived(self, run, path="/page") -> dict[str, bool]:
         out = {}

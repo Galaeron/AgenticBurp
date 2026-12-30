@@ -29,7 +29,7 @@ _CREATED_WORDS = frozenset({"ok", "success", "created", "registered", "succeeded
 
 
 def client(leg) -> GatedAsyncClient:
-    return GatedAsyncClient(leg.run_context.gate, leg.name, run_context=leg.run_context,
+    return GatedAsyncClient(leg.run_context.gate, leg.name, run_context=leg.run_context, case_ref=leg.case_ref,
                             timeout=leg.timeout, follow_redirects=False, verify=False)
 
 

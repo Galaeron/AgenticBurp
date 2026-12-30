@@ -36,13 +36,15 @@ import httpx
 
 from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
+from harness.private_sends import Keeper
 from harness.run_observations import allowed_redirect_targets
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .send_failures import within_ceiling, write_shortfall
 from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
-                                coverage_note, tested_inputs, NAMED_PARAMETER_UNTESTED)
+                                coverage_note, tested_inputs, NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE)
 from .request_inputs import leaf_name
 
 _REDIRECT_PARAM_NAMES = {"url", "redirect", "redirect_uri", "redirect_url", "redirecturl",
@@ -153,6 +155,12 @@ def _bypass_payloads(token: str, allowed: str) -> list[tuple[str, str]]:
     return out
 
 
+def _shown_payload(payload: str) -> str:
+    """A payload for a text: the allowed URL a bypass shape carries was read from the application's own
+    answers, so its values are withheld."""
+    return re.sub(r"(?<=[?#/])https?://.*", lambda m: Keeper().url(m.group()), payload, flags=re.DOTALL)
+
+
 def _redirect_params(exchange: HttpExchange) -> list[tuple[str, str]]:
     qs = dict(parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True))
     out = []
@@ -177,7 +185,15 @@ class _RedirectSweep:
     held: Any = None   # the guardrail the gate's refusal named
     errors: list[str] = field(default_factory=list)
     sends: int = 0
+    case_ref: str = ""      # the finding a write is charged to
+    left_out: str = ""      # the parameters its write ceiling did not pay for
     bypass_tried: int = 0   # allowlist-bypass shapes sent (an observed allowed target)
+
+
+def writes_needed(parameters: int) -> int:
+    """On a write: the four sentinel shapes for each parameter, and a confirmation's two
+    proof exchanges (the captured request, the parameter set to an on-origin path)."""
+    return 4 * parameters + 2
 
 
 class OpenRedirectValidator(Validator):
@@ -254,18 +270,18 @@ class OpenRedirectValidator(Validator):
         out = [("", payload) for payload in self._payloads(token)]
         if method == "GET" and loc == "query":
             for allowed in self._allowed_targets(exchange, param):
-                out += [(f"{shape} ({allowed})", payload)
+                out += [(f"{shape} ({Keeper().url(allowed)})", payload)
                         for shape, payload in _bypass_payloads(token, allowed)]
         return out
 
-    async def _proof_send(self, method: str, url: str, headers: dict, body: str):
+    async def _proof_send(self, method: str, url: str, headers: dict, body: str, case_ref: str = ""):
         """One extra exchange a confirmation's proof names (Ticket 6); None when
         it got no response, and not sent outside a run (it would name nothing)."""
         if self.run_context is None:
             return None
         try:
             await global_throttle.acquire(self.run_context)
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 return await client.request(method, url, headers=headers or None, content=body or None)
         except (SafetyGateBlocked, httpx.HTTPError):
@@ -290,8 +306,14 @@ class OpenRedirectValidator(Validator):
                             "request, so it was not tested",
                     control_outcome=NAMED_PARAMETER_UNTESTED)
             return self._skip("no redirect-shaped parameter to point off-origin")
-        sweep = _RedirectSweep(exchange, (exchange.method or "GET").upper(), replay_headers(exchange),
-                               tested_inputs(finding, targets))
+        method, case_ref = (exchange.method or "GET").upper(), finding.finding_id or ""
+        short = write_shortfall(self.run_context, self.name, case_ref, method, writes_needed(1),
+                                "an open-redirect check of one parameter of a write")
+        if short is not None:
+            return self._skip(*short)
+        targets, left_out = within_ceiling(self.run_context, self.name, case_ref, method, targets, writes_needed)
+        sweep = _RedirectSweep(exchange, method, replay_headers(exchange),
+                               tested_inputs(finding, targets), case_ref=case_ref, left_out=left_out)
         for loc, param in targets:
             for shape, payload in self._attempts(exchange, sweep.method, loc, param):
                 if sweep.refused:
@@ -299,26 +321,26 @@ class OpenRedirectValidator(Validator):
                 confirmed = await self._redirect_try(sweep, loc, param, shape, payload)
                 if confirmed is not None:
                     return confirmed
-        return self._redirect_unconfirmed(sweep, finding, targets, coverage)
+        return self._redirect_unconfirmed(sweep, finding, targets, PARTIAL_COVERAGE if left_out else coverage)
 
     async def _redirect_try(self, sweep: _RedirectSweep, loc: str, param: str, shape: str,
                             payload: str) -> ValidationResult | None:
         """Send one payload: the confirmed result on a redirect to the sentinel host,
         else None (a candidate, a refusal or an error kept on sweep)."""
-        exchange, method = sweep.exchange, sweep.method
+        exchange, method, case_ref = sweep.exchange, sweep.method, sweep.case_ref
         url, body = mutate(exchange, loc, param, payload)
         sweep.sends += 1
         sweep.bypass_tried += 1 if shape else 0
         try:
             await global_throttle.acquire(self.run_context)
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(method, url, headers=sweep.headers or None, content=body or None)
         except SafetyGateBlocked as e:
             sweep.refused, sweep.held = e.decision.reason, guardrails.from_authorization(e.decision)
             return None
         except httpx.HTTPError as e:
-            sweep.errors.append(f"{param!r} = `{payload}`: {e.__class__.__name__}")
+            sweep.errors.append(f"{param!r} = `{_shown_payload(payload)}`: {e.__class__.__name__}")
             return None
         location = ""
         try:
@@ -337,8 +359,8 @@ class OpenRedirectValidator(Validator):
         if not sweep.candidate and outcome == "candidate":
             why = ("it stays on the target's own origin" if is_redirect
                    else f"HTTP {resp.status_code} is not a redirect status")
-            sweep.candidate = (f"Set {loc} param {param!r} to `{payload}`; the response carried "
-                               f"Location: {location}, but {why}.")
+            sweep.candidate = (f"Set {loc} param {param!r} to `{_shown_payload(payload)}`; the response carried "
+                               f"Location: {Keeper().url(location)}, but {why}.")
         return None
 
     async def _redirect_confirmed(self, sweep: _RedirectSweep, loc: str, param: str, shape: str,
@@ -347,9 +369,9 @@ class OpenRedirectValidator(Validator):
         replayed (baseline) and the same parameter set to an on-origin path (control)."""
         exchange, method, headers = sweep.exchange, sweep.method, sweep.headers
         baseline = await self._proof_send(method, exchange.url, headers,
-                                          exchange.request_body or "")
+                                          exchange.request_body or "", sweep.case_ref)
         control_url, control_body = mutate(exchange, loc, param, f"/{loc}-{param}")
-        control = await self._proof_send(method, control_url, headers, control_body)
+        control = await self._proof_send(method, control_url, headers, control_body, sweep.case_ref)
         # Rules out a redirect the parameter does not control: the on-origin
         # path must not reach the sentinel host. Unsent or redirecting, it names nothing.
         if control is not None and _redirects_to_sentinel(control, control_url):
@@ -361,9 +383,9 @@ class OpenRedirectValidator(Validator):
             self.name, "confirmed", "open_redirect", confidence=0.9,
             summary=f"Open redirect confirmed: the {loc} parameter {param!r} controls the "
                     f"Location the server redirects to.",
-            evidence=f"Set {param!r} to `{payload}`; the server responded with HTTP "
+            evidence=f"Set {param!r} to `{_shown_payload(payload)}`; the server responded with HTTP "
                      f"{resp.status_code}, a redirect to the off-origin sentinel host "
-                     f"{_SENTINEL_HOST!r} (Location: {location}).{bypass}",
+                     f"{_SENTINEL_HOST!r} (Location: {Keeper().url(location)}).{bypass}",
             tested_parameters=sweep.tested,
         ).with_artifacts(baseline=baseline, attack=resp, controls=[control])
 
@@ -402,5 +424,5 @@ class OpenRedirectValidator(Validator):
                      + (f" {sweep.bypass_tried} allowlist-bypass shape(s), built from an allowed external "
                         f"target the endpoint was seen redirecting to, were refused too."
                         if sweep.bypass_tried else "")
-                     + coverage_note(coverage, finding),
+                     + sweep.left_out + coverage_note(coverage, finding),
             control_outcome=coverage, tested_parameters=sweep.tested)

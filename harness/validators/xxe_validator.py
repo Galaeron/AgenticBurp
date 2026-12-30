@@ -31,7 +31,8 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
-from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, closing_calls, repeats_for
+from .send_failures import case_of, write_shortfall
+from .call_proof import ANY_ADDRESS, PROVEN, UNSENT, WRITE_CALL_REPEATS, closing_calls, repeats_for
 from . import effects as fx
 
 
@@ -170,6 +171,10 @@ def _inject_file_entity(body: str, file_uri: str = _FILE_URI) -> str:
     return f"{head}\n{doctype}\n{injected}"
 
 
+# On a write: the entity for a file, the one for our listener, and the closing proof.
+WRITES_IN_BAND, WRITES_NEEDED = 1, 2 + 2 * WRITE_CALL_REPEATS
+
+
 class XxeValidator(Validator):
     name = "xxe"
     polling_excluded = True
@@ -202,6 +207,11 @@ class XxeValidator(Validator):
         return ValidationResult(self.name, "skipped", "xxe", summary=why,
                                 guardrail=guardrail.to_dict() if guardrail else None)
 
+    def _in_band_only(self, why: str, guardrail) -> ValidationResult:
+        """The in-band part found nothing and the write ceiling does not pay for the callback part."""
+        return ValidationResult(self.name, "inconclusive", "xxe", limitation=why, guardrail=guardrail.to_dict(),
+                                summary=f"In-band check did not confirm; the callback part was not tested: {why}")
+
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.scope_lock import host_in_scope
         if self.allowed_hosts and not host_in_scope(exchange.url, self.allowed_hosts, active_mode=True):
@@ -226,14 +236,21 @@ class XxeValidator(Validator):
         where = ("" if multipart is None else
                  f" (in the multipart part {_part_label(multipart)})")
 
-        # Bind and validate configuration before even the in-band probe.
-        collab = self.collab() if self.oob_callbacks_enabled else None
+        run, case_ref = self.run_context, case_of(finding)
+        short = write_shortfall(run, self.name, case_ref, method, WRITES_IN_BAND, "an XXE check on a write")
+        if short is not None:
+            return self._skip(*short)
+        # A ceiling below the callback part's need leaves the in-band part, on its own.
+        unpaid = write_shortfall(run, self.name, case_ref, method, WRITES_NEEDED, "the callback part of the XXE check",
+                                 "only the in-band part ran") if self.oob_callbacks_enabled else None
+        if self.oob_callbacks_enabled and unpaid is None:
+            self.collab()   # bind and validate configuration before even the in-band probe
         # 1) In-band file-read proof first: inject a SYSTEM entity for a
         #    world-readable file and detect its signature reflected in the
         #    response. Definitive, needs no collaborator, and is a read-only PoC.
         try:
             await global_throttle.acquire(self.run_context)
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(
                     method, exchange.url, headers=headers,
@@ -265,6 +282,8 @@ class XxeValidator(Validator):
                                         reason="callback probes are disabled by policy",
                                         consequence="opens a callback listener and sends the "
                                                     "out-of-band XXE probe").to_dict())
+        if unpaid is not None:
+            return self._in_band_only(*unpaid)
         collab = self.collab()
         if collab is None:
             return ValidationResult(self.name, "inconclusive", "xxe",
@@ -274,7 +293,7 @@ class XxeValidator(Validator):
             await global_throttle.acquire(self.run_context)
             # The XML POST is a mutating send -> route it through the safety gate
             # (needs the allow_mutating_replay opt-in).
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "", timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 callback = collab.url(token)
                 await client.request(method, exchange.url, headers=headers,
@@ -303,10 +322,9 @@ class XxeValidator(Validator):
         async def send(xml: str):
             try:
                 await global_throttle.acquire(self.run_context)
-                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=finding.finding_id or "",
                                             timeout=self.timeout, follow_redirects=False, verify=False) as client:
-                    return await client.request(method, exchange.url, headers=headers, content=document(lambda _x: xml),
-                                                case_ref=finding.finding_id or "")
+                    return await client.request(method, exchange.url, headers=headers, content=document(lambda _x: xml))
             except SafetyGateBlocked as e:
                 held.append(guardrails.from_authorization(e.decision))
             except httpx.HTTPError:

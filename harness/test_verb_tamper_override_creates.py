@@ -25,7 +25,9 @@ from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.verb_tamper_validator import VerbTamperValidator, _created
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_store import module_temp_store
 
+setUpModule, tearDownModule = module_temp_store()
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 

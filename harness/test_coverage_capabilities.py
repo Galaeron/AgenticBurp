@@ -535,6 +535,8 @@ class ExactProcedureCallerTests(unittest.TestCase):
             cfg['validators'].setdefault(name,{})['enabled']=False
         cfg['validators']['auth_sequence']={'enabled':enabled}
         cfg['validators']['allow_mutating_replay']=True
+        ceilings={'auth_sequence': 3}        # the registration and two logins
+        cfg['validators']['mutating_ceiling_by_check']=ceilings
         orch=Orchestrator(cfg); orch.business_context_enabled=False
         from harness.test_default_history_caller import _RecordingModel
         controlled_model=_RecordingModel(); orch.ollama=controlled_model
@@ -556,7 +558,7 @@ class ExactProcedureCallerTests(unittest.TestCase):
             return state,RoleCrawlResult(base_url=base)
         from harness.run_context import RunContext
         ctx=RunContext.create(allowed_hosts=['127.0.0.1'],max_requests=1,config=cfg,
-            gate_config={'active_enabled':True,'allow_mutating_replay':True})
+            gate_config={'active_enabled':True,'allow_mutating_replay':True,'mutating_ceiling_by_check':ceilings})
         original=AuthSequenceValidator._which_checks
         def observe(validator,cls,exchange):
             if ctx.budget.remaining: classes.append(cls)

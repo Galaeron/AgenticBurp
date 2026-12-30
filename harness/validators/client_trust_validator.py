@@ -54,6 +54,7 @@ from harness import global_throttle
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness import guardrails
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
@@ -63,7 +64,7 @@ from .injection_targets import replay_headers
 from . import effects as fx
 from . import body_encoding, encoding_parity
 from .client_trust_writes import PARITY_RETRY_DEFAULT_WRITES, _Obs, _same, _with  # noqa: F401
-from .send_failures import attach_guardrail, refusal_guardrail
+from .send_failures import attach_guardrail, refusal_guardrail, write_shortfall
 from harness.trust_fields import (
     _CSRF_KEYS,
     _Field,
@@ -403,6 +404,7 @@ class _StateRun:
     restored: bool | None = None
     refused_by_gate: str = ""
     held: Any = None                 # the guardrail behind `refused_by_gate`
+    case_ref: str = ""               # the finding its writes are charged to
     alt: Any = None                  # encoding_parity.Retry, when other encodings were tried
 
 
@@ -468,9 +470,10 @@ class ClientTrustValidator(Validator):
             return False
         return has_trust_shape(exchange)
 
-    async def _send(self, client, method, url, headers, body):
+    async def _send(self, client, method, url, headers, body, restore_ref: str = ""):
         await global_throttle.acquire(self.run_context)
-        return await client.request(method, url, headers=headers or None, content=body or None)
+        return await client.request(method, url, headers=headers or None, content=body or None,
+                                    **({"restore_ref": restore_ref} if restore_ref else {}))
 
     def _headers(self, exchange) -> dict:
         return {k: v for k, v in (exchange.request_headers or {}).items()
@@ -500,16 +503,19 @@ class ClientTrustValidator(Validator):
         if not found:
             return self._skip("no server-owned field (price/amount/total, payment source, plan/tier, "
                               "quantity, currency, coupon, role/status flag) in the request body")
-        return await self._validate_state(exchange, fields, kind, found[0])
+        return await self._validate_state(exchange, fields, kind, found[0], finding.finding_id or "")
 
     async def _validate_value(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         """The price/amount path: a sentinel amount reflected on a summary read.
         A driver over _value_case, _value_write, _value_reads and _value_verdict."""
-        case = self._value_case(exchange)
+        case, case_ref = self._value_case(exchange), finding.finding_id or ""
         if isinstance(case, ValidationResult):
             return case
+        short = write_shortfall(self.run_context, self.name, case_ref, case.method, 1, "the tampered write")
+        if short is not None:
+            return self._skip(*short)
         try:
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 await self._value_before(case, client)
                 rejected = await self._value_write(case, client)
@@ -700,7 +706,7 @@ class ClientTrustValidator(Validator):
     # -- server-owned fields beyond a price ------------------------------------------
 
     async def _validate_state(self, exchange: HttpExchange, fields: dict, kind: str,
-                              cand: _Field) -> ValidationResult:
+                              cand: _Field, case_ref: str = "") -> ValidationResult:
         """Control, then tamper `cand` with each adversarial value; confirm only on
         an accepted tamper whose effect an independent read or a reissued token shows.
         A driver over _state_write, _state_tampers and _state_verdict."""
@@ -714,9 +720,16 @@ class ClientTrustValidator(Validator):
             on_item=method in ("PUT", "PATCH") or _ends_with_id(url),
             session=_claims_in(v for k, v in headers.items() if k.lower() in ("authorization", "cookie")),
             ckey=next((k for k in fields if _CSRF_KEYS.search(str(k))), None),
-            ctl=_Obs("control", cand.original))
+            ctl=_Obs("control", cand.original), case_ref=case_ref)
+        # The control and every tamper; then the write-back, or the removal of what each created.
+        writes = 1 + len(cand.tampers)
+        need = writes + 1 if run.on_item else 2 * writes
+        short = write_shortfall(self.run_context, self.name, case_ref, method, need,
+                                f"the control, {len(cand.tampers)} tampered write(s) and their undoing")
+        if short is not None:
+            return self._skip(*short)
         try:
-            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, case_ref=case_ref, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 await self._state_write(run, client, dict(fields), run.ctl)
                 # A usable baseline: a payment control the server refuses (the legitimate
@@ -769,7 +782,7 @@ class ClientTrustValidator(Validator):
 
     async def _state_remove(self, run: "_StateRun", client, target) -> bool:
         try:
-            rd = await self._send(client, "DELETE", target, run.read_headers, None)
+            rd = await self._send(client, "DELETE", target, run.read_headers, None, f"{self.name}_remove:{target}")
         except httpx.HTTPError as e:
             run.errors.append(f"DELETE {target}: {e.__class__.__name__}")
             return False
@@ -779,7 +792,7 @@ class ClientTrustValidator(Validator):
         return _gone(check)
 
     async def _state_write(self, run: "_StateRun", client, body_fields: dict, obs: _Obs,
-                           enc_kind: str | None = None):
+                           enc_kind: str | None = None, restore_ref: str = ""):
         """One write of `body_fields`, recorded on `obs`: its answer, the object it
         created or updated and that object's read-back; a created object is removed.
         `enc_kind` sends it in another body encoding than the captured one."""
@@ -790,7 +803,7 @@ class ClientTrustValidator(Validator):
         try:
             enc = body_encoding.encode(body_fields, enc_kind or run.kind)
             resp = await self._send(client, method, url, run.headers if enc_kind is None else
-                                    body_encoding.with_content_type(run.headers, enc), enc.body)
+                                    body_encoding.with_content_type(run.headers, enc), enc.body, restore_ref)
         except httpx.HTTPError as e:
             obs.error = f"{method} {url}: {e.__class__.__name__}"
             run.errors.append(obs.error)
@@ -818,7 +831,7 @@ class ClientTrustValidator(Validator):
         if obs.created:
             obs.removed = await self._state_remove(run, client, obs.item)
             if not obs.removed:
-                run.leftovers.append(obs.item)
+                run.leftovers.append(Keeper().url(obs.item))
 
     async def _state_snapshot(self, run: "_StateRun", client):
         _, obj = await self._state_read(run, client, run.url)
@@ -829,7 +842,7 @@ class ClientTrustValidator(Validator):
         shows the original value again, None when nothing could read it."""
         cand = run.cand
         obs = _Obs("restore", cand.original)
-        await self._state_write(run, client, dict(run.fields), obs)
+        await self._state_write(run, client, dict(run.fields), obs, restore_ref=f"{self.name}_restore:{run.url}")
         _, obj = await self._state_read(run, client, run.url)
         if obj is None:
             return None

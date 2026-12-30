@@ -137,7 +137,8 @@ def _observation_evidence(exchange) -> tuple[bytes, bool]:
     clean = security.sanitized_exchange(exchange)
     doc = {"url": clean.url, "method": clean.method,
            "request_headers": clean.request_headers, "request_body": clean.request_body,
-           "response_status": clean.response_status, "response_headers": clean.response_headers,
+           "response_status": clean.response_status,
+           "response_headers": security.stored_headers(clean.response_headers),
            "response_body": clean.response_body, "capture": store_rows._supplied_capture_fields(exchange)}
 
     def encoded() -> bytes:

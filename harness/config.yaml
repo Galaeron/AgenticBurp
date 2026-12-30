@@ -1216,6 +1216,10 @@ validators:
   # non-GET replay also needs allow_mutating_replay. A callback is repeated against the same address
   # where nothing can run before it confirms: 16 more requests for a GET, 6 more writes otherwise
   # (xxe and the pickle beacon too), which count against mutating_ceiling_by_check; refused, the result stays open.
+  # Every write counts against the ceiling of its finding: 1, or what the check needs as shipped (docs/WRITE_CHECKS.md
+  # lists each number; an entry here replaces it, also a lower one). On a POST two checks need an entry of your own,
+  # mutating_ceiling_by_check: {xxe: 8, deserialization_oob: 8}: without it the callback part of xxe is not tested and
+  # deserialization_oob sends nothing. A check set to send more than config.yaml ships (burst_size, samples) needs one too.
   command_injection:
     enabled: true
     timeout: 10.0
@@ -1331,9 +1335,13 @@ validators:
   # captured parameters; only the collaborator recording that token confirms, and
   # an inert held control must draw none. Runs only under active_enabled; needs a
   # collaborator the target can reach (its UDP recorder shares the collaborator's host).
+  # A recorded lookup is repeated in a secret random order against the same address where nothing
+  # can be looked up: 16 more GETs, or 6 more writes. A request that writes needs
+  # allow_mutating_replay and mutating_ceiling_by_check: {jndi_injection: 8} (9 with both modes) for
+  # one input, one more (two with both modes) for each further input; with less nothing is sent.
   jndi_injection:
     # OFF by default (2026-11-30): once active_enabled is on, every coverage drive would add
-    # up to 8 probes plus 8 controls and one callback wait (timeout) per endpoint, mostly
+    # up to 8 probes plus 8 controls (on a write no controls: see above) and one callback wait (timeout) per endpoint, mostly
     # wasted on non-Java targets. Turn on in config.local.yaml for Java targets.
     enabled: false
     timeout: 10.0
@@ -1676,6 +1684,34 @@ validators:
     max_pages: 40
     page_timeout: 15.0
     wait_ms: 800
+  # What a page keeps in the browser, and whether its script policy holds, shown in a real browser whose
+  # only way out is a port of the harness: its cache, its stores and its service workers work, and every request
+  # they make still passes scope, gate and budget. Needs active_enabled and a local browser (not one over CDP).
+  # Each part has a switch of its own, and `enabled` has to be on as well:
+  # stored_credentials (WSTG-CLNT-12, CWE-922): a credential in localStorage, IndexedDB or Cache Storage that is still
+  #   there after the browser was closed and, sent alone, reads the account. 1 page load, at most 35 reads.
+  # logout (AV-CLNT-LOGOUT-01, CWE-613): such a credential is left, and good, after the page's own logout. 2 logins and
+  #   2 logouts at most.
+  # cached_pages (WSTG-ATHN-06, CWE-525): after the logout the browser shows the account's page without asking the
+  #   target. 9 logins and 9 logouts for a proof, 1 and 1 where nothing is found.
+  #   Both sign in with the login an identity of the run declares (role.login) and end only that session: they also
+  #   need allow_mutating_replay and mutating_ceiling_by_check: {browser_storage: 18} (4 for logout alone).
+  # script_policy (AV-CLNT-CSP-01, CWE-693): the driver puts a marker into the page inside the browser, in the forms the
+  #   policy leaves open. Confirmed only where a parameter really comes back as markup, else an observation.
+  # service_worker (AV-CLNT-SW-01, CWE-829): an address that puts a script of ours into the site's service worker, in a
+  #   browser context that is thrown away. Nothing is stored on the server.
+  # A proof takes 16 page loads after at most 12 to look. max_pages: the loads of a run (at most 100), counted apart
+  # from the other browser checks. page_timeout: 15 s is also the most it accepts. wait_ms: how long a page may work.
+  browser_storage:
+    enabled: false
+    stored_credentials: false
+    logout: false
+    cached_pages: false
+    script_policy: false
+    service_worker: false
+    max_pages: 60
+    page_timeout: 15.0
+    wait_ms: 800
   # A JSON value of the wrong type (AV-TYPE-01, CWE-1287): one JSON field of a read at a time as
   # an array, an object, true, 0, or a number as a string. Confirms only when the odd type gets what
   # the right one is refused: a record authz.owners or the ownership ledger gives to somebody else, or
@@ -1715,6 +1751,91 @@ validators:
     # leads. On top come only the revocations of the tokens the check was issued: 2 a token at most.
     max_writes: 60
     proof_repeats: 3
+  # Whose session, whose name, which identifier. Each check has its switch; all are off. All but
+  # cookie_prefixes write, with accounts and objects of the run only: they also need active_enabled,
+  # allow_mutating_replay and an entry in mutating_ceiling_by_check (the least is in brackets). See
+  # docs/WRITE_CHECKS.md.
+  session_identity:
+    puzzling: false                # a first step that signs in (session_puzzling: 15), WSTG-SESS-08
+    parallel_sessions: false       # two sessions at once (parallel_sessions: 2), WSTG-SESS-11; a finding only with
+                                   # engagement_terms.one_session_per_account: true
+    computable_ids: false          # ids that can be computed (computable_ids: 6), CWE-340
+    lookalike_names: false         # a second account that looks the same (lookalike_name: 7), WSTG-IDNT-05
+    cookie_prefixes: false         # __Host- and __Secure- cookies that break their rules; reads captures only
+    captcha: false                 # a captcha that is not checked (captcha_bypass: 19); nothing is solved
+    passkeys: false                # a passkey login that is not checked (passkey: 19)
+    max_requests: 60               # writes and first reads of one check; closing reads are not counted
+    max_candidates: 50             # computed ids that are read; 50 is also the most
+  # Default and guessable passwords (WSTG-ATHN-02, CWE-1392, CWE-521), only for the accounts in
+  # engagement_terms.password_accounts. At most 5 tries for an account, counted before each send in
+  # harness/password_tries.db for good: no setting, restart or new list raises that. The first sign of a lockout ends the account. Off by
+  # default. Needs active_enabled, allow_mutating_replay and mutating_ceiling_by_check: {password_checks: 9}
+  # (9 at least, for one account). See docs/WRITE_CHECKS.md.
+  password_checks:
+    enabled: false
+    max_tries_per_account: 5       # may be lower; below 4 nothing can be shown, so nothing is sent
+    max_tries_per_login: 10        # all accounts of one login page together, for good
+    pause_seconds: 5.0             # between two tries
+    password_file: ""              # the operator's own file: one password a line, or "account<TAB>password"
+    company: ""                    # two passwords are built from it, after the defaults and the file
+  # The whole password-reset flow with accounts of the run (AV-RESET-*, validators/reset_flow_validator.py):
+  # our host in the mailed link, a token used twice, a token with another account's name, no token at all, a
+  # token that outlives a password change (CWE-640, CWE-639). A mail that arrived or a login that works proves
+  # it, never a status. Off by default. Needs mail_sink, the captured requests of the flow, an identity with a
+  # declared login and address, active_enabled, allow_mutating_replay and mutating_ceiling_by_check:
+  # {reset_flow: 20} (20 at least). The password is changed and put back. See docs/WRITE_CHECKS.md.
+  reset_flow:
+    enabled: false
+    max_requests: 60               # in one class, reads included; what is put back is not held by it
+    max_wait_seconds: 0            # wait this long at most for a token to expire; 0: not tested
+  # A line break in a field of a form that sends a mail (AV-MAIL-HEADER-01, CWE-93): one harmless header with a random
+  # name, or a second declared address as Bcc. The run's own mailbox proves it (mail_sink). Only a captured form whose
+  # recipients are all in mail_sink.addresses. Off by default. Needs active_enabled, allow_mutating_replay and
+  # mutating_ceiling_by_check: {mail_header: 9} (9 for one field, 20 for all); 9 to 20 mails of mail_sink.max_mails.
+  mail_header:
+    enabled: false
+    own_forms: []                  # paths of forms that name no recipient and mail a declared address only, e.g. ["/contact"]
+  # A value of a webmail that ends in a command to its mail server (WSTG-INJT-10, CWE-77): NOOP, CAPABILITY and the STATUS
+  # of a mailbox with a random name. Only on a captured webmail read, IMAP only. Off by default. At most
+  # max_requests_per_input an input and 17 more before a confirmation; a POST search needs allow_mutating_replay and
+  # mutating_ceiling_by_check: {mail_command: 19}.
+  mail_command:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 12
+    max_inputs: 20
+  # A stored value that an export hands to a spreadsheet as a formula (WSTG-INJT-21, CWE-1236): a harmless sum in objects
+  # the run makes and deletes. Needs a captured export (CSV, XLSX), a captured request that makes such an object and a
+  # DELETE route for it (captured, or in write_integrity.restore_routes). Off by default. Needs active_enabled,
+  # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
+  export_formula:
+    enabled: false
+  # A value used as a format string (WSTG-INJT-13, CWE-134): directives that only read, with a width of 21 to 60
+  # characters. Off by default. The same limits as mail_command; a write needs mutating_ceiling_by_check: {format_string: 19}.
+  format_string:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 12
+    max_inputs: 20
+
+# A mailbox of the run's own (harness/mail_sink.py), for the checks whose proof is a mail that arrived. Off
+# by default: no port is opened. Set exactly one of listen, folder and catcher. Only the addresses declared
+# here exist: mail for any other is refused, nothing is relayed or sent. Mail content stays in memory.
+mail_sink:
+  enabled: false
+  listen: ""                       # "127.0.0.1:2525": an SMTP receiver; the target must deliver to it
+  folder: ""                       # a folder of .eml files that something else fills
+  catcher: ""                      # "http://127.0.0.1:8025": the HTTP interface of a local Mailpit
+  addresses: {}                    # run identity -> address, e.g. {alice: "alice@test.example"}
+  max_message_bytes: 1000000
+  max_messages: 200                # kept in one run
+  max_connections: 8
+  connection_seconds: 30.0
+  # Requests that make the target send a mail: at most max_mails in one run, all checks together, and one
+  # every seconds_between_mails. wait_seconds: how long a mail may take to arrive.
+  max_mails: 12
+  seconds_between_mails: 3.0
+  wait_seconds: 15.0
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

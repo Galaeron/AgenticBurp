@@ -58,6 +58,7 @@ harness.public_backend_settings
 harness.token_text
 harness.objective_profiles
 harness.openapi_ingest
+harness.one_time_values
 harness.private_sends
 harness.ownership_declarations
 harness.origin_quiet
@@ -156,6 +157,8 @@ harness.browser_driver*
 harness.egress_proxy
 harness.ffuf_runner
 harness.resource_governor
+harness.listed_accounts
+harness.password_tries
 harness.run_changes
 harness.run_context*
 harness.run_queue
@@ -226,6 +229,7 @@ harness.github_advisories
 harness.header_noise_gate
 harness.iterative_*
 harness.kev_check
+harness.mail_sink
 harness.leg_self_test
 harness.negative_controls
 harness.oracle_framework

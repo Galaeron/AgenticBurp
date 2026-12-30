@@ -30,6 +30,8 @@ from math import comb
 from typing import Any
 from urllib.parse import unquote
 
+from harness import private_sends
+
 __all__ = ["Answer", "CHANCE", "Fact", "Reference", "TESTS", "any_name_marks", "describe", "pick",
            "prove", "shuffled"]
 
@@ -181,6 +183,8 @@ async def prove(fact: Fact, *, test: Callable[[], Awaitable[Answer]],
 def describe(fact: Fact) -> str:
     """The fact in words. Target text is cut and shown in printable ASCII only."""
     kind, value = fact
+    if kind == "location":
+        value = private_sends.Keeper().url(value)
     shown = "".join(c if " " <= c <= "~" else "." for c in _SENT.sub("(sent)", value))[:80]
     return {"echo": "its value came back in the answer", "status": f"the status became {shown}",
             "location": f"it redirected to {shown or 'nowhere'}", "type": f"the content type became {shown}",

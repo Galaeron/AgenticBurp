@@ -353,8 +353,23 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Execution proofs make the target call our listener.
     "validators.ssti.execution_proof",
     "validators.deserialization.execution_proof",
+    # A reset flow changes a password; the mailbox opens a port or asks a mail catcher.
+    "validators.reset_flow.enabled",
+    "mail_sink.enabled",
+    # P14: mails and objects are writes, the other two ask with values of their own.
+    "validators.mail_header.enabled", "validators.mail_command.enabled",
+    "validators.export_formula.enabled", "validators.format_string.enabled",
     # Finished OAuth flows sign in and redeem codes.
     "validators.oauth.complete_flows",
+    # They log in, register and make objects with the run's accounts.
+    "validators.session_identity.puzzling",
+    "validators.session_identity.parallel_sessions",
+    "validators.session_identity.computable_ids",
+    "validators.session_identity.lookalike_names",
+    "validators.session_identity.captcha",
+    "validators.session_identity.passkeys",
+    # It tries passwords for the accounts the engagement terms list.
+    "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
     # JS API harvest fetches lazy chunks and probes the API paths the bundles name.

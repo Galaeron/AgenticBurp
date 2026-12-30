@@ -103,7 +103,7 @@ class MfaStepUpRedirectTests(_CallerBase, _RunCase, unittest.TestCase):
 
     def test_redirect_to_the_login_page_still_confirms(self):
         self._assert_confirmed(self._run((302, {"Location": "/login?next=/my-account"}, "")),
-                               "HTTP 302 redirect to the login page /login?next=/my-account")
+                               "HTTP 302 redirect to the login page /login?next=[withheld]")
 
     def test_login_page_still_confirms(self):
         page = ("<html><title>Sign in</title><form action='/login' method='POST'>"

@@ -37,10 +37,12 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from harness import global_throttle, guardrails
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
 from . import effects as fx
 from .injection_targets import replay_headers
+from .send_failures import case_of, write_shortfall
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +82,7 @@ def _created(url: str, status, headers, body: str) -> dict | None:
     if not item and body_id:
         item = _item_url(url, body_id)
     if status == 201 or location:
-        why = f"HTTP {status}" + (f", Location: {location[:200]}" if location else "")
+        why = f"HTTP {status}" + (f", Location: {Keeper().url(location)[:200]}" if location else "")
         return {"strong": True, "item": item, "id": oid, "why": why}
     if body_id:
         return {"strong": False, "item": item, "id": body_id,
@@ -109,6 +111,7 @@ class _VerbRun:
     creates: list[dict] = field(default_factory=list)
     planned: int = 0
     stopped: bool = False
+    unpaid: bool = False    # the finding's write ceiling does not pay for the writes: none is sent
 
 
 class VerbTamperValidator(Validator):
@@ -135,14 +138,14 @@ class VerbTamperValidator(Validator):
         self.route_inventory = route_inventory
 
     async def _request(self, method: str, url: str, headers: dict, *, cleanup: bool = False,
-                       restore_ref: str = ""):
+                       restore_ref: str = "", case_ref: str = ""):
         # Only through the run (Validator's no-run guard).
         from harness.run_context import TypedRequest
         from .transport import bind_session
         session_ref, request_headers = bind_session(self.run_context, headers)
         return await self.run_context.executor().execute(
             TypedRequest(method, url, headers=request_headers, restore_ref=restore_ref),
-            capability=self.name, session_ref=session_ref,
+            capability=self.name, session_ref=session_ref, case_ref=case_ref,
             **({"allow_cancelled_cleanup": True} if cleanup else {}))
 
     def _response_parts(self, response):
@@ -198,7 +201,8 @@ class VerbTamperValidator(Validator):
         ref = f"{getattr(finding, 'finding_id', '') or self.name}:verb_tamper_restore"
         undo = check = None
         try:
-            undo = await self._request("DELETE", item, headers, cleanup=True, restore_ref=ref)
+            undo = await self._request("DELETE", item, headers, cleanup=True, restore_ref=ref,
+                                       case_ref=case_of(finding))
             check = await self._request("GET", item, headers, cleanup=True)
         except Exception as e:  # boundary: undo error recorded on the made entry
             made["undo_error"] = f"{e.__class__.__name__}: {e}"[:200]
@@ -293,7 +297,7 @@ class VerbTamperValidator(Validator):
         observation = await self._verb_step_safe_methods(run)
         if observation is None:
             observation = await self._verb_step_overrides(run)
-        if observation is None and self.try_mutating_methods:
+        if observation is None and self.try_mutating_methods and not run.unpaid:
             observation = await self._verb_step_mutating_methods(run)
         if observation is not None:
             return observation
@@ -306,7 +310,7 @@ class VerbTamperValidator(Validator):
             run.refused.append(f"{label}: not sent after the run stopped")
             return None, "", None
         try:
-            resp = await self._request(method, run.url, h)
+            resp = await self._request(method, run.url, h, case_ref=case_of(run.finding))
         except SafetyGateBlocked as e:
             run.refused.append(f"{label}: refused ({e.decision.reason})")
             run.held.extend(filter(None, [guardrails.from_authorization(e.decision)]))
@@ -372,11 +376,29 @@ class VerbTamperValidator(Validator):
             return ()
         return _OVERRIDE_HEADERS
 
+    def _verb_unpaid(self, run: _VerbRun, override_headers: tuple[str, ...], undoable: bool) -> bool:
+        """Whether the finding's write ceiling is short of every write of this check, the delete
+        of what an override may create included; each is then withheld."""
+        methods = [m for m in _MUTATING_METHODS if m != run.orig_method] if self.try_mutating_methods else []
+        writes = [f"POST + {h}" for h in override_headers] + methods
+        need = len(writes) + (len(override_headers) if undoable else 0)
+        short = write_shortfall(self.run_context, self.name, case_of(run.finding), "POST", need,
+                                "the check's writes", "no write was sent") if writes else None
+        if short is None:
+            return False
+        run.unpaid = True
+        run.planned += len(writes)
+        run.withheld.extend(f"{w}: {short[0]}" for w in writes)
+        run.held.append(short[1])
+        return True
+
     async def _verb_step_overrides(self, run: _VerbRun) -> ValidationResult | None:
         """POST with each method-override header; an observation or a restore failure ends the check."""
         from .write_integrity_validator import _item_url
         override_headers = self._verb_override_headers(run)
         undoable = bool(override_headers) and self._delete_route_known(_item_url(run.url, "1"))
+        if self._verb_unpaid(run, override_headers, undoable):
+            return None
         for idx, override_header in enumerate(override_headers):
             remaining = self.run_context.budget.remaining if undoable else None
             if remaining is not None and remaining < 3:

@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, parse_qsl
 
 from harness.intermediary_block import intermediary_block
 from harness.models import HttpExchange
+from harness.private_sends import Keeper
 from .readiness import Ready, Refusal
 
 
@@ -82,7 +83,7 @@ def _anonymous_denial(status: int, body: str, location: str) -> str:
     if 300 <= status < 400:
         path = urlsplit(location or "").path
         if any(_LOGIN_SEGMENT.match(seg) for seg in path.split("/") if seg):
-            return f"HTTP {status} redirect to the login page {location}"
+            return f"HTTP {status} redirect to the login page {Keeper().url(location)}"
         return ""
     if 200 <= status < 300 and _LOGIN_PAGE.search(body or ""):
         return f"HTTP {status} login page"

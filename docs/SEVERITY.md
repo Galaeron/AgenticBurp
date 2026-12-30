@@ -80,6 +80,7 @@ its own variant account, and the run identity the proof names is the victim.
 - `xss`, `dom_xss`, `csrf`, `open_redirect`, `web_messaging`, `client_request_path`;
 - `client_template_injection`, `client_prototype_pollution`, `dom_clobbering`, `html_injection`;
 - `framed_action`, `script_inclusion`, `cross_site_leak`;
+- `stored_credential`, `credential_kept_after_logout`, `cached_account_page`, `script_policy_gap`, `service_worker_script`;
 - `csp` (clickjacking), `cors`, `websocket`;
 - `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
 
@@ -117,12 +118,14 @@ The profile defaults, and the score of the "if confirmed" vector:
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| cached_account_page | H | N | R | U | L/N/N | L/N/N | 3.1 low |
 | client_prototype_pollution | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | client_request_path | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | client_template_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | code_eval | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
+| credential_kept_after_logout | H | N | R | U | L/L/N | L/L/N | 4.2 medium |
 | cross_site_leak | L | N | R | U | L/N/N | L/N/N | 4.3 medium (the leg caps it: info, or low for an object) |
 | crypto | H | N | N | U | L/N/N | L/N/N | 3.7 low |
 | csp | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
@@ -131,6 +134,8 @@ The profile defaults, and the score of the "if confirmed" vector:
 | dom_clobbering | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
+| format_string | L | N | N | U | L/L/N | L/N/N | 6.5 medium |
+| formula_injection | H | L | R | U | L/L/N | N/L/N | 3.7 low |
 | framed_action | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | header_identity_trust | L | L | N | U | H/H/N | L/N/N | 8.1 high |
@@ -143,6 +148,8 @@ The profile defaults, and the score of the "if confirmed" vector:
 | jwt | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | ldap_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | lost_update | H | L | N | U | N/L/N | N/L/N | 3.1 low |
+| mail_command_injection | L | L | N | U | L/L/N | L/N/N | 5.4 medium |
+| mail_header_injection | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | metrics_exposure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | missing_headers | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | nosql | L | N | N | U | H/L/N | L/N/N | 8.2 high |
@@ -163,9 +170,16 @@ The profile defaults, and the score of the "if confirmed" vector:
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
 | refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
+| reset_account_swap | L | L | N | U | H/H/N | L/L/N | 8.1 high |
+| reset_link_poisoning | L | N | R | U | H/H/N | L/L/N | 8.1 high |
 | reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
+| reset_token_outlives_change | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| reset_token_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| reset_without_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | saml_signature_bypass | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | script_inclusion | L | N | R | U | L/N/N | L/N/N | 4.3 medium |
+| script_policy_gap | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
+| service_worker_script | L | N | R | U | L/L/N | L/L/N | 5.4 medium (the leg caps it: low where a script has to run on the page first) |
 | session_after_password_change | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | session_expiry | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | session_fixation | L | N | R | U | H/H/N | L/L/N | 8.1 high |
@@ -173,6 +187,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | sqli | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | ssrf | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | ssti | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
+| stored_credential | H | N | R | U | L/L/N | L/L/N | 4.2 medium |
 | subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
 | type_confusion | L | L | N | U | H/L/N | L/N/N | 7.1 high |

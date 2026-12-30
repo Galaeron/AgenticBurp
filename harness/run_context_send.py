@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, masked_values, origin_quiet,
+from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
                      private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
@@ -122,7 +122,12 @@ class SendCall:
                                          finding_ref=self.finding_ref))
 
 
-def host_name_refusal(ctx, request, session_ref) -> str:
+# Checks that ask with a host name of their own that exists nowhere (RFC 2606, `.invalid`): the reset flow
+# reads whether the mailed link takes it. The request still goes to the URL's address, without credentials.
+_OWN_HOST_CAPABILITIES = frozenset({"reset_flow"})
+
+
+def host_name_refusal(ctx, request, session_ref, capability: str = "") -> str:
     """Why `request.host_name` is not sent as the Host header, or "". The name must be in
     scope itself and pass the target policy, as its own URL would. A random name used for
     comparison names no site: it needs a name in scope within the same domain instead."""
@@ -131,6 +136,8 @@ def host_name_refusal(ctx, request, session_ref) -> str:
         return "not a plain host name"
     if session_ref:
         return "another host name is asked for without credentials only"
+    if request.random_name and name.endswith(".invalid") and capability in _OWN_HOST_CAPABILITIES:
+        return ""
     url = replace(base, host=name).origin + "/"
     if ctx.scope.in_scope(url):
         return ctx.target_policy.denial_reason(url)
@@ -180,7 +187,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     answer_note=getattr(request, "answer_note", None))
     url = request.url
     if call.host_name:
-        why = host_name_refusal(ctx, request, session_ref)
+        why = host_name_refusal(ctx, request, session_ref, capability)
         if why:
             return call.refuse(transport, "out_of_scope", url, "out_of_scope", why,
                                guardrail=_guardrails.make("scope", reason=why))
@@ -208,7 +215,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
         method = (request.method or "GET").upper()
         try:
             from harness import evidence_ledger
-            url = private_sends.shown_url(url)
+            url = security.redact_secrets_in_url(private_sends.shown_url(url))
             evidence_ledger.emit(
                 evidence_ledger.EventType.PLANNED_ACTION, call.finding_ref,
                 f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
@@ -305,6 +312,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         ctx.withheld_refusals.append(filled.reason)
         return call.refuse(transport, "blocked", url, "withheld_value", f"not sent: {filled.reason}")
     url, headers, body = filled.url, filled.headers, filled.body
+    if listed := listed_accounts.refusal(ctx, capability, url, body):
+        return call.refuse(transport, "blocked", url, "listed_account", listed, guardrail=_guardrails.make("policy_other", reason=listed))
     # 1c. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.
@@ -321,7 +330,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     #    mutating method is gated exactly as the validators' sends are.
     decision = ctx.gate.authorize(validator_name=capability, method=method, url=url,
                                   body=body if isinstance(body, str) else None,
-                                  finding_id=call.mutation_key or None)
+                                  finding_id=call.mutation_key or None,
+                                  **({"undo": True} if call.cleanup else {}))
     if not decision.allowed:
         return call.refuse(transport, "blocked", url, "blocked", decision.reason,
                            guardrail=_guardrails.from_authorization(decision))

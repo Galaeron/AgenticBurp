@@ -53,12 +53,14 @@ from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 from .factory import build_validator as _build_validator
 from . import effects as fx
 from .base import Validator, ValidationResult
+from .send_failures import write_shortfall
 from .api_security_exposure import (
     _claim_hits, _claim_identity_keys, _credential_jwts, _exposure_hits, _SECRET_FIELDS, _SELF_SECRETS,
     exposure_evidence,
 )
 from harness import guardrails
 from harness.intermediary_block import throttled
+from harness.private_sends import Keeper
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 
 if TYPE_CHECKING:
@@ -728,10 +730,15 @@ class ApiSecurityValidator(Validator):
                    if k.lower() not in ("content-length", "host")}
         headers["User-Agent"] = self.user_agent
         headers.setdefault("Content-Type", "application/json")
+        case_ref = (getattr(finding, "finding_id", "") or "") if finding is not None else ""
+        short = write_shortfall(self.run_context, self.get_name(), case_ref, exchange.method or "POST", 1,
+                                "the mass-assignment write")
+        if short is not None:
+            return _incomplete("Mass Assignment Probe", "blocked", short[0], short[1])
         ma = _MassAssignment(exchange, exchange.url, headers, body)
         try:
             async with GatedAsyncClient(
-                self.run_context.gate, self.get_name(), run_context=self.run_context,
+                self.run_context.gate, self.get_name(), run_context=self.run_context, case_ref=case_ref,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 await self._ma_write(client, ma)
@@ -784,7 +791,7 @@ class ApiSecurityValidator(Validator):
         except Exception:  # boundary: non-JSON write response: no field comparison
             resp_json = None
 
-        url, before, after_note, loc_url = ma.url, ma.before, ma.after_note, ma.loc_url
+        url, before, after_note, loc_url = ma.url, ma.before, ma.after_note, Keeper().url(ma.loc_url)
         field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(ma.submitted)
         status = ma.response.status_code
         stored = ma.after is not None and _holds(_probe_values(ma.after), ma.submitted)

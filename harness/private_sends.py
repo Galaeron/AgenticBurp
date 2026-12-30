@@ -19,6 +19,8 @@ import re
 from collections.abc import Iterator
 from urllib.parse import quote, quote_plus, unquote_plus, urlsplit, urlunsplit
 
+from harness import one_time_values
+
 HIDDEN = "[withheld]"
 # Parameters of an OAuth message that say what was asked, not who may have it.
 SHOWN = frozenset({
@@ -29,6 +31,8 @@ _URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s\"'<>\\]+", re.I)
 _PATH_QUERY = re.compile(r"(?<![\w/:.\]])(/[^\s\"'<>\\?]*)\?([^\s\"'<>\\]+)")
 _COOKIE = re.compile(r"((?:set-)?cookie[\"']?\s*[,:]\s*(?:b?[\"'])?)([^\"'\r\n]+)", re.I)
 _ADDRESS_HEADERS = frozenset({"location", "referer", "content-location", "refresh", "link"})
+# A parameter inside a path: "/login;jsessionid=...".
+_PATH_PARAMETER = re.compile(r"(;[^;=/]+)=([^;/]+)")
 _SHORTEST = 6       # a shorter value would be cut out of ordinary words
 
 
@@ -71,7 +75,8 @@ class Keeper:
         netloc = parts.netloc
         if "@" in netloc:
             netloc = HIDDEN + "@" + netloc.rsplit("@", 1)[1]
-        return urlunsplit((parts.scheme, netloc, self._cut(parts.path),
+        return urlunsplit((parts.scheme, netloc, self._cut(
+            one_time_values.without_path_ticket(_PATH_PARAMETER.sub(rf"\1={HIDDEN}", parts.path), HIDDEN)),
                            self._pairs(parts.query), self._pairs(parts.fragment)))
 
     def text(self, text: str) -> str:
@@ -136,4 +141,11 @@ def shown_body(body: str | None) -> str | None:
     return body if keeper is None or not body else keeper.body(body)
 
 
-__all__ = ["HIDDEN", "SHOWN", "AddressKeeper", "Keeper", "hiding", "shown_body", "shown_headers", "shown_text", "shown_url"]
+def without_values(body: str | None) -> str | None:
+    """An answer's body with the values the check named cut out; the rest of it stays."""
+    keeper = _active.get()
+    return body if keeper is None or not body else keeper._cut(body)
+
+
+__all__ = ["HIDDEN", "SHOWN", "AddressKeeper", "Keeper", "hiding", "shown_body", "shown_headers", "shown_text", "shown_url",
+           "without_values"]

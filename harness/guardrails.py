@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-__all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text",
+__all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text", "writes_open",
            "from_readiness", "from_authorization", "from_outcome",
            "burst_clamped", "Groups", "group_rows", "preflight", "render_lines",
            "MUTATING_LEGS", "PARTIAL_WRITE_LEGS", "CEILING_LEGS", "BURST_LEGS", "OWNER_FLAGS",
@@ -52,6 +52,8 @@ CODES: dict[str, tuple[str, bool, str]] = {
                         "lets this check make the writes it needs on one finding"),
     "ceiling_reached": ("validators.mutating_ceiling_by_check.{check}", True,
                         "lets this check make more writes on one finding (spent during the run)"),
+    # The writes of all checks on one finding together (safety_gate's hard maximum).
+    "finding_limit": ("", False, "20 writes for one finding, by all checks together, is the most the gate allows"),
     "callbacks_disabled": ("validators.oob_callbacks_enabled", True,
                            "opens a callback listener and sends probes that make the target "
                            "call it (blind detection)"),
@@ -75,12 +77,15 @@ CODES: dict[str, tuple[str, bool, str]] = {
 MUTATING_LEGS = frozenset({
     "write_integrity", "client_trust", "business_flow", "prototype_pollution", "optimistic_lock",
     "uniqueness_race", "identity_drift", "one_time_credential", "saml_signature",
-    "password_change_session", "prompt_canary", "oauth_flow"})
+    "password_change_session", "prompt_canary", "oauth_flow", "reset_flow",
+    "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
+    "password_checks",
+    "mail_header", "export_formula"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
-    "auth_sequence", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
+    "auth_sequence", "mail_command", "format_string", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
     "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob",
-    "type_confusion", "repeated_parameters"})
+    "jndi_injection", "type_confusion", "repeated_parameters"})
 # leg -> (writes needed per finding, an explicit mutating_ceiling_by_check entry required).
 # Kept equal to the legs' own constants by test_guardrails.
 CEILING_LEGS: dict[str, tuple[int, bool]] = {
@@ -88,7 +93,10 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "optimistic_lock": (3, True), "identity_drift": (2, True),
     "prototype_pollution": (5, False), "saml_signature": (4, False),
     "password_change_session": (2, False), "prompt_canary": (3, False),
-    "oauth_flow": (16, True)}
+    "oauth_flow": (16, True), "reset_flow": (20, True), "session_puzzling": (15, True), "parallel_sessions": (2, True),
+    "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (19, True), "passkey": (19, True),
+    "password_checks": (9, True),
+    "mail_header": (9, True), "export_formula": (20, True)}
 # Legs that race a burst of copies (validators.max_burst_size >= 2).
 BURST_LEGS = frozenset({"race_condition", "toctou", "rate_limit", "uniqueness_race",
                         "one_time_credential"})
@@ -141,6 +149,21 @@ def make(code: str, *, check: str = "", setting: str | None = None, reason: str 
     return Guardrail(code=code, setting=setting, reason=reason, unlockable=unlockable and bool(setting),
                      consequence=default_consequence if consequence is None else consequence,
                      required=required)
+
+
+def finding_limit(gate, finding_id: str | None, check: str, need: int) -> Guardrail | None:
+    """The finding's shared limit as what holds `need` writes of `check`; None when its own ceiling does."""
+    try:
+        reason = gate.finding_limit(finding_id, check, need)
+    except Exception:  # boundary: an unreadable gate: the caller names the ceiling, as it did
+        return None
+    return make("finding_limit", reason=reason) if reason else None
+
+
+def writes_open(config, gate, check: str, least: int) -> bool:
+    """Whether the gate settings let `check` send the `least` writes that one case of it takes."""
+    return bool(config is not None and config.allow_mutating_replay and check in (config.mutating_ceiling_by_check or {})
+                and gate.mutating_headroom(None, check)[2] >= least)
 
 
 def unlock_text(g: Guardrail) -> str:

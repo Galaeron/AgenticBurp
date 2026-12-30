@@ -83,6 +83,7 @@ def _p(c, i, a, base, **kw) -> Profile:
 
 
 _OAUTH_AC = "class default: the attacker must get hold of a victim's authorization code"
+_RESET_AC = "class default: the attacker must get hold of a victim's reset token"
 _OAUTH_PR = f"{CLASS_DEFAULT}: the attacker needs no account of the application"
 _HHH = ("H", "H", "H")
 _LLN = ("L", "L", "N")
@@ -139,6 +140,12 @@ PROFILES: dict[str, Profile] = {
     "framed_action": _p("N", "L", "N", _NLN, ui="R"),
     "script_inclusion": _p("L", "N", "N", _LNN, ui="R"),
     "cross_site_leak": _p("L", "N", "N", _LNN, ui="R"),
+    # browser_storage: another hole (a script on the page) or the same machine comes first in each.
+    "stored_credential": _p("L", "L", "N", _LLN, ui="R", ac="H"),
+    "credential_kept_after_logout": _p("L", "L", "N", _LLN, ui="R", ac="H"),
+    "cached_account_page": _p("L", "N", "N", _LNN, ui="R", ac="H"),
+    "script_policy_gap": _p("N", "L", "N", _NLN, ui="R"),
+    "service_worker_script": _p("L", "L", "N", _LLN, ui="R"),
     "open_redirect": _p("L", "L", "N", _NLN, ui="R"),
     "cors": _p("H", "N", "N", _LNN, ui="R"),
     "websocket": _p("H", "L", "N", _LNN, ui="R"),
@@ -200,6 +207,16 @@ PROFILES: dict[str, Profile] = {
     "refresh_token_reuse": _p("L", "L", "N", _LLN, ac="H",
                               ac_basis="class default: the attacker must already hold a "
                                        "refresh token the victim has rotated"),
+    # validators.session_identity: proven on accounts and objects of the run.
+    "session_puzzling": _p("H", "H", "N", _LLN),
+    "parallel_sessions": _p("L", "N", "N", _LNN, pr="L"),
+    "computable_identifier": _p("L", "N", "N", _LNN, pr="L"),
+    "lookalike_account": _p("N", "L", "N", _NLN, ui="R"),
+    "captcha_bypass": _p("N", "L", "N", _NLN),
+    "passkey_bypass": _p("H", "H", "N", _LLN),
+    # validators.password_checks: signs in as a listed account, whose rights are not looked at.
+    "default_credentials": _p("H", "H", "N", _LLN),
+    "guessable_password": _p("H", "H", "N", _LLN),
     # oauth_flow: proven on the run's own account. A code sent elsewhere or linked needs the victim to
     # open a link (UI:R); the token address's flaws need a code the attacker got hold of (AC:H).
     "oauth_redirect_address": _p("H", "H", "N", _LNN, ui="R", pr_from_principal=False, pr_basis=_OAUTH_PR),
@@ -208,6 +225,20 @@ PROFILES: dict[str, Profile] = {
     "oauth_code_binding": _p("H", "H", "N", _LLN, ac="H", ac_basis=_OAUTH_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
     "oauth_account_link": _p("H", "H", "N", _LLN, ui="R", pr="L"),
     "oauth_scope_upgrade": _p("H", "L", "N", _LNN, pr="L"),
+    # reset_flow: proven on the run's own accounts. The poisoned link needs the victim to open it (UI:R); a used
+    # or old token has to be got hold of (AC:H); a token of one's own needs an account (PR:L).
+    "reset_link_poisoning": _p("H", "H", "N", _LLN, ui="R", pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "reset_token_reuse": _p("H", "H", "N", _LLN, ac="H", ac_basis=_RESET_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "reset_account_swap": _p("H", "H", "N", _LLN, pr="L"),
+    "reset_without_token": _p("H", "H", "N", _LLN, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    "reset_token_outlives_change": _p("H", "H", "N", _LLN, ac="H", ac_basis=_RESET_AC, pr_from_principal=False, pr_basis=_OAUTH_PR),
+    # P14. A formula needs somebody to open the file and to agree to its content (UI:R, AC:H).
+    "mail_header_injection": _p("L", "L", "N", _NLN,
+                                note="a header of our own proves the line break, not a mail to a stranger"),
+    "mail_command_injection": _p("L", "L", "N", _LNN, pr="L",
+                                 note="commands that read proved it; the others run with the session's own mailbox rights"),
+    "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
+    "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

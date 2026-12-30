@@ -74,7 +74,8 @@ import httpx
 from .routing import LabelRule
 from .base import IMPACT_CONCURRENT_CLEAN, Validator, ValidationResult
 from . import effects as fx
-from .send_failures import SendFailures, attach_guardrail, burst_guardrail, refusal_guardrail
+from .send_failures import (SendFailures, attach_guardrail, burst_guardrail, case_of, ceiling_guardrail,
+                            refusal_guardrail, within_ceiling, write_shortfall)
 from harness import guardrails, origin_quiet
 from harness.intermediary_block import throttled
 
@@ -189,6 +190,8 @@ class _EmailRace:
     account_url: str
     current_pairs: list[tuple[str, str]]
     seen_links: set[str] = field(default_factory=set)
+    rounds: int = 0
+    unpaid: dict | None = None      # the ceiling that left rounds out
     sent_pairs: int = 0
     pair_spreads: list[float | None] = field(default_factory=list)
     # last_byte / single_packet: each pair's burst record (mode, fallback, spread).
@@ -371,6 +374,11 @@ class RaceConditionValidator(Validator):
                 evidence="", raw_output="[]", guardrail=refusal_guardrail(gate_decision),
             )
         effective_burst_size = gate_decision.allowed_burst_size
+        case_ref = case_of(finding)
+        short = write_shortfall(self.run_context, self.name, case_ref, exchange.method, effective_burst_size,
+                                f"a burst of {effective_burst_size}")
+        if short is not None:
+            return self._unpaid(finding, short)
         clamped = guardrails.burst_clamped(gate_decision, self.burst_size)
         if clamped is not None:
             held.append(clamped)
@@ -383,7 +391,7 @@ class RaceConditionValidator(Validator):
             burst_copies = effective_burst_size - 1
             readback.control = True
 
-        failures = SendFailures()
+        failures = SendFailures(case_ref=case_ref)
         label = SendFailures.label(exchange.method, exchange.url)
         raw_responses, dispatch = await self._race_fire(exchange, headers, burst_copies, failures, label)
         burst = _RaceBurst(burst_copies, [r for r in raw_responses if r is not None], dispatch,
@@ -399,6 +407,12 @@ class RaceConditionValidator(Validator):
                 evidence=burst.dispatch_note, raw_output="[]",
             )
         return await self._race_verdict(finding, exchange, headers, readback, failures, burst)
+
+    def _unpaid(self, finding: Finding, short: tuple) -> ValidationResult:
+        """The finding's write ceiling does not pay for the check: nothing was sent."""
+        return ValidationResult(
+            validator=self.get_name(), status="skipped", finding_class=finding.vulnerability_class,
+            confidence=0.0, summary=short[0], evidence="", raw_output="[]", guardrail=short[1].to_dict())
 
     def _race_not_applicable(self, finding: Finding, exchange: HttpExchange) -> ValidationResult | None:
         """The skip for a GET or a session-issuing endpoint; None when the burst applies."""
@@ -446,7 +460,7 @@ class RaceConditionValidator(Validator):
             sends = [self._race_prepare_one(exchange, headers, failures, label, executor)
                      for _ in range(burst_copies)]
             fired = await self._release(sends, partial(self._race_answered, failures, label),
-                                        on_error=send_failed)
+                                        on_error=send_failed, case_ref=failures.case_ref)
         return fired
 
     def _race_prepare_one(self, exchange: HttpExchange, headers: dict, failures: SendFailures,
@@ -468,7 +482,7 @@ class RaceConditionValidator(Validator):
 
         async def send():
             return self._race_answered(failures, label, await executor.execute(
-                typed, capability=self.get_name(), session_ref=session_ref))
+                typed, capability=self.get_name(), session_ref=session_ref, case_ref=failures.case_ref))
         setattr(send, "prepared", (typed, session_ref))
         return send
 
@@ -698,7 +712,7 @@ class RaceConditionValidator(Validator):
             rc.control = control = await self.run_context.executor().execute(
                 TypedRequest(exchange.method, exchange.url, headers=bound,
                              body=exchange.request_body or None),
-                capability=self.get_name(), session_ref=session_ref)
+                capability=self.get_name(), session_ref=session_ref, case_ref=case_of(rc.finding))
         except Exception as e:  # boundary: returns the failure in the summary; not a negative
             return (f"the object recorded the effect {n} times ({change}), but the sequential "
                     f"repeat failed ({e.__class__.__name__})")
@@ -774,7 +788,7 @@ class RaceConditionValidator(Validator):
                         getattr(rc.final_result, "artifact_id", "") or "") if a)
         return result
 
-    async def _release(self, sends: list, answered, on_error=None) -> tuple[list, dict]:
+    async def _release(self, sends: list, answered, on_error=None, case_ref: str = "") -> tuple[list, dict]:
         """Release the prepared burst. `transport.burst_sync: gather` (the default):
         _fire_together, one execute() per copy. last_byte / single_packet: one
         synchronised TargetTransport.execute_burst of the copies' prepared requests
@@ -791,7 +805,7 @@ class RaceConditionValidator(Validator):
         try:
             outcomes = await self.run_context.executor().execute_burst(
                 [typed for _i, (typed, _ref) in live], capability=self.get_name(),
-                session_refs=[ref for _i, (_typed, ref) in live], sync=mode)
+                session_refs=[ref for _i, (_typed, ref) in live], sync=mode, case_ref=case_ref)
         except Exception as e:  # boundary: counted by on_error; the burst has no answers
             if on_error is not None:
                 on_error(e)
@@ -884,7 +898,7 @@ class RaceConditionValidator(Validator):
                                        tuple(request_headers.items()), body)
         result = await wire_raw.send_h2_single_packet(
             self.run_context, [request] * copies, capability=self.get_name(),
-            session_ref=session_ref, timeout=self.timeout)
+            session_ref=session_ref, timeout=self.timeout, case_ref=failures.case_ref)
         if not result.executed:
             log.debug("h2 single-packet burst not used: %s", result.error or result.mode)
             return None
@@ -947,14 +961,14 @@ class RaceConditionValidator(Validator):
         race = self._email_race_setup(finding, exchange)
         if isinstance(race, ValidationResult):
             return race
-        for _ in range(self.email_race_rounds):
+        for _ in range(race.rounds):
             confirmed = await self._email_race_round(race)
             if confirmed is not None:
                 return confirmed
 
         if race.failures.failures:
             return race.failures.result(self.get_name(), finding.vulnerability_class, "Email race")
-        return ValidationResult(
+        return attach_guardrail(ValidationResult(
             validator=self.get_name(), status="not_confirmed",
             finding_class=finding.vulnerability_class, confidence=0.1,
             summary=("Bounded concurrent email changes did not produce a controlled-mailbox "
@@ -962,7 +976,8 @@ class RaceConditionValidator(Validator):
             evidence=(f"Tried {race.sent_pairs} request pair(s); no target-address readback."
                       + race.spread_note()),
             raw_output=race.raw(pairs=race.sent_pairs, readback=False,
-                                pair_spread_ms=race.pair_spreads))
+                                pair_spread_ms=race.pair_spreads)), race.unpaid,
+            f"{self.email_race_rounds - race.rounds} more pair(s)")
 
     def _email_race_setup(self, finding: Finding,
                           exchange: HttpExchange) -> _EmailRace | ValidationResult:
@@ -988,6 +1003,16 @@ class RaceConditionValidator(Validator):
                 summary=f"Blocked by safety gate: {decision.reason}",
                 evidence="", raw_output="[]", guardrail=burst_guardrail(decision, 2))
 
+        # Each pair is two writes: as many pairs as the finding's ceiling pays for.
+        run, case_ref, method = self.run_context, case_of(finding), exchange.method or "POST"
+        short = write_shortfall(run, self.name, case_ref, method, 2, "one pair of email changes")
+        if short is not None:
+            return self._unpaid(finding, short)
+        pairs_paid, _ = within_ceiling(run, self.name, case_ref, method,
+                                       [("pair", n) for n in range(self.email_race_rounds)], lambda n: 2 * n)
+        unpaid = (None if len(pairs_paid) == self.email_race_rounds else ceiling_guardrail(
+            run.gate, case_ref, self.name, 2 * self.email_race_rounds).to_dict())
+
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
         headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
@@ -997,14 +1022,15 @@ class RaceConditionValidator(Validator):
         controlled = f"race-{uuid.uuid4().hex[:12]}@{mailbox_host}"
         account_url = urljoin(exchange.url, "/my-account")
         return _EmailRace(finding, exchange, executor, session_ref, request_headers, mailbox_host,
-                          controlled, account_url, list(pairs))
+                          controlled, account_url, list(pairs), rounds=len(pairs_paid), unpaid=unpaid,
+                          failures=SendFailures(case_ref=case_ref))
 
     async def _email_execute(self, race: _EmailRace, request, **kwargs):
         """One send, counted in the race's failures; a raised send answers ok=False."""
         race.failures.attempted += 1
         label = SendFailures.label(request.method, request.url)
         try:
-            result = await race.executor.execute(request, **kwargs)
+            result = await race.executor.execute(request, case_ref=race.failures.case_ref, **kwargs)
         except Exception as e:  # boundary: error recorded in failures; answer ok=False
             race.failures.exception(label, e)
             from types import SimpleNamespace
@@ -1038,7 +1064,8 @@ class RaceConditionValidator(Validator):
         await self._email_refresh_form(race)
         responses, dispatch = await self._release(
             [self._email_prepare_change(race, self.target_email),
-             self._email_prepare_change(race, race.controlled)], race.answered)
+             self._email_prepare_change(race, race.controlled)], race.answered,
+            case_ref=race.failures.case_ref)
         race.pair_spreads.append(dispatch["spread_ms"])
         if dispatch.get("mode") in ("last_byte", "single_packet"):
             race.pair_sync.append({k: dispatch.get(k) for k in (

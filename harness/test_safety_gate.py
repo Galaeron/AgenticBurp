@@ -586,6 +586,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # flow is resent with its own method (and restored) through the run's
             # gate-routed transport (send_creds), charged to the check's mutating
             # ceiling; it holds no raw client.
+            # reset_flow sends the captured change of the account page through the run's transport (probe_leg.Sender).
+            "reset_flow.py",
             "password_change_validator.py",
             # prototype_pollution (WSTG-INJT-22): the captured JSON write is resent
             # with its own method (control, then probe and revert per shape) through the run's
@@ -664,6 +666,9 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "browser_messages_validator.py",
             # browser_isolation_validator.py: the same guard, for the same reason.
             "browser_isolation_validator.py",
+            # browser_storage_validator.py: the same guard. Its login and logout go out through the run's
+            # transport and the gate under the check's own mutating ceiling, never with the capture's method.
+            "browser_storage_validator.py",
             # probe_inputs.py: which captured methods are reads (not_a_search, a guard) and keys of
             # inputs already asked. Pure: no client, gate send or transport.
             "probe_inputs.py",
@@ -676,6 +681,17 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "type_confusion_validator.py",
             # oauth_known.py: a `== "POST"` guard that tells a captured token request; it sends nothing.
             "oauth_known.py",
+            # reset_known.py and reset_flow_validator.py: method names in guards and texts; reset_flow.py sends.
+            "reset_known.py", "reset_flow_validator.py",
+            # The checks of validators.session_identity: guards that tell which captured request is a create, a
+            # registration, a first step or a passkey login; made_objects.py and run_visitor.py do the sends,
+            # through probe_leg's sender with a method of their own.
+            "made_objects.py", "run_visitor.py", "session_puzzling_validator.py", "computable_ids_validator.py",
+            "lookalike_name_validator.py", "captcha_bypass_validator.py", "passkey_validator.py",
+            # A login is only repeated where it is a POST; a logout goes out the way the page or a capture shows it.
+            "password_checks_validator.py",
+            # P14: the method in the test of the capture's shape; probe_leg.Sender and the run's transport send.
+            "export_formula_validator.py", "mail_header_validator.py",
         }
 
         violations = []

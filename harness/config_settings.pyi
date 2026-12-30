@@ -238,6 +238,8 @@ class EngagementTermsSettings(BaseModel):
     max_phase: str | None
     target: str | None
     operator: str | None
+    one_session_per_account: bool
+    password_accounts: list[dict[str, str]]
 
 
 class GithubAdvisoriesSettings(BaseModel):
@@ -274,6 +276,7 @@ class HarnessConfig(BaseModel):
     effort_budget: EffortBudgetSettings
     server: ServerSettings
     validators: ValidatorsSettings
+    mail_sink: MailSinkSettings
     autonomous_discovery: AutonomousDiscoverySettings
     surface_prioritization: SurfacePrioritizationSettings
     oracle: OracleSettings
@@ -312,6 +315,21 @@ class KevCheckSettings(BaseModel):
 
 class LegSelfTestSettings(BaseModel):
     enabled: bool
+
+
+class MailSinkSettings(BaseModel):
+    enabled: bool
+    listen: str
+    folder: str
+    catcher: str
+    addresses: dict[str, Any]
+    max_message_bytes: int
+    max_messages: int
+    max_connections: int
+    connection_seconds: int | float
+    max_mails: int
+    seconds_between_mails: int | float
+    wait_seconds: int | float
 
 
 class ModelsSettings(BaseModel):
@@ -593,6 +611,18 @@ class ValidatorsBrowserMessagesSettings(BaseModel):
     wait_ms: int
 
 
+class ValidatorsBrowserStorageSettings(BaseModel):
+    enabled: bool
+    stored_credentials: bool
+    logout: bool
+    cached_pages: bool
+    script_policy: bool
+    service_worker: bool
+    max_pages: int
+    page_timeout: int | float
+    wait_ms: int
+
+
 class ValidatorsBusinessFlowSettings(BaseModel):
     enabled: bool
     read_backs: list[str]
@@ -657,6 +687,17 @@ class ValidatorsExecutionProofSettings(BaseModel):
     enabled: bool | None
 
 
+class ValidatorsExportFormulaSettings(BaseModel):
+    enabled: bool
+
+
+class ValidatorsFormatStringSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
 class ValidatorsGraphqlAuthzSettings(BaseModel):
     enabled: bool
     query_as_read: bool
@@ -708,6 +749,18 @@ class ValidatorsJwtForgeSettings(BaseModel):
     key_sources: bool
 
 
+class ValidatorsMailCommandSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+
+
+class ValidatorsMailHeaderSettings(BaseModel):
+    enabled: bool
+    own_forms: list[Any]
+
+
 class ValidatorsOauthSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -746,6 +799,15 @@ class ValidatorsPageDirectivesSettings(BaseModel):
     max_inputs: int
 
 
+class ValidatorsPasswordChecksSettings(BaseModel):
+    enabled: bool
+    max_tries_per_account: int
+    max_tries_per_login: int
+    pause_seconds: int | float
+    password_file: str
+    company: str
+
+
 class ValidatorsPathTraversalSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -780,6 +842,12 @@ class ValidatorsRepeatedParametersSettings(BaseModel):
     enabled: bool
 
 
+class ValidatorsResetFlowSettings(BaseModel):
+    enabled: bool
+    max_requests: int
+    max_wait_seconds: int
+
+
 class ValidatorsResetTokenSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -790,6 +858,19 @@ class ValidatorsSamlSignatureSettings(BaseModel):
     enabled: bool
     timeout: int | float
     wrapping: bool
+
+
+class ValidatorsSessionIdentitySettings(BaseModel):
+    puzzling: bool
+    parallel_sessions: bool
+    computable_ids: bool
+    lookalike_names: bool
+    cookie_prefixes: bool
+    captcha: bool
+    passkeys: bool
+    max_requests: int
+    max_candidates: int
+    enabled: bool | None
 
 
 class ValidatorsSettings(BaseModel):
@@ -841,9 +922,17 @@ class ValidatorsSettings(BaseModel):
     browser_messages: ValidatorsBrowserMessagesSettings
     client_injection: ValidatorsClientInjectionSettings
     browser_isolation: ValidatorsBrowserIsolationSettings
+    browser_storage: ValidatorsBrowserStorageSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
     oauth: ValidatorsOauthSettings
+    session_identity: ValidatorsSessionIdentitySettings
+    password_checks: ValidatorsPasswordChecksSettings
+    reset_flow: ValidatorsResetFlowSettings
+    mail_header: ValidatorsMailHeaderSettings
+    mail_command: ValidatorsMailCommandSettings
+    export_formula: ValidatorsExportFormulaSettings
+    format_string: ValidatorsFormatStringSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -967,6 +1056,8 @@ def typed_section(name: Literal['server'], values: dict[str, Any] | None = None)
 @overload
 def typed_section(name: Literal['validators'], values: dict[str, Any] | None = None) -> ValidatorsSettings: ...
 @overload
+def typed_section(name: Literal['mail_sink'], values: dict[str, Any] | None = None) -> MailSinkSettings: ...
+@overload
 def typed_section(name: Literal['autonomous_discovery'], values: dict[str, Any] | None = None) -> AutonomousDiscoverySettings: ...
 @overload
 def typed_section(name: Literal['surface_prioritization'], values: dict[str, Any] | None = None) -> SurfacePrioritizationSettings: ...
@@ -1058,6 +1149,8 @@ def section_from(name: Literal['effort_budget'], value: Any) -> EffortBudgetSett
 def section_from(name: Literal['server'], value: Any) -> ServerSettings: ...
 @overload
 def section_from(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
+@overload
+def section_from(name: Literal['mail_sink'], value: Any) -> MailSinkSettings: ...
 @overload
 def section_from(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload
@@ -1151,6 +1244,8 @@ def section_of(config: Any, name: Literal['server']) -> ServerSettings: ...
 @overload
 def section_of(config: Any, name: Literal['validators']) -> ValidatorsSettings: ...
 @overload
+def section_of(config: Any, name: Literal['mail_sink']) -> MailSinkSettings: ...
+@overload
 def section_of(config: Any, name: Literal['autonomous_discovery']) -> AutonomousDiscoverySettings: ...
 @overload
 def section_of(config: Any, name: Literal['surface_prioritization']) -> SurfacePrioritizationSettings: ...
@@ -1242,6 +1337,8 @@ def section_types_only(name: Literal['effort_budget'], value: Any) -> EffortBudg
 def section_types_only(name: Literal['server'], value: Any) -> ServerSettings: ...
 @overload
 def section_types_only(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
+@overload
+def section_types_only(name: Literal['mail_sink'], value: Any) -> MailSinkSettings: ...
 @overload
 def section_types_only(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload
@@ -1369,11 +1466,27 @@ def validator_section(validators: ValidatorsSettings, name: Literal['client_inje
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['browser_isolation']) -> ValidatorsBrowserIsolationSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['browser_storage']) -> ValidatorsBrowserStorageSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['type_confusion']) -> ValidatorsTypeConfusionSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['session_identity']) -> ValidatorsSessionIdentitySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['password_checks']) -> ValidatorsPasswordChecksSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['reset_flow']) -> ValidatorsResetFlowSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['mail_header']) -> ValidatorsMailHeaderSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['mail_command']) -> ValidatorsMailCommandSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

@@ -263,7 +263,7 @@ class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
         orch = Orchestrator(smoke._test_config())
         # The engagement's run. Its gate allows mutating replay: the login sub-checks
         # replay POSTs, which a gate built from this config (no mutating replay) refuses.
-        run = run_for(self, ["localhost"], gate_config=PERMISSIVE_GATE)
+        run = run_for(self, ["localhost"], gate_config={**PERMISSIVE_GATE, "mutating_ceiling_by_check": {"auth_sequence": 4}})
         orch.engagement_coverage_drive = True
         orch.engagement_coverage_case_drive = False
         orch.run_active_probe = AsyncMock(return_value={

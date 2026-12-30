@@ -59,14 +59,14 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | IDNT-04 | Account enumeration | V | auth_sequence `username_enumeration` (not in catalog) |
 | IDNT-05 | Username policy | N | — |
 | ATHN-01 | Credentials over encrypted channel | A | Crypto agent; no leg (catalog misuses this ID) |
-| ATHN-02 | Default credentials | N | Only report text mentions it |
+| ATHN-02 | Default credentials | V | `password_checks_validator` (off by default; listed accounts only) |
 | ATHN-03 | Lockout | V | `rate_limit_validator` |
 | ATHN-04 | Bypass authentication | V | `missing_auth_probe`, cross_identity anonymous replay |
 | ATHN-05 | Remember password | N | No remember-me/autocomplete logic anywhere |
-| ATHN-06 | Browser cache weaknesses | N | No Cache-Control/no-store check on authenticated responses |
+| ATHN-06 | Browser cache weaknesses | V | `browser_storage_validator`, `cached_pages` (off by default) |
 | ATHN-07 | Weak authentication methods | V | auth_sequence `weak_password_policy` |
 | ATHN-08 | Security questions | N | — |
-| ATHN-09 | Password change/reset | P | `reset_token_validator` (predictability only); no reset-flow logic legs |
+| ATHN-09 | Password change/reset | P | `reset_token_validator` (predictability only); `reset_flow_validator` walks the flow with a mailbox of the run (off by default) |
 | ATHN-10 | Alternative channels | N | — |
 | ATHN-11 | MFA | V | auth_sequence 2fa_bypass (manifest binds it to ATHN-01) |
 | ATHN-12 | SAML | N | — |
@@ -95,10 +95,10 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | INJT-07 | XML injection | P | `xxe_validator`; no XML tag/structure injection |
 | INJT-08 | SSI injection | N | — |
 | INJT-09 | XPath injection | V | `query_injection_validator` (record sets), `inband_injection_validator` (any response) |
-| INJT-10 | IMAP/SMTP injection | N | header_injection explicitly excludes mail headers |
+| INJT-10 | IMAP/SMTP injection | P | `mail_command_validator` (IMAP; SMTP answers prove nothing), `mail_header_validator` (off by default) |
 | INJT-11 | Code injection | A | Adjacent legs (cmdi, SSTI, deserialization); no eval/RFI leg |
 | INJT-12 | Command injection | V | `command_injection_validator` |
-| INJT-13 | Format string | N | — |
+| INJT-13 | Format string | Y | `format_string_validator` (off by default) |
 | INJT-14 | Incubated (second-order) | V | `second_order.py`, stored_xss |
 | INJT-15 | HTTP response splitting | V | `header_injection_validator` |
 | INJT-16 | HTTP request smuggling | V | `http_request_smuggling_validator` |
@@ -106,7 +106,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | INJT-18 | SSTI | V | `ssti_validator` |
 | INJT-19 | SSRF | V | `ssrf_validator` |
 | INJT-20 | Mass assignment | V | api_security, sequence (catalog uses internal AV-MASSASSIGN-01) |
-| INJT-21 | CSV injection | N | — |
+| INJT-21 | CSV injection | Y | `export_formula_validator` (off by default) |
 | INJT-22 | Prototype pollution | N | SKL-3 (deprioritized) |
 | INJT-23 | Insecure deserialization | V | deserialization_oob, deserialization |
 | ERRH-01 | Improper error handling | D | `verbose_error_validator` (passive) |
@@ -135,7 +135,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | CLNT-09 | Clickjacking | D | csp_validator XFO / frame-ancestors; shown with a held click by `browser_isolation_validator` (off by default) |
 | CLNT-10 | WebSockets | V | `websocket_validator` cross-origin handshake (not in catalog) |
 | CLNT-11 | Web messaging | V | `browser_messages_validator` (off by default) |
-| CLNT-12 | Browser storage | N | — |
+| CLNT-12 | Browser storage | V | `browser_storage_validator`, `stored_credentials` (off by default) |
 | CLNT-13 | XSSI | V | `browser_isolation_validator` (off by default) |
 | CLNT-14 | Reverse tabnabbing | N | — |
 | CLNT-15 | Client-side template injection | V | `client_injection_validator` (off by default) |

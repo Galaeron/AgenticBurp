@@ -9,6 +9,7 @@ config.local.yaml
 # RB-1: ephemeral per-process CSRF bearer token lockfile, never committed --
 # regenerated fresh on every server startup.
 harness/.harness_token.lock
+harness/.password_tries_key
 
 # Build output and runtime SQLite DBs (SESSION_4_PLAN.md T0.2)
 *.jar

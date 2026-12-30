@@ -23,7 +23,7 @@ every name of its siblings:
 
     coverage_model_cells    Phase, CellStatus, CellResult, CaseKey, input cases
     coverage_model_checks   applicability predicates, ExternalRef, Check
-    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID (more rows: coverage_model_catalog_browser, _inputs, _isolation, _values)
+    coverage_model_catalog  CHECK_CATALOG, CHECKS_BY_ID (more rows: coverage_model_catalog_browser, _inputs, _isolation, _storage, _values)
 """
 from __future__ import annotations
 
@@ -36,6 +36,12 @@ from harness.coverage_model_catalog_values import VALUE_ROWS  # noqa: F401
 from harness.coverage_model_catalog_inputs import INPUT_ROWS  # noqa: F401
 from harness.coverage_model_catalog_isolation import (  # noqa: F401
     _CWE, ISOLATION_ROWS, _is_login_page, _is_login_read)
+from harness.coverage_model_catalog_reset import RESET_ROWS, _PROOF, _RECOVERY, _check  # noqa: F401
+from harness.coverage_model_catalog_identity import (  # noqa: F401
+    IDENTITY_ROWS, _has_captcha, _identity_row, _is_first_step, _is_login_path, _is_passkey_flow, _is_registration_path,
+)
+from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F401
+from harness.coverage_model_catalog_storage import STORAGE_ROWS  # noqa: F401
 from harness.coverage_model_catalog_oauth import (  # noqa: F401
     OAUTH_ROWS, _CLIENT, _CONTROLS, _SERVER, _row,
 )
@@ -52,7 +58,7 @@ from harness.coverage_model_cells import (  # noqa: F401
 from harness.coverage_model_checks import (  # noqa: F401
     ApplicabilityPredicate, Check, ExternalRef, _CLIENT_VALUE_FIELD, _CLIENT_VALUE_PATH,
     _LOOKUP_IDENTIFIERS, _OAUTH_PARAMS, _accepts_body, _accepts_create, _accepts_input,
-    _accepts_xml, _NOT_A_PAGE, _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create, _is_oauth_flow, _public_backend_only,
+    _accepts_xml, _NOT_A_PAGE, _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create, _is_oauth_flow, _is_reset_flow, _is_table_export, _is_webmail, _public_backend_only, _sends_a_mail,
     _is_refresh_grant, _is_second_factor_submit,
     _has_auth_endpoint_or_lookup, _has_client_value_field, _has_cookie_or_session,
     _has_denied_role, _has_file_path_segment, _has_oauth_params, _has_params, _has_url_param,

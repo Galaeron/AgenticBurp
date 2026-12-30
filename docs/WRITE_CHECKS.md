@@ -111,9 +111,48 @@ Both are off. They replay the captured request, whatever its method, with a payl
 only effect is that the target loads or looks up one address of our own listener; the inert twin has none.
 A GET needs `allow_mutating_replay` too. A write also needs `mutating_ceiling_by_check.execution_proof`: 9 for one
 template payload that is confirmed at `repeats: 3` (8, and the captured request once more, so that the last value the target got is its
-own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count on the
-same finding, so set 20, the most the gate allows. A payload is sent only when all of that still fits. If the captured request
+own), 19 for an object (always 8 repeats a side), 1 more for each payload that was not called. The writes `ssti` made before (up to 8) count
+towards the 20 a finding gets from all checks together, so a write may leave too few for an object. A payload is sent only when all of that still fits. If the captured request
 could not be sent again, the finding says `RESIDUAL STATE`.
+
+# What a check needs in the write ceiling
+
+A request that is not a GET, HEAD or OPTIONS counts against the ceiling of its finding
+(`validators.mutating_ceiling_by_check.<check>`, else the number in the table, else
+`max_mutating_requests_per_finding`, 1 as shipped; the gate allows 20 at most). A check that needs more than is left says so before its first request, with the entry to set, and
+sends nothing. Where it has more inputs than the ceiling pays for, it tests the first ones and names the rest.
+A burst counts as the number of its copies. "As shipped" is the ceiling without an entry of your own: the most the check
+sends with the settings of `config.yaml`. Your own entry always wins, also a lower one. If you raised a check's own number
+above the shipped one (`burst_size`, `min_attempts`, `max_submissions`, `samples`, `email_race_rounds`), it needs an entry
+of your own; the result names the number.
+
+Each check has its own ceiling for a finding, and a second dispatch of the check gets no new one. All checks together send
+at most 20 writes for a finding. No setting raises that: a check that no longer fits says that it was not tested, and why.
+The check named like the class of the finding is started first.
+A request that undoes an earlier one counts too, but is not held back: at the ceiling it still goes out, at most once
+for each write the finding made.
+
+| Check | Least on a write | As shipped | Made up of |
+|---|---|---|---|
+| `xxe` | 8; 1 for the in-band part alone | 1: the in-band part | the entity for a file; the entity for our listener; 3 repeats and 3 controls before a confirmation |
+| `deserialization_oob` | 8 | 1: nothing is sent | two forms of the beacon for one value; 3 repeats and 3 controls. Each further value: 2 |
+| `open_redirect` | 6 | 14: three parameters | four addresses for one parameter; the captured request and an on-origin address beside a confirmation. Each further parameter: 4 |
+| `ssrf` | 5; 8 for two parameters | 9 | the in-band pair (first two parameters only); one address of our listener a parameter; the captured request and a closed port beside a confirmation |
+| `reset_token` | 5 (`samples`) | 5 | one reset request a sample |
+| `auth_sequence` | fixation 3, enumeration 4, weak password 3, logout 2, second factor 1, session id in the URL 1 | 8 | logins, or the registration and two logins of the account it made. A broad label runs several checks; each states its own need |
+| `client_trust` | price or amount 1; another field on an object 2 + its tampered values; on a create 2 + 2 for each value | 10: a create and four values | the control, the tampered writes, the write-back or the removals |
+| `file_upload` | 1 | 1 | the upload. The comparison with the upload policy the application declares: up to 2 more, or it is named as not done |
+| `api_security` | 1 | 1 | the write with one more field (a create goes to `write_integrity`) |
+| `sequence` | 1; 2 (shipped) with its restore | 2 | the write with the privileged fields; the write-back |
+| `stored_xss` | 1 | 1 | one plant; more plants and the restore as the ceiling allows |
+| `jndi_injection` | 8; 9 with both `modes` | 10 | one lookup a mode; 3 repeats and 3 controls before a confirmation; the captured request. Each further input: 1 a mode |
+| `race_condition_validator` | the burst: `burst_size` (12), at most `max_burst_size`; the email race 2 a pair | 12 | the copies, the sequential repeat among them; up to 6 pairs of email changes |
+| `toctou` | the burst: `burst_size` (12), at most `max_burst_size` | 12 | one single write, then the other copies together |
+| `rate_limit` | `min_attempts` (12), at most `max_burst_size`; 1 more for a login of a run identity | 13 | the attempts; the real login after the wrong ones |
+| `verb_tamper` | 3; 6 with `try_mutating_methods`; 3 more where a create can be deleted | 9 | a POST for each override header; PUT, PATCH, DELETE; the delete of what an override created. The reads run without it |
+| `challenge_echo` | 2 | 4 (`max_submissions`) | a wrong value, then the echoed ones, with `active_submit` only |
+| `nosql` | sign-in form 2; another write 10 an input | 2 | the operator login and its control; the operator differential on a write needs an entry of your own |
+| `http_request_smuggling_validator` | 4; 10 with `raw_wire` | 20 | a POST a probe; with `raw_wire` 6 more for each probe that looks like a hit |
 
 # Multi-step business flows (`business_flow`, R11-7)
 
@@ -626,6 +665,38 @@ Both read. Two of their requests are writes to the gate and need `allow_mutating
 
 Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.
 
+## The password-reset flow (`validators.reset_flow`, off by default)
+
+`harness/validators/reset_flow_validator.py` walks the reset flow with accounts the run owns and the run's mailbox (`mail_sink`). It
+needs `active_enabled`, `allow_mutating_replay`, `mail_sink.enabled` and a `mutating_ceiling_by_check.reset_flow` of **20**. Each class
+counts against its own finding. The most it costs is where the flaw is confirmed; without one it ends much earlier.
+
+| Class | Sent | Confirmed when | Control | Writes | Mails |
+|---|---|---|---|---|---|
+| `reset_link_poisoning` | the captured reset request with a random `.invalid` host of ours in one of seven headers | the mail's link has that host and carries a token in the same place as the plain mail's | the plain request: the target's own host | 14 | 14 |
+| `reset_token_reuse` | the used token again, with another password | that password logs in | a made-up token of the same shape | 18 | 1 |
+| `reset_account_swap` | one account's token with the other's name | the other's login takes the new password | a made-up token with that name | 20 | 4 |
+| `reset_without_token` | no token, an empty one, a made-up one | the password logs in | a password nobody set | 19 | 1 |
+| `reset_token_outlives_change` | a token asked for, the password changed on the account page, then the token | the token's password logs in | a made-up token once, and passwords nobody set | 20 | 3 (5 when nothing is found) |
+
+On top come the undo requests: at most 3 for each changed account (the change, its login, and one login when it is unclear which password
+holds), or 4 and a mail where no account page is captured. Where no login was refused before, one wrong password is tried first: a login that
+takes it cannot show which password holds, and the result says "was set again, and could not be verified". An unused token stays valid until
+the application ends it.
+
+Lockout. After a plain refusal of the request that sets a password, no login follows: it could not confirm anything. A right login goes before a
+third wrong one, and three controls never stand together. So a sound application gets at most 2 wrong logins in a row. In the proof of
+`reset_account_swap` and `reset_token_outlives_change`, and of `reset_without_token` where only the made-up token works, the ceiling has no room
+for that right login: a third wrong one follows two controls if a way that had worked before stops working.
+
+Odds. The poisoned host is random (64 bits) and is read in the mail: chance cannot give it. A login counts only when it opens the session of
+that very account. Three attacks and three controls go out in a secret random order that never alternates, with the deciding logins at chosen
+places among all requests: two or three servers that take turns, one of which lets anybody in, cannot pass (measured: 0 of 8,000). A login that
+lets anybody in half the time by chance passes 1 in 290 times at most (measured: 4 of 2,000).
+
+Tests: `harness/test_reset_flow.py`, `harness/test_reset_flow_chance.py`, `harness/test_reset_flow_drive.py`, `harness/test_mail_sink.py`,
+`harness/test_clean_twin_reset.py`, `harness/test_clean_twin_reset_tokens.py`.
+
 ## Finished OAuth flows (`validators.oauth.complete_flows`, off by default)
 
 `harness/validators/oauth_flow_validator.py` signs in as an account the run owns, walks a client's authorization request to its
@@ -672,3 +743,87 @@ and revocation are POSTs.
 
 Tests: `harness/test_oauth_flow.py`, `harness/test_oauth_flow_chance.py`, `harness/test_oauth_flow_drive.py`,
 `harness/test_private_sends.py`, `harness/test_clean_twin_oauth.py` (and `_codes`, `_rights`).
+
+## Whose session, whose name, which identifier (`validators.session_identity`, off by default)
+
+Seven checks, each with its own switch. All but `cookie_prefixes` need `validators.active_enabled`,
+`validators.allow_mutating_replay` and an entry of their own in `validators.mutating_ceiling_by_check`. They use only
+accounts with a declared login and objects the check made. A sign of a lockout, a "too many requests", a captcha or an
+undeclared second factor ends the check. `passive-only` forces all writing ones off.
+
+| Switch | Leg | Least ceiling | What it writes | What it leaves |
+|---|---|---|---|---|
+| `puzzling` | `session_puzzling` | 15 | one login, the captured first step at most fourteen times (seven with a name nobody has) | nothing; the application may send its reset mails |
+| `parallel_sessions` | `parallel_sessions` | 2 | two logins | nothing |
+| `computable_ids` | `computable_ids` | 6 | three objects | removed with a captured DELETE, else named |
+| `lookalike_names` | `lookalike_name` | 7 | at most four registrations (the first that is taken is the last), two logins | the account is deleted with a captured DELETE of the own account, else named |
+| `captcha` | `captcha_bypass` | 19 | at most sixteen logins, or thirteen creates and the removal of what they made | objects are removed as above |
+| `passkeys` | `passkey` | 19 | at most 19 in the examination and 20 in the proof, each counted on its own | the keys are removed with a captured DELETE, else named |
+
+`parallel_sessions` is a finding only with `engagement_terms.one_session_per_account: true`. `computable_ids` reads at most
+`max_candidates` (50 at most) ids, all between two of its own objects. `captcha` solves nothing. `passkeys` signs with a key it
+makes itself. Where a write decides (a step, a login, a create), it is repeated six times a side (five for creates, three to six for
+passkeys) in a random order that never strictly alternates and at spread places among all requests. Every closing proof ends with 8 reads a side in a secret random order (1 in 12,870).
+
+Tests: `harness/test_session_identity.py`, `harness/test_session_identity_accounts.py`, `harness/test_clean_twin_identity.py`.
+
+## Default and guessable passwords (`validators.password_checks`, off by default)
+
+WSTG-ATHN-02; CWE-1392 for a vendor's default, CWE-521 for another named password. Needs `validators.active_enabled`,
+`validators.allow_mutating_replay` and `mutating_ceiling_by_check: {password_checks: 9}` at least. `passive-only` forces it off.
+
+- **Who.** Only accounts in `engagement_terms.password_accounts` (`{login, account, email}`, `email` optional). Without the list
+  nothing is sent. Accounts the run came across are suggested for the list, never tried; an account of the run is not guessed.
+- **How often.** At most 5 tries for an account, for good, counted before each send in `harness/password_tries.db`. The rows are
+  keyed hashes; the key is `harness/.password_tries_key`. No setting, restart, new list, host wipe or other engagement store gives
+  more. If one of the two files is lost, nothing is tried. `max_tries_per_login` holds all accounts of a login page together.
+- **Nobody else.** A request to the address of a listed login that names a listed account goes out for this check only: every
+  transport of the run refuses it for all others (`harness/listed_accounts.py`), and they report "not tested". The declared login of a
+  run identity, with its own password, still goes out.
+- **What.** The documented default of a product the captures show, the operator's `password_file` (one password a line, or
+  `account<TAB>password`), then the company's or product's name with the year or 123. At most two candidates for an account.
+- **When it stops.** At the first answer that speaks of a lockout or a limit, 423, 429, `Retry-After`, a captcha, a second factor,
+  a slower answer, a mail about it (`mail_sink`), or any wrong answer unlike the first. That ends the account for good; two
+  accounts end the login page. At the end the run's own login is used once; if it fails, that is said first.
+
+Writes for one account: at most 5 tries, 2 logins of the run's own account and 2 logouts. A session that signed in only reads the
+page that names its account, and is logged out the way that page or a capture shows; otherwise the result says it was left open.
+
+Tests: `harness/test_password_checks.py`, `harness/test_password_checks_chance.py`, `harness/test_clean_twin_passwords.py`.
+
+# Values that change a mail, a mail command, an export or an output format (`mail_header`, `mail_command`, `export_formula`, `format_string`)
+
+All four are off by default, each behind its own switch, and need `active_enabled`. For a write they need `allow_mutating_replay` and an
+entry of their own in `mutating_ceiling_by_check`; without it nothing is sent.
+
+| Check | Writes | Mails | What stays | Entry needed |
+|---|---|---|---|---|
+| `mail_header` | 1 (which fields reach a header), 2 or 3 a field, 6 for the proof: 8 to 16 | one a write for each declared recipient, one more for a Bcc | what the application keeps of each form that was sent (an invitation, a message); the result says how many | 9 |
+| `export_formula` | 1 object to see the export, at most 6 with a sum behind a sign, 6 for the proof: 13 objects, and as many deletes, which count too | none | nothing: each object is deleted, those of the proof after the last of them; one that cannot be deleted is named (`LEFT CHANGED`) and no other is made | 20 |
+| `mail_command` | none on a GET; on a POST search at most 12, 6 and 1 | none | nothing: only `NOOP`, `CAPABILITY` and `STATUS` are asked | 19, for a POST |
+| `format_string` | none on a GET; on a write at most 12, 6 and 1 | none | a PUT or PATCH ends with the captured value; what a POST made is named (`LEFT CHANGED`) | 19, for a write |
+
+- `mail_header` sends only a captured form in which every address is declared in `mail_sink.addresses`. Its Bcc is such an address too.
+- `export_formula` deletes an object only when the answer, or the object's own page, shows the value the run just sent.
+- No value holds a function, a link or a program. Format directives never write and never ask for more than 60 characters.
+
+Tests: `harness/test_output_checks.py`, `harness/test_output_checks_chance.py`, `harness/test_output_checks_drive.py`,
+`harness/test_clean_twin_outputs.py`.
+
+## browser_storage (`logout`, `cached_pages`)
+
+| Part | Logins | Logouts |
+|---|---|---|
+| `logout`, nothing left / proven | 1 / 2 | 1 / 2 |
+| `cached_pages`, nothing kept / proven | 1 / 9 | 1 / 9 |
+
+- Only with the login an identity of the run declares, on the captured page's own origin. The session that is ended is the one the check
+  just made; a captured session is never signed out. Nothing has to be restored.
+- A logout of all devices, or of every session, is not used: it would end the operator's session too. Some applications end every
+  session on any logout: the captured session is read again after each one, and when it no longer works the result says so
+  and no further logout is made on that site in this run.
+- The logout is the page's own: its control is pressed in the browser, and the one request that names a logout passes the gate as a
+  write of the check, whatever its method. Every other write of the page is held.
+- Under `allow_mutating_replay` and `mutating_ceiling_by_check.browser_storage` (4 or 18); below that the part does not start.
+
+Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_cache.py`, `harness/test_browser_storage_rules.py`.

@@ -79,7 +79,8 @@ class _RvpBase(_RvlBase, unittest.TestCase):
         orch = self._orch()
         orch.validator_registry.validators = {key: validator}
         gate_config = {"active_enabled": True, "allow_mutating_replay": mutating,
-                       "max_burst_size": self.BURST}
+                       "max_burst_size": self.BURST,
+                       "mutating_ceiling_by_check": {"reset_token": 5, "auth_sequence": 3}}
 
         async def go():
             async with RunContext.create(allowed_hosts=list(_HOSTS), max_requests=max_requests,

@@ -490,11 +490,14 @@ CLOCK_SKEW_MS = 5_000
 
 class OobPayloadObservation(BaseModel):
     """One Collaborator payload placed in the request: its interaction id and
-    host name, the parameter it went into ("" = the XML body), whether the send went out and
-    when (epoch ms)."""
+    host name, the parameter it went into ("" = the XML body), its role in the closing
+    proof of xxe_validation ("repeat" = the external entity again, "control" = the same
+    address where no parser fetches anything; "" = the first probe), whether the send went
+    out and when (epoch ms)."""
     payload_id: str = Field(default="", max_length=200)
     payload_host: str = Field(default="", max_length=300)
     parameter: str = Field(default="", max_length=200)
+    role: str = Field(default="", max_length=20)
     sent: bool = False
     sent_at_ms: int = -1
 
@@ -515,7 +518,7 @@ class CollaboratorObservation(BaseModel):
     active_mode: bool = False
     applicable: bool = False
     collaborator_available: bool = False
-    payloads: list[OobPayloadObservation] = Field(default_factory=list, max_length=10)
+    payloads: list[OobPayloadObservation] = Field(default_factory=list, max_length=20)
     interactions: list[OobInteractionObservation] = Field(default_factory=list, max_length=200)
 
 
@@ -531,6 +534,26 @@ def matched_interactions(obs: CollaboratorObservation) -> list[tuple[OobPayloadO
                         and p.sent_at_ms - CLOCK_SKEW_MS <= i.time_ms <= p.sent_at_ms + OOB_WINDOW_MS})
         out.append((p, types))
     return out
+
+
+def _xxe_closing(matched: list[tuple[OobPayloadObservation, list[str]]], obs: CollaboratorObservation
+                 ) -> tuple[bool, str]:
+    """(whether the calls follow the external entity, else why not). An endpoint that fetches any
+    address it finds in a text calls the payload's as well; so each repeat of the entity must be
+    called and no control, with at least 3 of each and none left unsent."""
+    from harness.validators.call_proof import WRITE_CALL_REPEATS
+    repeats = [types for p, types in matched if p.role == "repeat"]
+    controls = [types for p, types in matched if p.role == "control"]
+    if any(controls):
+        return False, ("the server also called the same address where no parser fetches anything: it fetches "
+                       "addresses it finds in a text, so check it for server-side request forgery")
+    if not all(repeats):
+        return False, "a repeat of the same payload was not called"
+    if (len(repeats) < WRITE_CALL_REPEATS or len(repeats) != len(controls)
+            or any(p.role and not p.sent for p in obs.payloads)):
+        return False, ("no complete set of repeats and controls was sent (an older extension, or the plan's "
+                       "request budget)")
+    return True, ""
 
 
 def judge_collaborator(obs: CollaboratorObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -559,14 +582,22 @@ def judge_collaborator(obs: CollaboratorObservation, plan: dict, can_confirm: bo
         i.payload_id == p.payload_id and p.sent_at_ms - CLOCK_SKEW_MS <= i.time_ms <= p.sent_at_ms + OOB_WINDOW_MS
         for p, _ in matched))
     for p, types in matched:
-        if types:
+        if types and not p.role:
+            proven, doubt = _xxe_closing(matched, obs) if xxe else (True, "")
+            if not proven:
+                return PlaneVerdict("supported", 0.5,
+                                    f"LEAD, not confirmed: the address in an external entity was called "
+                                    f"({','.join(types)}), but {doubt}.",
+                                    f"payload={p.payload_id} interactionTypes={types} attempted={len(matched)}")
             where = "an external entity declaration in the request body" if xxe else f"parameter {p.parameter!r}"
             return PlaneVerdict("confirmed" if can_confirm else "supported", 0.93,
                                 f"A Collaborator interaction ({','.join(types)}) bound to the unique payload placed in "
                                 f"{where} arrived after the send: the server made an outbound request to "
                                 "infrastructure this harness controls.",
                                 f"param={p.parameter} payload={p.payload_id} interactionTypes={types} "
-                                f"attempted={len(matched)}")
+                                f"attempted={len(matched)}" + (
+                                    f" repeats_called={sum(q.role == 'repeat' for q, _ in matched)} "
+                                    f"controls_called=0" if xxe else ""))
     note = f" {unbound} interaction(s) matched no payload or fell outside the send window." if unbound else ""
     return PlaneVerdict("inconclusive", 0.35 if not xxe else 0.4,
                         f"No Collaborator interaction was observed within the polling window across {len(matched)} "
