@@ -573,6 +573,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "service_exposure": ("service_exposure",), "leaked_key": ("leaked_key",),
     "assistant_instructions": ("system_prompt_leak",), "prompt_canary": ("document_instruction",),
     "assistant_tools": ("assistant_tool_call",), "mcp_server": ("mcp_exposure",),
+    "setting_audit": ("insecure_setting",),
     "platform_packs": ("platform_exposure", "auth", "crypto"),
     "public_backends": ("public_backend_exposure", "idor", "info_disclosure"),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),

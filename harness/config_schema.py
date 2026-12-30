@@ -363,6 +363,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # Questions to the target's assistant, documents placed for it, its MCP servers.
     "validators.prompt_canary.enabled", "validators.prompt_canary.documents", "validators.ai_applications.instructions_leak",
     "validators.ai_applications.tools", "validators.ai_applications.mcp_servers",
+    # A login of the client's, used at a provider.
+    "validators.setting_audit.enabled",
     # Outside tools send their own requests to the target.
     "outside_tools.enabled",
     # Outside services learn who is tested.

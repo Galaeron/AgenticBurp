@@ -61,3 +61,13 @@ tests = [
 ]
 platforms = ["win32"]
 reason = "the stand-in docker is a script; the process tree a cancel ends on Windows is covered by test_tool_process_lifecycle"
+
+[[skip]]
+tests = [
+    "harness.test_setting_audits_containers.Engine.test_containers",
+    "harness.test_setting_audits_containers.Engine.test_the_socket_is_an_account_that_writes",
+    "harness.test_setting_audits_containers.Engine.test_no_socket",
+    "harness.test_setting_audits_containers.Engine.test_reads",
+]
+platforms = ["win32"]
+reason = "a unix socket: the check itself runs on Linux and macOS alone"

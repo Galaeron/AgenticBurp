@@ -1691,6 +1691,12 @@ validators:
     # P32. Also Ollama, vLLM, LM Studio, Open WebUI, Jupyter, MLflow, Ray, Gradio, Qdrant, Weaviate and Chroma on their usual
     # ports (about 30 connections a host): one question each that a login would refuse; runs no model, opens no notebook.
     ai_services: false
+    # P44. OFF. Asks mail, name, file, directory and management services whether they serve a
+    # stranger, and looks for login pages of firewalls, hypervisors and database consoles. Some ports are added.
+    infrastructure:
+      enabled: false
+      max_requests: 200            # its own questions, all hosts together
+      advisory_file: ""            # JSON list of {product, fixed, name, since (optional)}; a version below is a lead
   # P37. OFF. Keys in captured answers: asked at their issuer, once each, whether they work. Only
   # issuers named in engagement_terms.key_issuers (github, gitlab, slack, stripe, aws); needs
   # privacy.external_lookups. The key is never kept.
@@ -1698,6 +1704,43 @@ validators:
     enabled: false
     max_keys: 10
     pause_seconds: 1
+  # P41, P42. OFF. Reads of a cloud account's or cluster's own settings with an account the client supplies; it asks
+  # only what engagement_terms.audit_targets names (aws:<number>, azure:<subscription>,
+  # entra:<tenant>, gcp:<project>, kubernetes:https://<host>:<port>, docker:<path of a socket>). The account: a file or an environment variable, never both.
+  # One that can write is not used unless allow_writing_account is true. docs/USER_MANUAL.md.
+  setting_audit:
+    enabled: false
+    max_requests: 3000             # an account
+    pause_seconds: 0.1             # between two requests
+    aws:                           # a credentials file with one section or a [default] one
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+      regions: []                  # empty: all the account uses
+    azure:                         # JSON with tenant_id, client_id, client_secret
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    entra:                         # the same form
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    gcp:                           # the key file of a service account
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    kubernetes:                    # a kubeconfig whose user has a token
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    docker:                        # the socket is the account, and it may always write
+      enabled: false
+      allow_writing_account: false
   platform_packs:
     enabled: false
     max_requests_per_pack: 160       # also the most; an item that is there takes 17
@@ -2339,6 +2382,16 @@ outside_tools:
     image: "harness/garak:0.18.0"
     max_requests: 20             # questions; they also count against validators.ai_applications.max_questions
     max_seconds: 1200
+  prowler:                       # for validators.setting_audit: its opinion of a cloud account; needs that audit on
+    enabled: false
+    image: "harness/prowler:5.55.0"
+    max_requests: 6000           # AWS: requests; Azure and Google Cloud: connections
+    max_seconds: 3600
+  trivy:                         # for the same audit's Kubernetes part: its opinion of the cluster's settings
+    enabled: false
+    image: "harness/trivy:0.77.0"
+    max_requests: 3000
+    max_seconds: 1800
   openvas:                       # not run by the harness: the XML report of the operator's own scan
     enabled: false
     report_file: ""

@@ -271,7 +271,8 @@ def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
 
 
 def _outside_application_only(_endpoint: dict) -> tuple[bool, str]:
-    """service_exposure and leaked_key run once per engagement, on the host's ports and at the keys' issuers."""
+    """service_exposure, leaked_key and setting_audit run once per engagement: on the host's ports, at the
+    keys' issuers, at the provider of an account."""
     return False, "runs once per engagement on the host's ports or at a key's issuer, not per endpoint"
 
 

@@ -69,7 +69,7 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "workflow_circumvention",
     # platform packs (P28): a page or setting of a known platform that no visitor should get (CWE-497).
     "platform_exposure",
-    "service_exposure", "leaked_key",
+    "service_exposure", "leaked_key", "insecure_setting",
     # Applications with a language model (P31).
     "system_prompt_leak", "document_instruction", "assistant_tool_call", "mcp_exposure",
     # public-backends (P12): a hosted database or file store the page reads itself hands a
@@ -392,6 +392,7 @@ _SYNONYMS: dict[str, str] = {
     "document_instruction": "document_instruction", "document instruction": "document_instruction",
     "assistant_tool_call": "assistant_tool_call", "assistant tool call": "assistant_tool_call",
     "mcp_exposure": "mcp_exposure", "mcp exposure": "mcp_exposure",
+    "insecure_setting": "insecure_setting", "insecure setting": "insecure_setting",
     "platform_exposure": "platform_exposure", "platform exposure": "platform_exposure",
     "public backend exposure": "public_backend_exposure",
     "type_confusion": "type_confusion", "type confusion": "type_confusion",

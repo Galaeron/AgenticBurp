@@ -396,6 +396,26 @@ LM Studio and Qdrant, where it was not confirmed that a login covers the questio
 notebook opened. The others: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
 Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
 
+With `infrastructure.enabled: true` below it (off as shipped) some more ports are added, and these services are asked too.
+Each is asked twice with a wrong question between, and is a finding only when it did it both times and plainly refused the wrong one.
+
+| Service | Asked | Kept |
+|---|---|---|
+| SMTP | Does it take a mail between two strange domains? Up to the recipient, then `RSET`: no mail is sent | The answer's number |
+| DNS | A transfer of the zone of the target's name or of a wildcard's base in the scope | How many records |
+| FTP, SMB | The login `anonymous`; a login with a name nobody has, taken as a guest | That it signed in |
+| LDAP, rsync, NFS | One entry without its attributes; whether an area opens; exports given to every machine | That there is one, no name |
+| SNMP | The time since its start, with the community `public` | That it answered |
+| Web ports | The login page of twelve products (firewalls, hypervisors, database consoles, VPN and mail portals) | The product and address |
+
+- A mail server or an administration login at an inner address, and portals made for users from outside, are observations.
+- `infrastructure.advisory_file` names a JSON list of `{"product", "fixed", "name", "since"}` (`since` may be left out). A service whose own
+  greeting or page gives an older version is a lead of class `supply_chain`, since a repair may be in it without a new number.
+- What SMTP shows is that the server takes such a recipient, not that it passes the mail on: many refuse or drop it later. Try that
+  with an address of your own. No finding means nothing either: the two domains asked with say that they take no mail, and a
+  server that looks this up refuses them though it may pass mail for others.
+- An FTP or SMB server writes a failed login of a made-up name into its log.
+
 **Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
 `privacy.external_lookups`) looks for keys of GitHub, GitLab, Slack, Stripe and AWS in captured answers. It uses a key only
 when `engagement_terms.key_issuers` names its issuer (`github`, `gitlab`, `slack`, `stripe`, `aws`): one read that says whose
@@ -403,6 +423,45 @@ key it is, and once an issuer the same read with a made-up key. The owner of the
 A GitLab or GitHub key is not used when the scope or a capture names a server of that kind other than the public one, since it
 may belong to that. "Refused" by the public one does not mean that the key is dead elsewhere.
 Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
+
+**Settings of a cloud account.** `validators.setting_audit.enabled: true` and one switch a provider (`aws`, `azure`, `entra`,
+`gcp`; all off as shipped; needs `active_enabled`) read the settings of an account with a login the client supplies for the test.
+
+- `engagement_terms.audit_targets` names what may be asked: `aws:<account number>`, `azure:<subscription>`, `entra:<tenant>`,
+  `gcp:<project>`. What is not named is not asked. The harness reads back who the login belongs to and stops when that is not the named account.
+- The account is in a file (`account_file`) or an environment variable (`account_env`): for AWS a credentials file with one section
+  or a `[default]` one, for Azure and Entra ID JSON with `tenant_id`, `client_id` and `client_secret`, for Google Cloud the key file
+  of a service account. It is not kept, logged, recorded or shown to a model.
+- Give it reading rights only: `SecurityAudit` (AWS), `Reader` (Azure), `Directory.Read.All`, `Policy.Read.All` and
+  `AuditLog.Read.All` (Entra ID), `Viewer` with `Security Reviewer` (Google Cloud). An account that can write, or whose rights cannot be read, gets a
+  warning and is not used unless its `allow_writing_account` is true. For AWS its own policies are read; a right that another
+  account's or a bucket's policy gives it is not seen there. For Google Cloud some twenty writing rights are asked about, and the token carries the read-only scope.
+- Read are: storage open to everybody, copies of disks and databases shared with everybody, administration ports open to the
+  world, administrators without a second factor, keys older than a year, the audit log, roles anybody may take, users who can raise
+  their own rights, the metadata service of version 1, and guests' rights. Not every provider has each; the report lists those read.
+- A finding (class `insecure_setting`) is a setting that broke its rule in two reads, while the provider refused the same question
+  with a made-up login. A public website's storage, a port of a machine that is off and a grant with a condition are
+  observations. A setting the account may not read is listed as "could not test", never as fine.
+- With `outside_tools.enabled` and `outside_tools.prowler.enabled` (image: `tools/prowler.Dockerfile`), Prowler then runs a pinned list of checks
+  over the same account. What it alone says is a lead. For AWS it gets made-up keys, and the harness signs only its reads.
+  For Azure and Google Cloud its traffic cannot be read: the account goes into its container in memory, connections are
+  counted instead of requests, and the account's rights are what keeps it to reading.
+- Azure, Google Cloud and Entra ID have so far only been tried against answers made by hand. Try an account of your own first.
+- The report is under `crawl_loop.setting_audit`. `forbidden_tool_categories` knows Prowler and Trivy as `setting_audit`.
+
+**Settings of Kubernetes and Docker.** Two more kinds of the same audit, with the same rules for accounts and findings.
+
+- `kubernetes`: name the cluster as `kubernetes:https://<host>:<port>`. The account is a kubeconfig whose user has a token
+  (`kubectl create token`); a client certificate, a login program and a switched-off certificate check are refused. The cluster's
+  own access question says what the account may do, in each namespace; one right beyond reading makes it a writing account. Give it `get` and `list` on
+  pods, namespaces, network policies and the roles with their bindings. The built-in `view` role lacks the last.
+- Read are: programs that may do everything, privileged containers, folders of the machine in a container, namespaces without
+  a network rule, and a dashboard whose login can be skipped. System programs of the cluster are observations. No command is run
+  in a pod, no pod is made, and no Secret is read: whether the account could list them is asked and reported.
+- `outside_tools.trivy` (image: `tools/trivy.Dockerfile`) adds Trivy's opinion as leads. It gets a kubeconfig without a token; the harness lets
+  only reads through and adds the token itself.
+- `docker`: name the socket as `docker:/run/docker.sock`. Whoever opens it may do everything, so it always needs
+  `allow_writing_account: true`; the harness sends GET alone, for the version, the list of containers and their settings.
 
 **Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and
 `privacy.external_lookups`) asks public services what they show about the target. They learn who is tested, so each needs its

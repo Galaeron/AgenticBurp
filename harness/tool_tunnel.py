@@ -46,6 +46,7 @@ class ToolTunnel:
         self.refused: dict[str, int] = {}
         self.foreign: list[str] = []
         self.stop_reason = ""
+        self.tunnel_seconds, self.tunnel_bytes = TUNNEL_SECONDS, TUNNEL_BYTES
         self._server: asyncio.base_events.Server | None = None
         self._tasks: set[asyncio.Task] = set()
 
@@ -88,8 +89,9 @@ class ToolTunnel:
                 raise
             try:
                 writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                async with asyncio.timeout(TUNNEL_SECONDS):
-                    await asyncio.gather(_copy(reader, up_writer), _copy(up_reader, writer))
+                async with asyncio.timeout(self.tunnel_seconds):
+                    await asyncio.gather(_copy(reader, up_writer, self.tunnel_bytes),
+                                         _copy(up_reader, writer, self.tunnel_bytes))
             finally:
                 up_writer.close()
         except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError,
@@ -112,7 +114,8 @@ class ToolTunnel:
         host, _, port = (words[1] if len(words) == 3 else "").rpartition(":")
         if len(words) != 3 or words[0] != "CONNECT" or not port.isdigit():
             return self._refuse("bad_request")
-        if (host.strip("[]").lower().rstrip("."), int(port)) != (self.host, self.target_port):
+        name = host.strip("[]").lower().rstrip(".")
+        if not self.serves(name, int(port)):
             if len(self.foreign) < 10:
                 self.foreign.append(f"{host[:253]}:{port}")
             return self._refuse("out_of_scope", stop=True)
@@ -121,10 +124,8 @@ class ToolTunnel:
         if self.forwarded >= self.max_connections:
             return self._refuse("tool_cap", stop=True)
         self.forwarded += 1         # reserved before any await
-        await global_throttle.acquire_origin(self._origin, capability=self.capability)
         try:
-            sock = await asyncio.to_thread(admitted_socket.open_socket, self.run, self.url,
-                                           capability=self.capability, timeout=_CONNECT_SECONDS)
+            sock = await self.connect(name, int(port))
         except admitted_socket.SocketRefused as exc:
             self.forwarded -= 1
             log.info("tool tunnel: the run refused a connection: %s", exc)
@@ -135,14 +136,22 @@ class ToolTunnel:
         sock.setblocking(False)
         return sock
 
+    def serves(self, host: str, port: int) -> bool:
+        return (host, port) == (self.host, self.target_port)
+
+    async def connect(self, host: str, port: int):
+        """The socket of one admitted connection, opened by the run in its turn."""
+        await global_throttle.acquire_origin(self._origin, capability=self.capability)
+        return await asyncio.to_thread(admitted_socket.open_socket, self.run, self.url,
+                                       capability=self.capability, timeout=_CONNECT_SECONDS)
+
     def _refuse(self, reason: str, *, stop: bool = False) -> None:
         self.refused[reason] = self.refused.get(reason, 0) + 1
         if stop:
             self.stop_reason = self.stop_reason or reason
 
 
-async def _copy(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
-    left = TUNNEL_BYTES
+async def _copy(source: asyncio.StreamReader, sink: asyncio.StreamWriter, left: int) -> None:
     try:
         while left > 0 and (chunk := await source.read(min(65536, left))):
             left -= len(chunk)

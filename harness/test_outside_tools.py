@@ -759,8 +759,8 @@ class InsideAnEngagement(unittest.TestCase):
     def test_off_as_shipped_and_forced_off_by_passive_only(self):
         section = config_model.build_config({}).typed.outside_tools
         self.assertFalse(section.enabled)
-        self.assertEqual({*ENTRIES, *operator_reports.REPORTS}, set(type(section).model_fields) - {"enabled", "max_leads"})
-        self.assertFalse(any(getattr(section, name).enabled for name in (*ENTRIES, *operator_reports.REPORTS)))
+        self.assertEqual({*ENTRIES, *operator_reports.REPORTS, *stage.AUDIT_TOOLS}, set(type(section).model_fields) - {"enabled", "max_leads"})
+        self.assertFalse(any(getattr(section, name).enabled for name in (*ENTRIES, *operator_reports.REPORTS, *stage.AUDIT_TOOLS)))
         self.assertIn("outside_tools.enabled", config_schema._PASSIVE_FORCE_OFF_KNOBS)
 
 

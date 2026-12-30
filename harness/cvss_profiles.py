@@ -311,6 +311,7 @@ UNMAPPED: dict[str, str] = {
     "business_logic_enhanced": "umbrella, as business_logic",
     "misconfig": "umbrella: security misconfiguration spans many weaknesses",
     "oauth": "umbrella: redirect_uri, state and token-handling flaws",
+    "insecure_setting": "umbrella: each rule of the setting audits has its own severity",
     "ai_llm": "spans prompt injection and insecure output handling",
     "anomaly": "an unexplained behaviour, not a named weakness",
     "recon": "attack-surface mapping, not a weakness",

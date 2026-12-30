@@ -43,6 +43,8 @@ NO_PAGE: dict[str, str] = {
                       + "; its safe look-alikes are in testing_fixtures/platform_pages.py",
     "service_exposure": "asks ports beside the application, once a run, and " + _OFF
                         + "; its safe look-alikes are in test_service_exposure.py",
+    "setting_audit": "asks a cloud provider about an account, once a run, and " + _OFF
+                     + "; its safe look-alikes are in test_setting_audits.py",
     "leaked_key": "asks the issuers of keys, once a run, and " + _OFF
                   + "; its safe look-alikes are in test_service_exposure.py",
     "public_backends": "asks other hosts than the application's, once a run, and " + _OFF

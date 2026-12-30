@@ -243,6 +243,7 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-AI-DOCUMENT-01": ("document_instruction", "prompt_canary"),
     "AV-AI-TOOLS-01": ("assistant_tool_call", "assistant_tools"),
     "AV-AI-MCP-01": ("mcp_exposure", "mcp_server"),
+    "AV-SETTING-01": ("insecure_setting", "setting_audit"),
     "AV-PLATFORM-01": ("platform_exposure", "platform_packs"),
     "AV-BACKEND-PUBLIC-01": ("public_backend_exposure", "public_backends"),
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
@@ -505,7 +506,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 161)
+        self.assertEqual(rep["totals"]["requirements"], 162)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)
