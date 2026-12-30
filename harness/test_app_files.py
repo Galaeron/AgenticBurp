@@ -268,8 +268,9 @@ class SecretTests(unittest.TestCase):
         password = "Tr4vel!ing-Salesman"
         text = (f"const t = '{make.TOKEN}'\nconst db = 'postgres://shop:{password}@db.shop.test/x'\n"
                 f"fetch('https://shop.test/hook/{make.TOKEN}?t={password}')\nconst apiSecret = 'k3J9x!vQ2m8Z'\n{make.PEM}")
-        report = read(make.archive({"src/app.js": text, f"{make.TOKEN}.txt": "x"}))
+        report = read(make.archive({"src/app.js": text, f"{make.TOKEN}.txt": "fetch('/api/of/a/file')"}))
         rows = report.rows()
+        self.assertIn("/api/of/a/file", {r["address"] for r in rows["routes"]})      # its file is named by a token
         self.assertEqual({s["kind"]: s["state"] for s in rows["secrets"]}, {
             "GitHub token": SHOWN, "Login in a postgres address": SHOWN, "Value named Secret": LEAD, "Private key": SHOWN})
         for shown in (json.dumps(rows), as_text(rows)):

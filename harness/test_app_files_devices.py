@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from harness.app_files import reading
-from harness.app_files.box import Limits
+from harness.app_files.box import Box, Limits
 from harness.app_files.report import LEAD, LOOKS_LIKE, SHOWN, as_text
 from harness.testing_fixtures import app_files as make, device_files as device
 from harness.testing_fixtures.machine_speed import allowance
@@ -102,7 +102,9 @@ class FirmwareTests(unittest.TestCase):
         at = image.index(struct.pack("<HhHH", 0, 0, 2, 0) + b"b")       # the entry b of the folder a, a file: its inode is the first
         folder = 32                                                         # and that of a follows it
         looped = image[:at] + struct.pack("<HhHH", folder, 0, 1, 0) + image[at + 8:]
-        self.assertLess(len(read(looped).incomplete), 5)
+        used = Box(Limits())
+        read(looped, box=used)
+        self.assertLess(used.entries, 8)
 
 
 class ProgramTests(unittest.TestCase):
@@ -174,7 +176,7 @@ class CaptureTests(unittest.TestCase):
     def test_look_alikes(self):
         server = "10.0.0.1"
         for port, sent in ((80, [b"GET /a?page=password HTTP/1.1\r\nHost: shop.test\r\n\r\n"]), (21, [b"USER anonymous\r\nPASS a@b.test\r\n"]),
-                           (587, [b"EHLO x\r\nSTARTTLS\r\n", b"\x16\x03\x01AUTH PLAIN x\r\n"]), (1883, [b"\x10\x0d\0\x04MQTT\x04\x02\0\x3c\0\x01a"]),
+                           (587, [b"EHLO x\r\nSTARTTLS\r\n", b"\x16\x03\x01\r\nAUTH PLAIN x\r\n"]), (1883, [b"\x10\x0d\0\x04MQTT\x04\x02\0\x3c\0\x01a"]),
                            (389, [b"\x30\x0c\x02\x01\x01\x60\x07\x02\x01\x03\x04\x00\x80\x00"]), (23, [b"\xff\xfb\x18\xff\xfd\x01"])):
             with self.subTest(port):
                 self.assertEqual(self.shown(device.connection(server, port, sent)).notes, [])
