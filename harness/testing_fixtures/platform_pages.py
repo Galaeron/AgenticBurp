@@ -37,7 +37,25 @@ SIGNS: dict[str, tuple[dict[str, str], str]] = {
     "rails": ({"X-Runtime": "0.012345"}, '<meta name="csrf-param" content="authenticity_token" />'),
     "go": ({"Server": "Caddy"}, ""),
     "php": ({"X-Powered-By": "PHP/8.3"}, '<a href="/index.php">x</a>'),
+    "wordpress": ({"Link": '</wp-json/>; rel="https://api.w.org/"'}, '<meta name="generator" content="WordPress 6.1.1" />'),
+    "drupal": ({"X-Generator": "Drupal 10 (https://www.drupal.org)"}, '<script src="/core/misc/drupal.js?v=10.1.1"></script>'),
+    "joomla": ({"Set-Cookie": "0123456789abcdef0123456789abcdef=x; Path=/"},
+               '<meta name="generator" content="Joomla! - Open Source Content Management">'),
+    "magento": ({"Set-Cookie": "mage-messages=x; Path=/"}, '<script type="text/x-magento-init">{}</script>'),
+    "prestashop": ({"Set-Cookie": "PrestaShop-0123456789abcdef0123456789abcdef=x; Path=/"}, "<script>var prestashop = {};</script>"),
+    "moodle": ({"Set-Cookie": "MoodleSession=x; Path=/"}, '<meta name="keywords" content="moodle, Home" />'),
 }
+
+_DRUPAL_INSTALL = ('<title>Choose language | Drupal</title><body class="install-page db-offline"><span class="site-version">10.1.1</span>'
+                   '<form class="x" data-drupal-selector="install-select-language-form" action="/core/install.php"></form>')
+_MOODLE_INSTALL = ('<title>Installation | Moodle 4.1.2 (Build: 20230313)</title><form id="installform" method="post" '
+                   'action="install.php"></form>')
+PASSWORD = '<input type="password" name="new_password">'
+
+
+def _listing(path: str) -> str:
+    return f'<html><title>Index of {path}</title><h1>Index of {path}</h1><a href="../">../</a><a href="a.pdf">a.pdf</a></html>'
+
 
 ITEMS: dict[str, tuple[str, int, str, str]] = {
     "nextjs-source-map": ("/_next/static/chunks/main-1a2b.js.map", 200, JSON, json.dumps(
@@ -59,7 +77,8 @@ ITEMS: dict[str, tuple[str, int, str, str]] = {
                                            f"<p><code>Rails.root: /srv/{SECRET}</code></p>"),
     "rails-info": ("/rails/info/properties", 200, HTML, "".join(
         f'<tr><td class="name">{n}</td><td class="value">{SECRET}</td></tr>'
-        for n in ("Rails version", "Ruby version", "Database schema version"))),
+        for n in ("Rails version", "Ruby version", "RubyGems version", "Rack version", "Middleware", "Application root",
+                  "Environment"))),
     "go-expvar": ("/debug/vars", 200, JSON, json.dumps({"cmdline": ["/srv/app", SECRET], "memstats": {"Alloc": 1, "HeapSys": 2}})),
     "go-pprof": ("/debug/pprof/", 200, HTML, "<title>/debug/pprof/</title><p>Types of profiles available:</p>"
                                              '<a href="goroutine?debug=1">goroutine</a>'),
@@ -67,6 +86,50 @@ ITEMS: dict[str, tuple[str, int, str, str]] = {
     "php-errors-shown": ("/phpinfo.php", 200, HTML, _INFO),
     "php-packages": ("/vendor/composer/installed.json", 200, JSON, json.dumps(
         {"packages": [{"name": "a/b", "version_normalized": "1.0.0.0"}], "dev-package-names": []})),
+    "wordpress-settings-backup": ("/wp-config.php.bak", 200, TEXT, "<?php\ndefine( 'DB_NAME', 'shop' );\n"
+                                  f"define( 'DB_PASSWORD', '{SECRET}' );\ndefine( 'AUTH_KEY', '{SECRET}' );\n"),
+    "wordpress-installer": ("/wp-admin/install.php", 200, HTML, "<title>WordPress &rsaquo; Installation</title><h1>Welcome</h1>"
+                            f'<form id="setup" method="post" action="install.php?step=2" novalidate="novalidate">{PASSWORD}</form>'),
+    "wordpress-log": ("/wp-content/debug.log", 200, TEXT, f"[30-Dec-2026 07:13:46 UTC] PHP Warning:  {SECRET} in /srv/a.php on line 1\n"),
+    "wordpress-accounts": ("/wp-json/wp/v2/users", 200, JSON, json.dumps(
+        [{"id": 1, "name": SECRET, "slug": SECRET, "_links": {}}], separators=(",", ":"))),
+    "wordpress-files": ("/wp-content/uploads/", 200, HTML, _listing("/wp-content/uploads/")),
+    "wordpress-version": ("/wp-links-opml.php", 200, "text/xml", '<?xml version="1.0"?>\n<opml version="1.0">\n<head>'
+                          '<!-- generator="WordPress/6.1.1" --></head></opml>'),
+    "drupal-settings-backup": ("/sites/default/settings.php.bak", 200, TEXT, "<?php\n$databases['default'] = ['password' => "
+                               f"'{SECRET}'];\n$settings['hash_salt'] = '{SECRET}';\n"),
+    "drupal-installer": ("/core/install.php", 200, HTML, _DRUPAL_INSTALL),
+    "drupal-accounts": ("/jsonapi/user/user", 200, JSON, json.dumps({"jsonapi": {"version": "1.0"}, "links": {"self": {}}, "data": [
+        {"type": "user--user", "id": "0", "attributes": {"display_name": SECRET}}]})),
+    "drupal-files": ("/sites/default/files/", 200, HTML, _listing("/sites/default/files/")),
+    "drupal-version": ("/core/install.php", 200, HTML, _DRUPAL_INSTALL),
+    "joomla-settings-backup": ("/configuration.php.bak", 200, TEXT, "<?php\nclass JConfig {\n\tpublic $user = 'shop';\n"
+                               f"\tpublic $password = '{SECRET}';\n\tpublic $secret = '{SECRET}';\n}}"),
+    "joomla-installer": ("/installation/index.php", 200, HTML, "<title>Joomla: Web Installer</title>"
+                         f'<form action="index.php" method="post" id="adminForm">{PASSWORD}</form>'),
+    "joomla-accounts": ("/api/index.php/v1/users", 200, JSON, json.dumps({"links": {"self": "x"}, "data": [
+        {"type": "users", "id": "1", "attributes": {"id": 1, "username": SECRET}}]})),
+    "joomla-files": ("/media/system/", 200, HTML, _listing("/media/system/")),
+    "joomla-version": ("/administrator/manifests/files/joomla.xml", 200, "text/xml", '<?xml version="1.0"?>\n<extension type="file" '
+                       'method="upgrade">\n<name>files_joomla</name>\n<version>4.2.7</version></extension>'),
+    "magento-settings": ("/app/etc/env.php.bak", 200, TEXT, "<?php\nreturn [\n    'backend' => [],\n    'crypt' => [\n"
+                         f"        'key' => '{SECRET}'\n    ],\n    'db' => []\n];"),
+    "magento-1-settings": ("/app/etc/local.xml", 200, "text/xml", f"<config><global><crypt><key>{SECRET}</key></crypt><resources>"
+                           f"<default_setup><connection><password>{SECRET}</password></connection></default_setup></resources></global></config>"),
+    "magento-installer": ("/setup/", 200, HTML, '<html ng-app="magentoSetup"><title>Setup Tool</title></html>'),
+    "magento-description": ("/rest/all/schema", 200, JSON, json.dumps({"swagger": "2.0", "info": {"title": "Shop"}, "definitions": {},
+                            "paths": {"/V1/a": {"get": {"operationId": "catalogProductV1GetGet"}}}})),
+    "magento-version": ("/magento_version", 200, TEXT, "Magento/2.4 (Community)"),
+    "prestashop-settings": ("/app/config/parameters.yml", 200, TEXT, f"parameters:\n  database_password: {SECRET}\n  cookie_key: {SECRET}\n"),
+    "prestashop-installer": ("/install/index.php", 200, HTML, '<title>PrestaShop Installation Assistant</title><script src="theme/js/'
+                             f"install.js\"></script><script>var ps_version = '8.1.0';</script>{PASSWORD}"),
+    "prestashop-version": ("/docs/CHANGELOG.txt", 200, TEXT, "Copyright since 2007 PrestaShop SA and Contributors\n\n"
+                           "####################\n#   v8.1.0 - (2023-06-01)\n####################\n#   v8.0.0 - (2022-10-01)\n"),
+    "moodle-settings-backup": ("/config.php.bak", 200, TEXT, f"<?php\n$CFG->dbpass    = '{SECRET}';\n$CFG->dataroot  = '/srv/{SECRET}';\n"),
+    "moodle-installer": ("/install.php", 200, HTML, _MOODLE_INSTALL),
+    "moodle-installer-version": ("/install.php", 200, HTML, _MOODLE_INSTALL),
+    "moodle-version": ("/lib/upgrade.txt", 200, TEXT, "This files describes API changes in core libraries and APIs,\ninformation provided "
+                       "here is intended especially for developers.\n\n=== 4.1 ===\n\n* x\n\n=== 4.0 ===\n"),
 }
 
 
@@ -84,6 +147,18 @@ def express_cookie(key: str) -> str:
 
 COOKIES = {"flask-example-key": ("session", flask_cookie, "dev"), "nestjs-example-key": ("connect.sid", express_cookie, "my-secret")}
 MEMBER = "<html><title>Reports</title><h1>Quarterly reports</h1><p>" + " ".join(f"entry{n} figure{n}" for n in range(60)) + "</p></html>"
+
+_UUID = "0c3d45d4-6bc1-481c-b64d-87125a67f81e"
+# {item: (address, the page a logged-in user gets there, the header value part that opens it or "")}
+MEMBERS = {
+    "nextjs-middleware-bypass": ("/reports", MEMBER, "middleware:middleware"),
+    "wordpress-draft": ("/wp-json/wp/v2/posts/7", json.dumps(
+        {"id": 7, "status": "draft", "type": "post", "title": {"rendered": "Hidden plan"},
+         "content": {"rendered": "Quarter figures for the board alone"}, "author": 1}), ""),
+    "drupal-draft": (f"/jsonapi/node/article/{_UUID}", json.dumps({"jsonapi": {"version": "1.0"}, "data": {
+        "type": "node--article", "id": _UUID, "attributes": {"drupal_internal__nid": 7, "status": False, "title": "Hidden plan",
+                                                             "body": {"value": "Quarter figures for the board alone"}}}}), ""),
+}
 
 
 def handler(pack: str, wrong: Iterable[str] = (), *, key: str = "", everything: bool = False, hidden: bool = False,
@@ -105,10 +180,13 @@ def handler(pack: str, wrong: Iterable[str] = (), *, key: str = "", everything: 
             out["Set-Cookie"] = f"session={flask_cookie('a key of its own')}; Path=/"
         if key and path == "/":
             name, make = next((n, m) for item, (n, m, _) in COOKIES.items() if item.startswith(pack))
-            out["Set-Cookie"] = f"{name}={make(key)}; Path=/; HttpOnly"
-        if path == "/reports" and pack == "nextjs":
-            bypass = "nextjs-middleware-bypass" in wrong and "middleware:middleware" in headers.get("x-middleware-subrequest", "")
-            return (200, out, MEMBER) if "cookie" in headers or bypass else (307, {**out, "Location": "/login"}, "")
+            if f"{name}=" not in headers.get("cookie", ""):     # as express-session: no new cookie for a known visitor
+                out["Set-Cookie"] = f"{name}={make(key)}; Path=/; HttpOnly"
+        for item, (at, page, value) in MEMBERS.items():
+            if path == at and item.startswith(pack):
+                opened = "cookie" in headers or (item in wrong and value in headers.get("x-middleware-subrequest", ""))
+                return (200, out, page) if opened else (307, {**out, "Location": "/login"}, "") if pack == "nextjs" else (
+                    401, {**out, "Content-Type": JSON}, '{"code":"rest_forbidden","message":"Sorry, you are not allowed to do that."}')
         if path != "/":
             for item in wrong:
                 at, status, kind, body = ITEMS.get(item, ("", 0, "", ""))

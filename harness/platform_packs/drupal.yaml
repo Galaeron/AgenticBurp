@@ -1,0 +1,82 @@
+name: drupal
+label: Drupal
+signs:
+  - {kind: header, name: x-generator, pattern: '^Drupal \d'}
+  - {kind: path, pattern: '^/(core/(misc|themes|modules|assets)|sites/(default|all)/(files|themes|modules))/'}
+  - {kind: text, pattern: '<meta name="Generator" content="Drupal \d|data-drupal-selector="|Drupal\.settings'}
+items:
+  - id: drupal-settings-backup
+    title: A copy of the settings file is served as text
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-530
+    severity: high
+    fix: Delete the copy, then change the password of the database and the hash salt.
+    source: https://www.drupal.org/docs/administering-a-drupal-site/security-in-drupal
+    paths: [/sites/default/settings.php.bak, /sites/default/settings.php.old, /sites/default/settings.php.save,
+            /sites/default/settings.php~, /sites/default/settings.txt]
+    markers: ['\$databases\b', "\\$(settings\\['hash_salt'\\]|drupal_hash_salt)"]
+    names: "(?m)^\\s*\\$(?:settings\\[')?(\\w+)"
+  - id: drupal-installer
+    title: The installer is still open (seen, nothing sent)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Finish the installation, or take the site off the network until then.
+    source: https://www.drupal.org/docs/installing-drupal
+    paths: [/core/install.php]
+    password_page: true
+    markers: ['<body class="install-page', '<form [^>]*data-drupal-selector="install-']
+  - id: drupal-draft
+    title: An unpublished page of the run's own account is shown to a visitor
+    proof: shown
+    control: refused_visitor
+    class: auth
+    cwe: CWE-862
+    severity: medium
+    fix: Take "view any unpublished content" from the anonymous role and check the modules that grant access.
+    source: https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module
+    address: '^/jsonapi/node/\w+/[0-9a-f-]{36}$'
+    markers: ['"status"\s*:\s*false', '"drupal_internal__nid"']
+  - id: drupal-accounts
+    title: The list of accounts is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-200
+    severity: low
+    fix: Take "view user information" from the anonymous role.
+    source: https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module
+    paths: [/jsonapi/user/user]
+    json: [jsonapi, data, links]
+    markers: ['"type"\s*:\s*"user--user"', '"display_name"']
+    count: data
+  - id: drupal-files
+    title: The folder of uploaded files shows its list
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-548
+    severity: low
+    fix: Switch directory lists off in the web server.
+    source: https://www.drupal.org/docs/administering-a-drupal-site/security-in-drupal
+    paths: [/sites/default/files/]
+    markers: ['<title>Index of /sites/default/files/?</title>', '<a href="(\.\./|/sites/default/)"']
+  - id: drupal-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://www.drupal.org/about/core/policies/core-release-cycles/schedule
+    paths: [/core/install.php, /CHANGELOG.txt]
+    markers: ['<body class="install-page|\A\s*Drupal \d', 'Drupal']
+    setting: '<span class="site-version">([\d.]+)</span>|\A\s*Drupal ([\d.]+), \d{4}-'
+    ecosystem: composer
+    package: drupal/core

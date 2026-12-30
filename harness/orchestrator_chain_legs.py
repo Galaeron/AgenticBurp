@@ -272,7 +272,8 @@ class ChainLegsMixin:
         from harness.validators import platform_packs_validator as check
         try:
             report = await platform_pack_run.run(
-                args, legs._all_captured, lambda exchange: bound.case(check.FINDING_CLASS, exchange).case_id)
+                args, legs._all_captured, lambda exchange: bound.case(check.FINDING_CLASS, exchange).case_id,
+                self.gha_client.snapshot if self.gha_enabled else None)
             if report is None:
                 return
             found = []

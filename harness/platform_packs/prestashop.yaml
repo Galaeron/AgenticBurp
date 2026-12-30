@@ -1,0 +1,47 @@
+name: prestashop
+label: PrestaShop
+signs:
+  - {kind: header, name: powered-by, pattern: '^PrestaShop'}
+  - {kind: cookie, pattern: '^PrestaShop-[0-9a-f]{32}$'}
+  - {kind: text, pattern: '\bvar prestashop = \{|<meta name="generator" content="PrestaShop"'}
+  - {kind: path, pattern: '^/modules/(ps|block)_?\w+/'}
+items:
+  - id: prestashop-settings
+    title: The settings file, or a copy of it, is served as text
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-530
+    severity: high
+    fix: Block the folder app in the web server and delete the copy, then change the password of the database and the keys.
+    source: https://devdocs.prestashop-project.org/9/development/configuration/
+    paths: [/app/config/parameters.php.bak, /app/config/parameters.php.old, /app/config/parameters.php~, /app/config/parameters.yml]
+    markers: ["\\bdatabase_password\\b", "\\bcookie_(key|iv)\\b"]
+    names: "(?m)^\\s*'?(\\w+)'?\\s*(?:=>|:)"
+  - id: prestashop-installer
+    title: The installer is still open (seen, nothing sent)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Finish the installation and delete the folder install.
+    source: https://devdocs.prestashop-project.org/9/basics/installation/
+    paths: [/install/index.php, /install-dev/index.php]
+    password_page: true
+    markers: ['<title>PrestaShop[^<]*</title>', 'var ps_version = ', 'theme/js/install\.js']
+  - id: prestashop-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current and leave the folder docs out of the web root.
+    source: https://devdocs.prestashop-project.org/9/basics/keeping-up-to-date/
+    paths: [/docs/CHANGELOG.txt]
+    markers: ['PrestaShop SA', '#\s+v\d+\.\d+[\d.]* - \(']
+    setting: '^#\s+v(\d+(?:\.\d+)+) - \('
+    ecosystem: composer
+    package: prestashop/prestashop

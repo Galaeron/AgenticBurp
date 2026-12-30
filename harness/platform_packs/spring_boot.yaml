@@ -9,6 +9,7 @@ fixed:
     markers: ['^\s*\{', '"status"\s*:\s*"(UP|DOWN|OUT_OF_SERVICE|UNKNOWN)"']
 items:
   - id: spring-description
+    observation: true
     title: The description of the whole API is readable without a login
     proof: page
     control: beside_and_known_page

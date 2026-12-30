@@ -44,20 +44,23 @@ def capture(url: str, headers=None) -> HttpExchange:
                         response_body=body)
 
 
-def run(app: LoopbackApp, pack, captures=None, *, limits=None, before=(), active=True, budget=None):
+def run(app: LoopbackApp, pack, captures=None, *, limits=None, before=(), active=True, budget=None, advisories=None):
     """(report, findings, addresses the check asked for, the context's evidence as text)."""
     async def go():
         ctx = RunContext.create(run_id="pp", allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": active}, max_requests=budget)
         async with ctx:
             seen = [capture(app.base + "/")] if captures is None else captures
-            if pack.name == "nextjs" and captures is None:
-                seen.append(capture(app.base + "/reports", {"Cookie": "sid=member"}))
+            if captures is None:
+                seen += [capture(app.base + at, {"Cookie": "sid=member"}) for item, (at, _, _) in pages.MEMBERS.items()
+                         if item.startswith(pack.name)]
             if pack.name == "go" and captures is None:
                 seen.append(capture(app.base + "/missing"))
             for url in before:
                 await ctx.target_transport().execute(TypedRequest("GET", app.base + url), capability="surface_discovery")
             app.sent.clear()
-            report = await check.check_origin(ctx, app.base, [pack], seen, limits or check.Limits(), lambda _ex: "case")
+            app.headers_sent.clear()
+            report = await check.check_origin(ctx, app.base, [pack], seen, limits or check.Limits(), lambda _ex: "case",
+                                              advisories)
             stored = json.dumps([str(getattr(a, "response_body", a)) for a in ctx.ledger.artifacts()], default=str) \
                 if hasattr(getattr(ctx, "ledger", None), "artifacts") else ""
             return report, list(check.finding_records(report)), [p for _, p, _ in app.sent], stored
@@ -78,7 +81,7 @@ class EveryItemTests(unittest.TestCase):
         self.assertGreaterEqual(len(PACKS), 10)
         for pack, item in EVERY:
             with self.subTest(item=item.id):
-                self.assertTrue(item.id in pages.ITEMS or item.id in pages.COOKIES or item.proof == "shown")
+                self.assertTrue(item.id in pages.ITEMS or item.id in pages.COOKIES or item.id in pages.MEMBERS)
                 self.assertEqual(item.control, platform_packs.CONTROLS[item.proof])
 
     def test_found_when_wrong_and_silent_when_patched(self):
@@ -87,14 +90,17 @@ class EveryItemTests(unittest.TestCase):
                 with wrong_server(pack, item) as app:
                     report, found, sent, stored = run(app, pack)
                     self.assertTrue(report.packs[0].recognised, report.to_dict())
-                    self.assertEqual(status_of(report, item), "confirmed", report.to_dict())
+                    self.assertEqual(status_of(report, item), "observed" if item.observation else "confirmed", report.to_dict())
                     self.assertEqual({m for m, _, _ in app.sent}, {"GET"})
                 self.assertEqual(report.requests, len(sent))
                 self.assertLessEqual(len(sent), check.Limits().per_pack)
                 finding, result, _ = next(r for r in found if r[0]["platform_item"] == item.id)
-                self.assertEqual((result.status, finding["severity"]), ("confirmed", item.severity))
-                self.assertTrue(result.artifacts if hasattr(result, "artifacts") else True)
-                for text in (json.dumps([report.to_dict(), finding, vars(result)], default=str), stored):
+                if item.observation:        # told, and nothing that could become a confirmation
+                    self.assertEqual((result, finding["severity"], finding["confirmed"]), (None, "info", False))
+                    self.assertTrue(finding["summary"].startswith("Observation: "))
+                else:
+                    self.assertEqual((result.status, finding["severity"]), ("confirmed", item.severity))
+                for text in (json.dumps([report.to_dict(), finding, vars(result) if result else {}], default=str), stored):
                     self.assertNotIn(pages.SECRET, text)
                 with pages.server(pack.name) as app:
                     report, found, _, _ = run(app, pack)
@@ -144,6 +150,13 @@ class LookAlikeTests(unittest.TestCase):
         body = pages.ITEMS["spring-h2-console"][3] + '<input type="password" name="p">'
         self.silent(pages.server("spring_boot", override=lambda m, p, h: (200, {}, body) if p.startswith("/h2") else None), "spring_boot")
 
+    def test_an_installer_that_is_done(self):
+        done = {"wordpress": ("/wp-admin/install.php", "<title>WordPress &rsaquo; Installation</title><h1>Already Installed</h1>"),
+                "drupal": ("/core/install.php", '<title>Drupal already installed | Drupal</title><body class="install-page">')}
+        for pack, (at, body) in done.items():
+            with self.subTest(pack=pack):
+                self.silent(pages.server(pack, override=lambda m, p, h, at=at, b=body: (200, {}, b) if p == at else None), pack)
+
     def test_a_debug_page_without_debugging_and_a_copy_of_one(self):
         copy = pages.ITEMS["django-debug"][3].replace("{token}", "accounts")
         self.silent(pages.server("django", override=lambda m, p, h: (404, {}, copy) if p != "/" else None), "django")
@@ -177,6 +190,93 @@ class LookAlikeTests(unittest.TestCase):
         blog = HttpExchange(url="http://127.0.0.1:9/blog", method="GET", response_status=200, response_headers={},
                             response_body='We use <input type="hidden" name="csrfmiddlewaretoken"> and DEBUG = True')
         self.assertEqual(list(check.signs_of(PACKS["django"], [blog])), ["text"])
+
+
+class SignedTests(unittest.TestCase):
+    def test_every_read_comes_without_a_cookie(self):
+        """express-session sets no new cookie for a visitor who brings one, and "/" was asked for before (a control)."""
+        for pack, item in EVERY:
+            if item.proof != "signed":
+                continue
+            with self.subTest(item=item.id), wrong_server(pack, item) as app:
+                report, _, _, _ = run(app, pack)
+                self.assertEqual(status_of(report, item), "confirmed", report.to_dict())
+                self.assertEqual([h["cookie"] for (_, path, _), h in zip(app.sent, app.headers_sent)
+                                  if "cookie" in h and path == "/"], [])
+
+
+class ShownTests(unittest.TestCase):
+    ITEM, PACK = "wordpress-draft", "wordpress"
+
+    def status(self, wrong=(), captures=None, override=None):
+        with pages.server(self.PACK, wrong, override=override) as app:
+            report, found, _, _ = run(app, PACKS[self.PACK], captures(app) if captures else None)
+        return next(t for t in report.packs[0].tried if t.item.id == self.ITEM), found
+
+    def test_without_a_header(self):
+        """The same address without a login, beside an object that does not exist."""
+        tried, found = self.status([self.ITEM])
+        self.assertEqual((tried.status, tried.facts), ("confirmed", "the page of a logged-in user came without a login"))
+        self.assertEqual([f["vulnerability_class"] for f, _, _ in found], ["auth"])
+        self.assertEqual(self.status()[0].status, "not_seen")
+
+    def test_a_published_page_or_one_seen_without_a_login_is_nothing(self):
+        at, page, _ = pages.MEMBERS[self.ITEM]
+        published = page.replace('"draft"', '"publish"')
+
+        def everybody(body):
+            return lambda m, p, h: (200, {"Content-Type": pages.JSON}, body) if p == at else None
+        self.assertEqual(self.status(override=everybody(published))[0].status, "nothing_to_ask")
+        self.assertEqual(self.status(override=everybody(page), captures=lambda app: [
+            capture(app.base + "/"), capture(app.base + at)])[0].status, "nothing_to_ask")
+        # A draft when it was captured, published since.
+        since = lambda m, p, h: (200, {"Content-Type": pages.JSON}, page if "cookie" in h else published) if p == at else None  # noqa: E731
+        self.assertEqual(self.status(override=since)[0].status, "not_seen")
+
+    def test_every_object_opens_the_same_page(self):
+        at, page, _ = pages.MEMBERS[self.ITEM]
+        tried, _ = self.status(override=lambda m, p, h: (200, {"Content-Type": pages.JSON}, page) if "/posts/" in p else None)
+        self.assertEqual((tried.status, tried.note), ("not_seen", "a visitor gets this page anyway"))
+
+
+class VersionTests(unittest.TestCase):
+    FILE = [{"ecosystem": "composer", "package": "drupal/core", "ghsa_id": f"GHSA-{n}", "cve_id": cve, "vulnerable_range": r}
+            for n, (cve, r) in enumerate([("CVE-2099-0001", ">= 10.0, < 10.1.4"), ("CVE-2099-0002", "< 10.1.1"),
+                                          (None, ">= 10.1.0, < 10.2.0"), ("CVE-2099-0004", "< 10.1.0-beta2")])]
+
+    def facts(self, advisories):
+        item = next(i for i in PACKS["drupal"].items if i.proof == "version")
+        with pages.server("drupal", [item.id]) as app:
+            report, found, _, _ = run(app, PACKS["drupal"], advisories=advisories)
+        self.assertNotIn(item.id, [f["platform_item"] for f, r, _ in found if r is not None])
+        return next(t.facts for t in report.packs[0].tried if t.item.id == item.id)
+
+    def test_compared_with_the_operators_file_only(self):
+        from unittest.mock import patch
+
+        from harness.advisory_snapshot import AdvisorySnapshot
+        with patch("harness.github_advisories.GitHubAdvisoryClient._lookup_network", side_effect=AssertionError("asked outside")):
+            self.assertEqual(self.facts(AdvisorySnapshot(self.FILE)),
+                             "version 10.1.1; known flaws exist for it, by its number alone: CVE-2099-0001, GHSA-2; "
+                             "1 more could not be compared with this number")
+            self.assertIn("no entry of the advisory file", self.facts(AdvisorySnapshot(self.FILE[1:2])))
+            self.assertIn("no advisory file is set", self.facts(None))
+
+    def test_ranges(self):
+        from harness.advisory_snapshot import range_covers
+        for version, vrange, expected in (
+                ("1.2.3", "< 1.2.4", True), ("1.2.4", "< 1.2.4", False), ("1.10.0", "< 1.9", False), ("5.1", "< 5.1.3", None),
+                ("5.1", "< 5.2", True), ("5.1", ">= 5.1, < 5.2", True), ("5.1", "<= 5.1", None), ("5.1", "< 5.1", False),
+                ("5.1.0", "<= 5.1", True), ("5.1.7", ">= 5.1.0, <= 5.1.6", False), ("2.4.4", "< 2.4.4-p2", None),
+                ("2.4.4", "= 2.4.4", True), ("3.0.0", "< 2.4.4-p2, < 3", False), ("1.2.3", "", None), ("1.x", "< 2", None)):
+            with self.subTest(version=version, range=vrange):
+                self.assertIs(range_covers(version, vrange), expected)
+
+    def test_a_number_from_a_header_and_from_two_groups(self):
+        pack = platform_packs.parse(DataTests.GOOD.replace("proof: page", "proof: version, observation: true, setting: '^x-v: (\\d+)-(\\d+)$'")
+                                    .replace("markers: [a, b]", "markers: ['x-v: ', b]"))
+        self.assertEqual(check.read_page(pack.items[0], 200, "b", headers={"X-V": "4-11"}), "version 4.11")
+        self.assertIsNone(check.read_page(pack.items[0], 200, "x-v: 4-11 b", headers={}))
 
 
 class RecognitionTests(unittest.TestCase):
@@ -338,19 +438,21 @@ items: [{id: dump, title: t, proof: dump, control: beside_and_known_page, class:
 class EngagementTests(unittest.TestCase):
     """The switch inside a whole engagement: off, the application is sent the same as with the check's code gone."""
 
-    def investigate(self, mode: str):
+    def investigate(self, mode: str, pack: str = "php", wrong=("php-info",), advisories=None):
         from unittest.mock import AsyncMock, patch
 
         from harness import platform_pack_run
         from harness.orchestrator import Orchestrator
         from harness.role_crawl import RoleSession
         from harness.test_smoke_investigate import _test_config
-        with pages.server("php", ["php-info"]) as app:
+        with pages.server(pack, wrong) as app:
             cfg = _test_config()
             cfg["server"]["allowed_hosts"] = ["127.0.0.1"]
             cfg["validators"]["active_enabled"] = mode != "passive"
-            cfg["validators"]["platform_packs"] = {"enabled": mode in ("on", "passive"), "packs": {"php": True}}
+            cfg["validators"]["platform_packs"] = {"enabled": mode in ("on", "passive"), "packs": {pack: True}}
             orch = Orchestrator(cfg)
+            if advisories is not None:
+                orch.gha_client.snapshot, orch.gha_enabled = advisories, True
             orch.run_active_probe = AsyncMock(return_value={
                 "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
 
@@ -379,6 +481,14 @@ class EngagementTests(unittest.TestCase):
         self.assertIn("active_enabled is off", passive["crawl_loop"]["platform_packs"]["reason"])
 
 
+    def test_the_operators_advisory_file_reaches_the_check(self):
+        from harness.advisory_snapshot import AdvisorySnapshot
+        result, _ = self.investigate("on", "wordpress", ["wordpress-version"], AdvisorySnapshot([{
+            "ecosystem": "composer", "package": "wordpress/wordpress", "cve_id": "CVE-2099-7777", "vulnerable_range": "< 6.1.2"}]))
+        told = [f for f in result["findings"] if f.get("platform_item") == "wordpress-version"]
+        self.assertEqual([(f["confirmed"], "CVE-2099-7777" in f["evidence"]) for f in told], [(False, True)], result["errors"])
+
+
 class DataTests(unittest.TestCase):
     def test_the_built_package_holds_the_files(self):
         from harness.test_wheel_contents import platform_pack_patterns
@@ -395,6 +505,8 @@ items: [{id: i, title: t, proof: page, control: beside_and_known_page, class: pl
     def test_a_pack_that_says_too_little_is_refused(self):
         platform_packs.parse(self.GOOD)
         for old, new in (("control: beside_and_known_page, ", ""), ("markers: [a, b]", "markers: [a]"), ("proof: page", "proof: guess"),
+                         ("proof: page", "proof: version, setting: '(1)'"), ("proof: page", "proof: version, observation: true"),
+                         ("proof: page", "proof: version, observation: true, setting: '(1)', package: a"),
                          (", {kind: cookie, name: b}", ""), ("paths: [/a]", "paths: ['http://other.test/a']"), ("severity: low", "severity: bad")):
             with self.subTest(change=new or old), self.assertRaises((PackError, TypeError)):
                 platform_packs.parse(self.GOOD.replace(old, new))

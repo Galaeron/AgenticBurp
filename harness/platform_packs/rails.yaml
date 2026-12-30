@@ -30,4 +30,4 @@ items:
     fix: Run in the production environment, which does not have this address.
     source: https://guides.rubyonrails.org/routing.html#listing-existing-routes
     paths: [/rails/info/properties]
-    markers: ['<td class="name">Rails version</td>', '<td class="name">Ruby version</td>', '<td class="name">Database schema version</td>']
+    markers: ['<td class="name">Rails version</td>', '<td class="name">Ruby version</td>', '<td class="name">Middleware</td>', '<td class="name">Application root</td>']

@@ -13,7 +13,10 @@ test answers (harness/testing_fixtures/platform_pages.py): test_platform_packs f
 Proofs: page (all markers, and at least two), echo (markers with {token}, a random word of ours in the
 address), setting (`setting` captures a value, which must be one of `values`), signed (a cookie made for us
 carries the signature of a published example key), dump (first bytes, the read is cut there), shown (a page
-of the run that a visitor is refused, answered all the same with `header`, or without a login at all).
+of the run that a visitor is refused, answered all the same with `header`, or without a login at all;
+its `markers` must stand in the captured page and in the answer), version (`setting` captures a number, from
+the headers or the page; always an observation, compared with the operator's own advisory file for
+`ecosystem` and `package`, never by a request).
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ import yaml
 SIGN_KINDS = frozenset({"header", "cookie", "path", "text"})
 # What each proof is compared with. An item states its control in the same words, so that none is without one.
 CONTROLS = {"page": "beside_and_known_page", "setting": "beside_and_known_page", "dump": "beside_and_known_page",
-            "echo": "known_page", "signed": "made_up_key", "shown": "refused_visitor"}
+            "version": "beside_and_known_page", "echo": "known_page", "signed": "made_up_key", "shown": "refused_visitor"}
 CLASSES = frozenset({"platform_exposure", "auth", "crypto"})
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 SCHEMES = frozenset({"itsdangerous_session", "cookie_signature"})
@@ -72,6 +75,9 @@ class Item:
     header: str = ""                    # shown: the header, its values in `values`
     address: str = ""                   # shown: which captured addresses, "" for all
     observation: bool = False           # told, never confirmed (a version alone)
+    password_page: bool = False         # the page asks for a new password (an installer); else such a page is a login
+    ecosystem: str = ""                 # version: the names its advisories stand under, both or none
+    package: str = ""
 
 
 @dataclass(frozen=True)
@@ -110,13 +116,16 @@ def _item(where: str, raw: dict) -> Item:
     _need(all(p.startswith(("/", "{seen}")) for p in item.paths), where, "a path starts with / or {seen}")
     for pattern in (*item.markers, *item.forbid, item.seen, item.names, item.setting, item.address):
         re.compile(pattern.replace("{token}", "x"))
-    if item.proof in ("page", "echo", "setting"):
+    if item.proof in ("page", "echo", "setting", "version"):
         _need(len(item.markers) + len(item.json) >= 2, where, "one marker is a word, not a page: name two")
     if item.proof == "echo":
         _need(any("{token}" in m for m in item.markers) and any("{token}" in p for p in item.paths), where,
               "the random word must be in the path and in a marker")
     if item.proof == "setting":
         _need(item.setting and item.values, where, "setting and values are needed")
+    if item.proof == "version":
+        _need(item.setting and item.observation, where, "a version is an observation, captured by `setting`")
+        _need(bool(item.ecosystem) == bool(item.package), where, "ecosystem and package go together")
     if item.proof == "dump":
         _need(len(item.markers) == 1 and item.markers[0].startswith(r"\A"), where, "one marker, of the first bytes")
     if item.proof == "signed":

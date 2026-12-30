@@ -1615,14 +1615,20 @@ validators:
     packs:
       aspnet: false
       django: false
+      drupal: false
       fastapi: false
       flask: false
       go: false
+      joomla: false
+      magento: false
+      moodle: false
       nestjs: false
       nextjs: false
       php: false
+      prestashop: false
       rails: false
       spring_boot: false
+      wordpress: false
   # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
   # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
   # on every other file this run saw refused below the same directory (at most 40 GETs),

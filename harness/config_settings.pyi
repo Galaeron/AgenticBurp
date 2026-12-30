@@ -825,14 +825,20 @@ class ValidatorsPathTraversalSettings(BaseModel):
 class ValidatorsPlatformPacksPacksSettings(BaseModel):
     aspnet: bool
     django: bool
+    drupal: bool
     fastapi: bool
     flask: bool
     go: bool
+    joomla: bool
+    magento: bool
+    moodle: bool
     nestjs: bool
     nextjs: bool
     php: bool
+    prestashop: bool
     rails: bool
     spring_boot: bool
+    wordpress: bool
 
 
 class ValidatorsPlatformPacksSettings(BaseModel):

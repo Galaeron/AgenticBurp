@@ -1,0 +1,91 @@
+name: wordpress
+label: WordPress
+signs:
+  - {kind: header, name: link, pattern: 'rel="https://api\.w\.org/"'}
+  - {kind: path, pattern: '^/wp-(content|includes|json|admin|login)\b'}
+  - {kind: text, pattern: '<meta name="generator" content="WordPress|<title>WordPress &rsaquo; Installation</title>'}
+items:
+  - id: wordpress-settings-backup
+    title: A copy of the settings file is served as text
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-530
+    severity: high
+    fix: Delete the copy, then change the password of the database and the keys of the logins.
+    source: https://developer.wordpress.org/advanced-administration/wordpress/wp-config/
+    paths: [/wp-config.php.bak, /wp-config.php.old, /wp-config.php.save, /wp-config.php~, /wp-config.txt]
+    markers: ["define\\(\\s*['\"]DB_NAME['\"]", "define\\(\\s*['\"](AUTH_KEY|DB_PASSWORD)['\"]"]
+    names: "define\\(\\s*['\"](\\w+)['\"]"
+  - id: wordpress-installer
+    title: The installer is still open (seen, nothing sent)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Finish the installation, or take the site off the network until then.
+    source: https://developer.wordpress.org/advanced-administration/before-install/howto-install/
+    paths: [/wp-admin/install.php]
+    password_page: true
+    markers: ['<title>WordPress &rsaquo; Installation</title>', '<form id="setup" method="post" action="(install\.php)?\?step=[12]"']
+  - id: wordpress-draft
+    title: A draft of the run's own account is shown to a visitor
+    proof: shown
+    control: refused_visitor
+    class: auth
+    cwe: CWE-862
+    severity: medium
+    fix: Find the extension or code that opens drafts to everyone; the application itself refuses them.
+    source: https://developer.wordpress.org/rest-api/reference/posts/
+    address: '^/wp-json/wp/v2/(posts|pages)/\d+$'
+    markers: ['"status"\s*:\s*"(draft|pending|private)"', '"rendered"']
+  - id: wordpress-log
+    title: The debug log is readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-532
+    severity: medium
+    fix: Set WP_DEBUG_LOG to a path outside the web root and delete the file.
+    source: https://developer.wordpress.org/advanced-administration/debug/debug-wordpress/
+    paths: [/wp-content/debug.log]
+    markers: ['\A\[\d\d-\w{3}-\d{4} \d\d:\d\d:\d\d [^\]]+\] ', 'PHP (Notice|Warning|Deprecated|Fatal error|Parse error)|WordPress database error']
+  - id: wordpress-accounts
+    title: The list of authors is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-200
+    severity: low
+    fix: Require a login for the users address of the REST API.
+    source: https://developer.wordpress.org/rest-api/reference/users/
+    paths: [/wp-json/wp/v2/users, '/index.php?rest_route=/wp/v2/users']
+    markers: ['\A\s*\[\{"id":\d+,"name":', '"slug":', '"_links":']
+    count: /
+  - id: wordpress-files
+    title: The folder of uploaded files shows its list
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-548
+    severity: low
+    fix: Switch directory lists off in the web server.
+    source: https://developer.wordpress.org/advanced-administration/security/hardening/
+    paths: [/wp-content/uploads/]
+    markers: ['<title>Index of /wp-content/uploads/?</title>', '<a href="(\.\./|/wp-content/)"']
+  - id: wordpress-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://wordpress.org/documentation/wordpress-version/
+    paths: [/wp-links-opml.php]
+    markers: ['<opml version="1\.0">', '<!-- generator="WordPress/']
+    setting: '<!-- generator="WordPress/([\d.]+)'
+    ecosystem: composer
+    package: wordpress/wordpress

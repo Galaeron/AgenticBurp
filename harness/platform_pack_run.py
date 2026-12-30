@@ -8,7 +8,7 @@ from harness.models import HttpExchange
 from harness.validators import platform_packs_validator as check
 
 
-async def run(args, captured, case_for) -> check.Report | None:
+async def run(args, captured, case_for, advisories=None) -> check.Report | None:
     from harness.validators.factory import ValidatorFactory
     ctx = args.run_context
     factory = ValidatorFactory(ctx.config if ctx is not None else None)
@@ -26,4 +26,5 @@ async def run(args, captured, case_for) -> check.Report | None:
             exchanges.append(item if isinstance(item, HttpExchange) else HttpExchange(**item))
         except (TypeError, ValueError):
             continue
-    return await check.check_origin(ctx, f"{parts.scheme}://{parts.netloc}", leg.packs, exchanges, leg.limits, case_for)
+    return await check.check_origin(ctx, f"{parts.scheme}://{parts.netloc}", leg.packs, exchanges, leg.limits, case_for,
+                                    advisories)

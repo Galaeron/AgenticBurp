@@ -1,0 +1,70 @@
+name: joomla
+label: Joomla
+signs:
+  - {kind: text, pattern: '<meta name="generator" content="Joomla!|class="joomla-script-options'}
+  - {kind: path, pattern: '^/(media/(system|vendor|templates)/|components/com_|administrator/)'}
+  - {kind: cookie, pattern: '^[0-9a-f]{32}$'}
+items:
+  - id: joomla-settings-backup
+    title: A copy of the settings file is served as text
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-530
+    severity: high
+    fix: Delete the copy, then change the password of the database and the secret.
+    source: https://docs.joomla.org/Security_Checklist
+    paths: [/configuration.php.bak, /configuration.php.old, /configuration.php.save, /configuration.php~, /configuration.txt]
+    markers: ['class\s+JConfig\b', '(public|var)\s+\$(secret|password)\b']
+    names: '(?:public|var)\s+\$(\w+)'
+  - id: joomla-installer
+    title: The installer is still open (seen, nothing sent)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Finish the installation and delete the folder installation.
+    source: https://docs.joomla.org/J4.x:Installing_Joomla
+    paths: [/installation/index.php]
+    password_page: true
+    markers: ['<title>Joomla: [^<]*Install', '<form [^>]*id="(adminForm|languageForm)"']
+  - id: joomla-accounts
+    title: The list of accounts is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: auth
+    cwe: CWE-284
+    severity: medium
+    fix: Update to 4.2.8 or later.
+    source: https://developer.joomla.org/security-centre/894-20230201-core-improper-access-check-in-webservice-endpoints.html
+    paths: ['/api/index.php/v1/users?public=true']
+    json: [links, data]
+    markers: ['"type"\s*:\s*"users"', '"username"\s*:']
+    count: data
+  - id: joomla-files
+    title: A folder of the site shows its list
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-548
+    severity: low
+    fix: Switch directory lists off in the web server.
+    source: https://docs.joomla.org/Security_Checklist
+    paths: [/media/system/, /administrator/manifests/]
+    markers: ['<title>Index of /(media/system|administrator/manifests)/?</title>', '<a href="(\.\./|/media/|/administrator/)"']
+  - id: joomla-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://docs.joomla.org/Manifest_files
+    paths: [/administrator/manifests/files/joomla.xml]
+    markers: ['<extension [^>]*type="file"', '<name>files_joomla</name>']
+    setting: '<version>([\d.]+)</version>'
+    ecosystem: composer
+    package: joomla/joomla-cms

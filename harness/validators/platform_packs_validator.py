@@ -8,7 +8,7 @@ and a fixed harmless address that answers as only this platform does while a ran
 
 An item is confirmed when, in a secret random order (random_order.follows, READ_REPEATS each), the item's
 answer has every marker each time and its control never has:
-- page, setting, dump: a random address beside it, and a page of the application known not to be it;
+- page, setting, version, dump: a random address beside it, and a page of the application known not to be it;
 - echo: that known page (our random word, a new one each time, must stand where the debug page puts it);
 - signed: a made-up key against the signature of the cookie just made for us; no key is sent anywhere;
 - shown: the same address without the header, or an object that does not exist (access_shown decides).
@@ -30,6 +30,7 @@ from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
 
 from harness.access_shown import absent_url, access_shown, refusal
+from harness.advisory_snapshot import AdvisorySnapshot, known_flaws
 from harness.intermediary_block import intermediary_block, throttled
 from harness.models import Finding, HttpExchange
 from harness.platform_packs import Item, Pack
@@ -176,12 +177,29 @@ def signed_with(scheme: str, cookie: str, key: str) -> bool:
     return bool(payload) and hmac.compare_digest(mac.rstrip(b"="), signature.rstrip("=").encode("utf-8", "replace"))
 
 
-def read_page(item: Item, status: int | None, body: str, token: str = "") -> str | None:
+def _version(item: Item, body: str, headers: dict | None) -> str:
+    """The number `setting` captures from the page, else from the headers, several groups joined with a dot; "" when
+    a marker stands in neither. A login page may tell its version, so a password field does not matter here."""
+    lines = "".join(f"{str(k).lower()}: {v}\n" for k, v in (headers or {}).items())
+    if not all(re.search(m, body) or re.search(m, lines) for m in item.markers):
+        return ""
+    found = re.search(item.setting, body, re.M) or re.search(item.setting, lines, re.M)
+    number = ".".join(g for g in found.groups() if g) if found else ""
+    return number if re.fullmatch(r"\d+(\.\d+)+", number) else ""
+
+
+def read_page(item: Item, status: int | None, body: str, token: str = "", headers: dict | None = None) -> str | None:
     """What the evidence says of an answer that is this item's page; None when it is not."""
     body = (body or "")[:MAX_SCAN]
     if status not in item.status and not (item.proof == "dump" and status == 206):
         return None
-    if _PASSWORD_FIELD.search(body) or not _all(item.markers, body, token) or any(re.search(p, body) for p in item.forbid):
+    version = _version(item, body, headers) if item.proof == "version" else ""
+    if item.proof == "version":
+        if not version:
+            return None
+    elif (_PASSWORD_FIELD.search(body) and not item.password_page) or not _all(item.markers, body, token):
+        return None
+    if any(re.search(p, body) for p in item.forbid):
         return None
     doc = None
     if item.json or item.count:
@@ -192,7 +210,9 @@ def read_page(item: Item, status: int | None, body: str, token: str = "") -> str
         if any(_at(doc, path) is None for path in item.json):
             return None
     facts = []
-    if item.setting:
+    if version:
+        facts.append(f"version {version}")
+    elif item.setting:
         value = re.search(item.setting, body)
         if value is None or value.group(1) not in item.values:
             return None
@@ -200,8 +220,8 @@ def read_page(item: Item, status: int | None, body: str, token: str = "") -> str
     if item.count and isinstance(counted := _at(doc, item.count) if item.count != "/" else doc, (list, dict)):
         facts.append(f"{len(counted)} entries under {item.count}" if item.count != "/" else f"{len(counted)} entries")
     if item.names:
-        names = list(dict.fromkeys(re.findall(item.names, body)))[:MAX_NAMES]
-        facts.append("names of keys, values left out: " + ", ".join(names))
+        if names := list(dict.fromkeys(re.findall(item.names, body)))[:MAX_NAMES]:
+            facts.append("names of keys, values left out: " + ", ".join(names))
     return "; ".join(facts) or f"all {len(item.markers) + len(item.json)} markers"
 
 
@@ -214,12 +234,22 @@ class Visitor:
         self.run, self.origin, self.limits, self.case_for = run, origin, limits, case_for
         self.spent = self.in_pack = 0
         self.absent: set[str] = set()       # addresses this check found to be missing
-        self.ref = f"{LEG}-{secrets.token_hex(4)}"
-        run.sessions.register(self.ref, "anonymous", headers={}, allowed_origins=[origin], principal=None, ephemeral=True)
+        self.ref = self._new_visitor()
         self.case_ref = case_for(HttpExchange(url=origin + "/", method="GET"))
+
+    def _new_visitor(self) -> str:
+        ref = f"{LEG}-{secrets.token_hex(4)}"
+        self.run.sessions.register(ref, "anonymous", headers={}, allowed_origins=[self.origin], principal=None, ephemeral=True)
+        return ref
 
     async def close(self) -> None:
         await self.run.sessions.unregister(self.ref)
+
+    async def ask_as_new(self, url: str, note: Callable[[int, str], str]):
+        """One read by a visitor who was never here and brings no cookie: a server sets one only for such a visitor."""
+        await self.close()
+        self.ref = self._new_visitor()
+        return await self.ask(url, note)
 
     async def ask(self, url: str, note: Callable[[int, str], str], headers: dict | None = None, first_bytes: int | None = None):
         from harness.run_context import TypedRequest
@@ -244,7 +274,9 @@ class Visitor:
 
 
 class _PackCheck:
-    def __init__(self, visitor: Visitor, pack: Pack, exchanges: list[HttpExchange], asked: Callable[[str], int | None]):
+    def __init__(self, visitor: Visitor, pack: Pack, exchanges: list[HttpExchange], asked: Callable[[str], int | None],
+                 advisories: AdvisorySnapshot | None = None):
+        self.advisories = advisories        # the operator's own file, read before the run; nothing is asked outside
         self.visitor, self.pack, self.exchanges, self.asked = visitor, pack, exchanges, asked
         self.origin = visitor.origin
 
@@ -302,10 +334,11 @@ class _PackCheck:
         facts: list[str] = []
 
         async def read(at: str, expected: str = "") -> tuple[bool, str]:
-            out = await self.visitor.ask(at, lambda s, b: read_page(item, s, b, expected) or "not this page",
+            out = await self.visitor.ask(at, lambda s, b: "its version was looked for" if item.proof == "version" else
+                                         read_page(item, s, b, expected) or "not this page",
                                          headers={"Range": f"bytes=0-{FIRST_BYTES - 1}"} if item.proof == "dump" else None,
                                          first_bytes=FIRST_BYTES if item.proof == "dump" else None)
-            found = read_page(item, out.status, out.body, expected)
+            found = read_page(item, out.status, out.body, expected, out.headers)
             if found is not None:
                 facts[:] = [found]
             return found is not None, artifact_id_of(out)
@@ -335,6 +368,8 @@ class _PackCheck:
             return not is_it
         if not await follows(attack, control):
             return Tried(item, "not_held", url, note="a control answered like it, or its answer changed")
+        if item.proof == "version":
+            said += "; " + known_flaws(self.advisories, item.ecosystem, item.package, said.removeprefix("version "))
         return self._proven(item, url, said, baseline, refs)
 
     @staticmethod
@@ -359,7 +394,7 @@ class _PackCheck:
                 continue
 
             async def cookie(at: str = url) -> tuple[str, str]:
-                out = await self.visitor.ask(at, lambda _s, _b: "only its cookie was looked at")
+                out = await self.visitor.ask_as_new(at, lambda _s, _b: "only its cookie was looked at")
                 return _cookies(out.headers).get(item.cookie, ""), artifact_id_of(out)
             made, baseline = await cookie()
             if not made:
@@ -385,7 +420,8 @@ class _PackCheck:
         for ex in self.exchanges:
             logged_in = {str(k).lower() for k in ex.request_headers or {}} & {"cookie", "authorization"}
             if tried >= MAX_SEEN or not logged_in or (ex.method or "GET").upper() != "GET" or not ex.response_body \
-                    or refusal(ex.response_status, ex.response_body) or not re.search(item.address, urlsplit(ex.url).path):
+                    or refusal(ex.response_status, ex.response_body) or not re.search(item.address, urlsplit(ex.url).path) \
+                    or not _all(item.markers, ex.response_body):
                 continue
             tried += 1
             granted = (ex.response_status, ex.response_body)
@@ -403,7 +439,8 @@ class _PackCheck:
                 baseline: list[str] = []
 
                 def shows(out, refused=refused, granted=granted) -> bool:
-                    return bool(access_shown((out.status, out.body), granted, [(refused.status, refused.body)]))
+                    return _all(item.markers, out.body or "") and bool(
+                        access_shown((out.status, out.body), granted, [(refused.status, refused.body)]))
                 first = await ask(ex.url, headers)
                 if not shows(first):
                     continue
@@ -438,7 +475,7 @@ def beside(url: str) -> str:
 
 
 async def check_origin(run, origin: str, packs: Iterable[Pack], exchanges: Iterable[HttpExchange], limits: Limits,
-                       case_for: Callable[[HttpExchange], str]) -> Report:
+                       case_for: Callable[[HttpExchange], str], advisories: AdvisorySnapshot | None = None) -> Report:
     """Every pack that is switched on, on the application's own origin."""
     report, own = Report(), [e for e in exchanges if "{0.scheme}://{0.netloc}".format(urlsplit(e.url)) == origin]
     observations = getattr(run, "observations", None)
@@ -458,7 +495,7 @@ async def check_origin(run, origin: str, packs: Iterable[Pack], exchanges: Itera
             report.packs.append(entry)
             visitor.in_pack = 0
             try:
-                check = _PackCheck(visitor, pack, own, asked)
+                check = _PackCheck(visitor, pack, own, asked, advisories)
                 entry.recognised = await check.recognise()
                 if not entry.recognised:
                     entry.reason = "the platform was not recognised"

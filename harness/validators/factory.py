@@ -153,9 +153,11 @@ def _password_checks(section, factory) -> dict:
 def _platform_packs(switches) -> list:
     """The packs whose own switch is on, in the order of their names."""
     from harness.platform_packs import load
-    on = {"aspnet": switches.aspnet, "django": switches.django, "fastapi": switches.fastapi, "flask": switches.flask,
-          "go": switches.go, "nestjs": switches.nestjs, "nextjs": switches.nextjs, "php": switches.php,
-          "rails": switches.rails, "spring_boot": switches.spring_boot}
+    on = {"aspnet": switches.aspnet, "django": switches.django, "drupal": switches.drupal,
+          "fastapi": switches.fastapi, "flask": switches.flask, "go": switches.go, "joomla": switches.joomla,
+          "magento": switches.magento, "moodle": switches.moodle, "nestjs": switches.nestjs,
+          "nextjs": switches.nextjs, "php": switches.php, "prestashop": switches.prestashop, "rails": switches.rails,
+          "spring_boot": switches.spring_boot, "wordpress": switches.wordpress}
     return [pack for name, pack in load().items() if on.get(name) is True]
 
 

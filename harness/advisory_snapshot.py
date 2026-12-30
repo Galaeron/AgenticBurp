@@ -24,6 +24,7 @@ maps to), so a snapshot entry lines up with a live lookup for the same component
 from __future__ import annotations
 
 import json
+import re
 
 from harness.github_advisories import AdvisoryMatch
 
@@ -68,3 +69,55 @@ class AdvisorySnapshot:
                 version_string_appears_in_range=bool(version) and version in vrange,
             ))
         return out
+
+
+def _numbers(text: str) -> list[int] | None:
+    return [int(n) for n in text.split(".")] if re.fullmatch(r"\d+(\.\d+)*", text) else None
+
+
+def range_covers(version: str, vulnerable_range: str) -> bool | None:
+    """Whether a range such as ">= 1.2, < 1.2.7" holds `version`. None when that cannot be told: a part that is
+    not plain numbers, or a version that is told without its last number ("5.1" against "< 5.1.3")."""
+    have = _numbers(version)
+    parts = [re.fullmatch(r"(<=|>=|<|>|=)\s*(\S+)", p.strip()) for p in vulnerable_range.split(",")]
+    if have is None or not vulnerable_range.strip():
+        return None
+    unknown = False
+    for part in parts:
+        bound = _numbers(part.group(2)) if part else None
+        if part is None or bound is None:
+            unknown = True
+            continue
+        op = part.group(1)
+        while len(bound) > 1 and bound[-1] == 0:
+            bound.pop()
+        short = len(have) < 3 and have == (bound + [0] * len(have))[:len(have)]
+        if short and (len(bound) > len(have) or op not in ("<", ">=")):
+            unknown = True
+            continue
+        size = max(len(have), len(bound))
+        a, b = have + [0] * (size - len(have)), bound + [0] * (size - len(bound))
+        if not {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b, "=": a == b}[op]:
+            return False
+    return None if unknown else True
+
+
+def known_flaws(snapshot: AdvisorySnapshot | None, ecosystem: str, package: str, version: str, most: int = 20) -> str:
+    """One sentence on what the operator's advisory file says of this version. Never a request."""
+    if not package:
+        return "not compared: no advisories are kept for this product"
+    if not snapshot:
+        return "not compared: no advisory file is set (github_advisories.snapshot_path)"
+    covers: list[str] = []
+    unclear = 0
+    for match in snapshot.lookup(package, ecosystem, version):
+        held = range_covers(version, match.vulnerable_range)
+        if held:
+            covers.append(match.cve_id or match.ghsa_id)
+        unclear += held is None
+    covers = list(dict.fromkeys(covers))
+    more = f"; {unclear} more could not be compared with this number" if unclear else ""
+    if not covers:
+        return f"no entry of the advisory file for {package} covers it{more}"
+    rest = f" and {len(covers) - most} more" if len(covers) > most else ""
+    return f"known flaws exist for it, by its number alone: {', '.join(covers[:most])}{rest}{more}"
