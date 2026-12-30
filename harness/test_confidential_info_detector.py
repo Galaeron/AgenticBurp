@@ -2,6 +2,7 @@
 import unittest
 
 import harness.confidential_info_detector as cid
+from harness.token_text import masked
 from harness.models import HttpExchange
 from harness.testing_fixtures.server_app import make_app, server_of
 
@@ -71,6 +72,18 @@ class RedactionTests(unittest.TestCase):
         for m in ms:
             self.assertNotIn(secret, m.redacted)
         self.assertTrue(any("…" in m.redacted for m in ms))
+
+    def test_what_a_mask_shows(self):
+        for value, shown in (("a", "(1 chars)"), ("abcdefghi", "(9 chars)"), ("a" * 19, "(19 chars)"), ("wxyzabcdefghijklmnop", "wxyz… (20 chars)"), ("", "")):
+            self.assertEqual(masked(value), shown)
+
+    def test_two_values_of_one_length_stay_two(self):
+        body = 'password: "hunter2x1", password: "hunter3x2", password: "hunter2x1"'
+        ms = [m for m in cid.scan_response(_ex(body)) if m.pattern == "Password field in body"]
+        self.assertEqual(len(ms), 2)
+        self.assertEqual(ms[0].redacted, ms[1].redacted)
+        self.assertEqual(set(ms[0].to_dict()), {"pattern", "category", "severity", "location", "redacted", "confidence"})
+        self.assertNotIn(ms[0].mark, repr(ms[0]))
 
     def test_findings_evidence_is_redacted(self):
         secret = "AKIAIOSFODNN7EXAMPLE"

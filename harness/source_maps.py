@@ -142,8 +142,8 @@ def exposure_record(map_path: str, script_path: str, smap: SourceMap, *,
             if match.category not in _SECRET_CATEGORIES or match.confidence < 0.9 \
                     or match.pattern == "JWT":
                 continue
-            if (match.pattern, match.redacted) not in seen and len(secrets) < 10:
-                seen.add((match.pattern, match.redacted))
+            if (match.pattern, match.mark) not in seen and len(secrets) < 10:
+                seen.add((match.pattern, match.mark))
                 secrets.append({"pattern": match.pattern, "source": name[:200],
                                 "severity": match.severity, "redacted": match.redacted})
     return {"path": map_path, "script": script_path, "inline": inline,

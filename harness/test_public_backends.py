@@ -582,5 +582,22 @@ class PrivacyTests(Base):
             self.assertNotIn(secret, json.dumps(found))
 
 
+
+class TwoSecretsTests(unittest.TestCase):
+    def test_two_values_that_look_alike_when_masked_stay_two(self):
+        from harness.public_backend_settings import Found
+        found, again = Found(), Found()
+        for value in ("key-1234567", "key-7654321", "key-1234567"):
+            found._secret("a key", value, "main.js")
+        again._secret("a key", "key-7654321", "other.js")
+        again._secret("a key", "key-0000000", "other.js")
+        found.merge(again)
+        self.assertEqual([(s.shown, s.source) for s in found.secrets], [("(11 chars)", "main.js")] * 2 + [("(11 chars)", "other.js")])
+        self.assertNotIn(found.secrets[0].mark, json.dumps(found.to_dict()))
+        read_back = Found.from_dict(found.to_dict())
+        read_back.merge(found)
+        self.assertEqual(len(read_back.secrets), len(found.secrets))
+
+
 if __name__ == "__main__":
     unittest.main()

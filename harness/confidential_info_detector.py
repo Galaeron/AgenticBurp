@@ -31,9 +31,10 @@ GAVE BACK, not what the tester sent.
 from __future__ import annotations
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from harness.models import Finding, HttpExchange
+from harness.token_text import masked, value_mark
 
 
 @dataclass(frozen=True)
@@ -218,15 +219,6 @@ def _inside_a_number(text: str, start: int, end: int) -> bool:
     return sum(c.isdigit() for c in text[start:end]) > 19
 
 
-def _redact(value: str) -> str:
-    """Mask the middle of a matched value: keep a few chars at each end so the
-    finding is recognizable/greppable without reproducing the secret."""
-    v = value.strip()
-    if len(v) <= 8:
-        return v[0] + "*" * (len(v) - 1) if v else ""
-    return f"{v[:4]}…{v[-4:]} ({len(v)} chars)"
-
-
 @dataclass
 class ConfidentialMatch:
     pattern: str
@@ -235,6 +227,7 @@ class ConfidentialMatch:
     location: str        # "response_body" | "header:<name>"
     redacted: str
     confidence: float = _CONF_SHAPE
+    mark: str = field(default="", repr=False)       # equal for equal values; not part of any output
 
     def to_dict(self) -> dict:
         return {"pattern": self.pattern, "category": self.category, "severity": self.severity,
@@ -267,7 +260,7 @@ def _scan_text(text: str, location: str, categories: tuple[str, ...] = ()) -> li
                 severity = "info" if bundle else "low"
                 confidence = _CONF_LABEL_BUNDLE if bundle else _CONF_NAME_ONLY
             matches.append(ConfidentialMatch(pat.name, pat.category, severity,
-                                             location, _redact(raw), confidence))
+                                             location, masked(raw.strip()), confidence, value_mark(raw.strip())))
             found += 1
             if found >= _MAX_MATCHES_PER_PATTERN:
                 break
@@ -283,7 +276,7 @@ def scan_text(text: str, location: str, categories: tuple[str, ...] = ()) -> lis
 
 def scan_response(exchange: HttpExchange) -> list[ConfidentialMatch]:
     """Every confidential-info match in the exchange's RESPONSE (body + header
-    values), deduplicated by (pattern, redacted sample, location)."""
+    values), deduplicated by (pattern, value, location)."""
     out: list[ConfidentialMatch] = []
     out.extend(_scan_text(exchange.response_body or "", "response_body"))
     for name, value in (exchange.response_headers or {}).items():
@@ -298,7 +291,7 @@ def scan_response(exchange: HttpExchange) -> list[ConfidentialMatch]:
     seen: set[tuple] = set()
     deduped: list[ConfidentialMatch] = []
     for m in out:
-        key = (m.pattern, m.redacted, m.location)
+        key = (m.pattern, m.mark, m.location)
         if key not in seen:
             seen.add(key)
             deduped.append(m)
