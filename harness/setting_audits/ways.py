@@ -33,7 +33,9 @@ _SCOPE = re.compile(r"AWS4-HMAC-SHA256 Credential=([A-Z0-9]+)/\d{8}/([a-z0-9-]+)
 RELAYED = ("iam", "sts", "ec2", "rds", "cloudtrail", "kms", "sqs", "sns", "guardduty")
 # Reads by name that give out a login, a machine's start script or screen.
 _WITHHELD = frozenset({"GetSessionToken", "GetFederationToken", "GetParametersForImport", "GetPasswordData", "GetConsoleOutput",
-                       "GetConsoleScreenshot", "GetLaunchTemplateData", "DescribeInstanceAttribute", "DescribeLaunchTemplateVersions"})
+                       "GetConsoleScreenshot", "GetLaunchTemplateData", "DescribeInstanceAttribute", "DescribeLaunchTemplateVersions",
+                       "GetVpnConnectionDeviceSampleConfiguration", "DescribeVpnConnections"})
+_GIVES_A_LOGIN = re.compile(r"Get\w*(?:Token|Password|Secret|Credential)")
 _READ = re.compile(r"(?:Describe|Get|List)[A-Za-z0-9]+\Z")
 
 
@@ -106,21 +108,22 @@ def made_up_keys() -> aws.Keys:
 
 
 def aws_read(service: str, method: str, target: str, headers: Mapping[str, str], body: bytes) -> bool:
-    """Whether a tool's request to an AWS service is a read of a setting."""
-    query = target.partition("?")[2]
+    """Whether a tool's request to an AWS service is a read of a setting. A service may go by its
+    header, the query or the body: all that name an action must name the same one, and but for
+    the one service that has addresses of its own the path names nothing."""
+    path, _, query = target.partition("?")
+    named = [headers["x-amz-target"].rpartition(".")[2]] if "x-amz-target" in headers else []
+    for text in (query, body.decode("latin-1")):
+        named += [v for n, v in parse_qsl(text, keep_blank_values=True) if n.strip().lower() == "action"]
     if service == "guardduty":
-        return method == "GET"
-    if method not in ("GET", "POST"):
+        return method == "GET" and not named and not body
+    if method not in ("GET", "POST") or path != "/" or len(set(named)) != 1:
         return False
-    named = headers.get("x-amz-target", "")
-    if named:
-        actions = [named.rpartition(".")[2]]
-    else:
-        said = query + "&" + (body.decode("latin-1") if method == "POST" else "")
-        actions = [v for n, v in parse_qsl(said, keep_blank_values=True) if n.lower() == "action"]
+    action = named[0]
+    if action in _WITHHELD or _GIVES_A_LOGIN.match(action) and action != "GetCredentialReport":
+        return False
     # GenerateCredentialReport makes IAM write its own list of users; AWS counts it as a read.
-    return len(actions) == 1 and actions[0] not in _WITHHELD and (
-        _READ.match(actions[0]) is not None or (service, actions[0]) == ("iam", "GenerateCredentialReport"))
+    return _READ.match(action) is not None or (service, action) == ("iam", "GenerateCredentialReport")
 
 
 class AwsRelay(Relay):

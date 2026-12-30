@@ -377,6 +377,27 @@ class Tool(unittest.TestCase):
         self.assertNotIn(cloud.KEYS.access, handed)
         self.assertNotIn(given.environment["AWS_SECRET_ACCESS_KEY"], repr(given))
 
+    def test_every_place_that_names_an_action(self):
+        form = {"content-type": "application/x-www-form-urlencoded"}
+
+        def may(service, target="/", body=b"", method="POST", **headers):
+            return ways.aws_read(service, method, target, {**form, **headers}, body)
+        target = {"x-amz-target": "X.GetUser"}
+        self.assertTrue(may("iam", body=b"Action=GetUser&Version=1"))
+        self.assertTrue(may("iam", body=b"Action=GetUser", **target))
+        self.assertTrue(may("sqs", body=b"{}", **{"x-amz-target": "AmazonSQS.ListQueues"}))
+        self.assertTrue(may("guardduty", "/detector", method="GET"))
+        for case in (may("iam", body=b"Action=CreateUser", **target), may("sqs", body=b"Action=DeleteQueue", **target),
+                     may("iam", "/?Action=GetUser", b"Action=CreateUser"), may("iam", "/?Action=CreateUser", b"Action=GetUser"),
+                     may("iam", "/?Action=CreateUser", **target), may("iam", "/?Action=GetUser&action=CreateUser"), may("iam"),
+                     may("sqs", "/service/x/operation/DeleteQueue?Action=ListQueues"), may("sqs", "/1/q?Action=ListQueues"),
+                     may("guardduty", "/detector", method="GET", **target), may("guardduty", "/detector", b"x", method="GET")):
+            self.assertFalse(case)
+        for name in ("GetWebIdentityToken", "GetDelegatedAccessToken", "GetVpnConnectionDeviceSampleConfiguration", "DescribeVpnConnections",
+                     "GetSessionToken", "GetRandomPassword", "GetSecretValue", "GetNewCredentialsOfSomeKind"):
+            self.assertFalse(may("sts", body=b"Action=" + name.encode()), name)
+        self.assertTrue(may("iam", body=b"Action=GetCredentialReport"))
+
     def test_a_report_that_cannot_be_read_and_a_tool_that_is_off(self):
         async def tool(way, given):
             return "nothing"

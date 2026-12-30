@@ -98,6 +98,29 @@ def _speaks_of(rule: dict, port: int, kind: str) -> bool:
     return False
 
 
+def _network(value: object) -> str:
+    return str(value).rpartition("/projects/")[2]
+
+
+def reached(machine: dict, walls: list[dict]) -> list[tuple[str, int]]:
+    """(rule, port) for each administration port of a machine's public address that the first of
+    `walls` (ranked, for every address) to speak of it lets through."""
+    tags = set((machine.get("tags") or {}).get("items") or ())
+    runs_as = {str(a.get("email")) for a in _rows(machine.get("serviceAccounts"))}
+    out = []
+    for card in _rows(machine.get("networkInterfaces")):
+        if not card.get("accessConfigs") and not card.get("ipv6AccessConfigs"):
+            continue
+        before = [r for r in walls if _network(r.get("network")) == _network(card.get("network")) and (
+            not (r.get("targetTags") or r.get("targetServiceAccounts")) or tags & set(r.get("targetTags") or ())
+            or runs_as & set(r.get("targetServiceAccounts") or ()))]
+        for port in rules.ADMIN_PORTS:
+            first = next((r for r in before if _speaks_of(r, port, "allowed") or _speaks_of(r, port, "denied")), None)
+            if first is not None and _speaks_of(first, port, "allowed"):
+                out.append((str(first.get("name")), port))
+    return out
+
+
 @dataclass
 class Gcp:
     calls: Caller
@@ -191,21 +214,11 @@ class Gcp:
         seen: dict[str, set[int]] = {}
         off: set[str] = set()
         for machine in await self.rows("compute", f"{base}/aggregated/instances", "items"):
-            tags = set((machine.get("tags") or {}).get("items") or ())
-            runs_as = {str(a.get("email")) for a in _rows(machine.get("serviceAccounts"))}
-            for card in _rows(machine.get("networkInterfaces")):
-                if not card.get("accessConfigs") and not card.get("ipv6AccessConfigs"):
-                    continue
-                before = [r for r in walls if str(r.get("network")).rpartition("/projects/")[2] == str(card.get("network")).rpartition(
-                    "/projects/")[2] and (not (r.get("targetTags") or r.get("targetServiceAccounts")) or
-                                          tags & set(r.get("targetTags") or ()) or runs_as & set(r.get("targetServiceAccounts") or ()))]
-                for port in rules.ADMIN_PORTS:
-                    first = next((r for r in before if _speaks_of(r, port, "allowed") or _speaks_of(r, port, "denied")), None)
-                    if first is not None and _speaks_of(first, port, "allowed"):
-                        if machine.get("status") == "RUNNING":
-                            seen.setdefault(str(first.get("name")), set()).add(port)
-                        else:
-                            off.add(str(first.get("name")))
+            for name, port in reached(machine, walls):
+                if machine.get("status") == "RUNNING":
+                    seen.setdefault(name, set()).add(port)
+                else:
+                    off.add(name)
         return [Reading(rules.ADMIN_PORT, f"projects/{self.project}/global/firewalls/{name}",
                         f"port {rules.ports_text(sorted(seen.get(name) or ports))} open to every address",
                         by_design="" if name in seen else "the machine behind it is off" if name in off

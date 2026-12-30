@@ -116,8 +116,11 @@ class MailAndFiles(unittest.TestCase):
     def test_a_mail_server_that_passes_everything_real(self):
         heard = []
         _, records = ask("SMTP", mail(lambda t: b"250 ok\r\n" if "example.net" in t else b"501 bad address\r\n", heard))
-        self.assertEqual(titles(records), ["passes mail for strangers"])
+        self.assertEqual(titles(records), ["takes mail between two strange domains"])
         self.assertTrue(records[0][1].confirmed and records[0][1].control_artifact_ids)
+        self.assertIn("was not tried", records[0][0]["evidence"])
+        self.assertEqual(records[0][0]["severity"], "medium")
+        self.assertIn(".invalid>", next(t for t in heard if t.startswith("RCPT") and "example.net" not in t))
         self.assertFalse([t for t in heard if t.startswith("DATA")])
         self.assertEqual(sum(t == "RSET" for t in heard), 3)
 

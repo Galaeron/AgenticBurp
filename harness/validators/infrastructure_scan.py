@@ -89,7 +89,8 @@ class Infrastructure:
             return True
         self.report.unprotected.append({
             "service": one.service, "port": port, "proved": True, "asked": one.asked, "answer": said[2].shown, "baseline": ids[0],
-            "attack": ids[2], "controls": [ids[1]], "title": title, "severity": one.severity, "fix": one.fix, "wrong_asked": one.wrong_asked})
+            "attack": ids[2], "controls": [ids[1]], "title": title, "severity": one.severity, "fix": one.fix, "wrong_asked": one.wrong_asked,
+            "remark": one.remark})
         return True
 
     def note(self, port: int, summary: str, evidence: str, fix: str, cls: str = "") -> None:

@@ -92,6 +92,7 @@ class Question:
     wrong: Callable[[Line], Said]
     greeting: str = ""                   # the service its greeting must name; "": it must say nothing by itself
     udp: bool = False
+    remark: str = ""                     # what the answers do not show
     inside: str = ""                     # why it is an observation at a private address
 
 
@@ -378,9 +379,12 @@ def _made_up() -> str:
 
 _LIMIT = "Let only the machines that need it reach the port, and require a login."
 QUESTIONS: tuple[Question, ...] = (
-    Question("SMTP", 25, "passes mail for strangers", "a mail from and to a domain that is not the server's, up to the recipient",
-             "a recipient that is no address", "high", "Pass mail on only for the server's own domains and for senders who signed in.",
-             lambda line: _mail(line, f"security-review-{secrets.token_hex(4)}@example.net"), lambda line: _mail(line, "@"), greeting="SMTP",
+    Question("SMTP", 25, "takes mail between two strange domains", "a mail between two domains that are not the server's, up to the recipient",
+             "a recipient at a domain that cannot exist", "medium",
+             "Send a mail from outside through the server to an address of your own at another provider: if it arrives, let the server "
+             "pass mail on only for its own domains and for senders who signed in.",
+             lambda line: _mail(line, f"security-review-{secrets.token_hex(4)}@example.net"), lambda line: _mail(line, f"security-review@{_made_up()}.invalid"), greeting="SMTP",
+             remark="Whether it would pass the mail on was not tried.",
              inside="a mail server inside may pass mail for the machines of its own network"),
     Question("FTP", 21, "lets a visitor sign in as anonymous", "USER anonymous, then PWD", "a user that does not exist", "medium",
              "Switch the anonymous login off, or make sure that all it shows is meant for everybody.",

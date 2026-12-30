@@ -123,6 +123,8 @@ def writing_rules(status: Any) -> list[str]:
         through = [k for k in kinds if _THROUGH.match(k)] if {"get"} & set(verbs) else []
         if writing or [k for k in through if k != "*"]:
             out.append(f"{'/'.join(writing or ['get'])} {'/'.join(kinds)}")
+        elif through and {"", "*"} & set(groups):
+            out.append("get * (a role that reads \"*\" can open a shell in a pod)")
     return out
 
 

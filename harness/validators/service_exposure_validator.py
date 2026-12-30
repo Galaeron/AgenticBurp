@@ -332,7 +332,7 @@ def _infrastructure_finding(host: str, hit: dict, base: dict) -> tuple[dict, Val
     at = at.rstrip("/") + hit.get("path", "/")
     summary = f"{hit['service']} on port {hit['port']} of {host} {hit['title']}"
     evidence = (f"Asked twice: {hit['asked']}. Both times: {hit['answer']}. Refused in between: {hit['wrong_asked']}. "
-                "Nothing of the client's was listed or kept.")
+                f"{hit['remark'] + ' ' if hit.get('remark') else ''}Nothing of the client's was listed or kept.")
     result = ValidationResult(LEG, "confirmed", FINDING_CLASS, confidence=0.95, severity=hit["severity"], summary=summary, evidence=evidence,
                               mechanism_classes=(FINDING_CLASS,)).with_artifacts(
                                   baseline=hit["baseline"], attack=hit["attack"], controls=hit["controls"])

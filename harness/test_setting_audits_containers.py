@@ -110,6 +110,7 @@ class Cluster(unittest.TestCase):
         for case in ({"rights": [{"verbs": ["patch"], "resources": ["deployments"], "apiGroups": ["apps"]}]},
                      {"rights": [{"verbs": ["get"], "resources": ["pods/exec"], "apiGroups": [""]}]},
                      {"rights": [{"verbs": ["create"], "resources": ["*"], "apiGroups": ["authorization.k8s.io"]}]},
+                     {"rights": [{"verbs": ["get"], "resources": ["*"], "apiGroups": [""]}]},
                      {"may": [("create", "pods", "exec")]}, {"answers": {"/api/v1/namespaces": 403}}):
             with self.subTest(case=case):
                 report, asked = audit(cluster(**case))
@@ -121,6 +122,12 @@ class Cluster(unittest.TestCase):
             report, _ = audit(cluster(stranger=said))
             self.assertEqual((report.status, found(report)), ("not_run", set()))
             self.assertIn("made-up login", report.reason)
+
+    def test_a_role_that_reads_everything(self):
+        def of(group):
+            return kubernetes.writing_rules({"resourceRules": [{"verbs": ["get", "list"], "resources": ["*"], "apiGroups": [group]}]})
+        self.assertIn("can open a shell", of("")[0])
+        self.assertEqual((len(of("*")), of("apps")), (1, []))
 
     def test_secrets_are_only_asked_about(self):
         report, asked = audit(cluster(may=[("list", "secrets", "")]))

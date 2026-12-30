@@ -394,7 +394,7 @@ Each is asked twice with a wrong question between, and is a finding only when it
 
 | Service | Asked | Kept |
 |---|---|---|
-| SMTP | Would it pass a mail between two strange domains? Up to the recipient, then `RSET`: no mail is sent | The answer's number |
+| SMTP | Does it take a mail between two strange domains? Up to the recipient, then `RSET`: no mail is sent | The answer's number |
 | DNS | A transfer of the zone of the target's name or of a wildcard's base in the scope | How many records |
 | FTP, SMB | The login `anonymous`; a login with a name nobody has, taken as a guest | That it signed in |
 | LDAP, rsync, NFS | One entry without its attributes; whether an area opens; exports given to every machine | That there is one, no name |
@@ -404,6 +404,9 @@ Each is asked twice with a wrong question between, and is a finding only when it
 - A mail server or an administration login at an inner address, and portals made for users from outside, are observations.
 - `infrastructure.advisory_file` names a JSON list of `{"product", "fixed", "name", "since"}` (`since` may be left out). A service whose own
   greeting or page gives an older version is a lead of class `supply_chain`, since a repair may be in it without a new number.
+- What SMTP shows is that the server takes such a recipient, not that it passes the mail on: many refuse or drop it later. Try that
+  with an address of your own. No finding means nothing either: the two domains asked with say that they take no mail, and a
+  server that looks this up refuses them though it may pass mail for others.
 - An FTP or SMB server writes a failed login of a made-up name into its log.
 
 **Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
@@ -436,6 +439,7 @@ Kept are the issuer, the kind, live or not, and the names of the rights. A live 
   over the same account. What it alone says is a lead. For AWS it gets made-up keys, and the harness signs only its reads.
   For Azure and Google Cloud its traffic cannot be read: the account goes into its container in memory, connections are
   counted instead of requests, and the account's rights are what keeps it to reading.
+- Azure, Google Cloud and Entra ID have so far only been tried against answers made by hand. Try an account of your own first.
 - The report is under `crawl_loop.setting_audit`. `forbidden_tool_categories` knows Prowler and Trivy as `setting_audit`.
 
 **Settings of Kubernetes and Docker.** Two more kinds of the same audit, with the same rules for accounts and findings.
