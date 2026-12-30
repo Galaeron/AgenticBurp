@@ -4,7 +4,8 @@ Branch `claude/r8c-platforms`, from `27fdcc8c`. Switch: `validators.platform_pac
 
 ## Exact next step
 P29, in a fresh session: add `harness/platform_packs/wordpress.yaml` (then drupal, joomla, magento, prestashop, moodle), its switch in
-`config.yaml`, its signs and answers in `testing_fixtures/platform_pages.py`, then `python -m harness.config_settings_gen`.
+`config.yaml`, its signs and answers in `testing_fixtures/platform_pages.py`, and its switch by name in
+`_platform_packs` (`validators/factory.py`; test_config_readers asks for that), then `python -m harness.config_settings_gen`.
 `test_platform_packs` walks through every item by itself. Then P30 the same way: spring_actuator, grafana, prometheus, jenkins,
 github_enterprise, gitlab, vault. The pack folder's `__init__.py` explains the format.
 
@@ -63,7 +64,10 @@ Linux, Python 3.14.6, `harness/requirements.lock`:
   test_orchestrator_precondition, test_run_context, test_public_backends, test_confirmed_golden, test_transport_inventory and both
   validator goldens. Capability golden compared decoded: 217 rows added, none changed. Routing: 15 added. Confirmed: only counts, +8 cells.
 - ruff: clean. `tools/import_rules.py`: 0 violations. mypy (unpinned version): 6 errors, the same 6 as on the base commit.
-- `python -m harness.suite full`: on `78ec07f0`, still running when this was written; no result yet.
+- `python -m harness.suite full`: on `78ec07f0`, **exit 1**, 18 modules failed. One was this batch's
+  (`test_config_readers`), fixed in `0cd4fad2`. The other 17 ran with Playwright 1.66.1, which does not find this machine's Chromium. With
+  Playwright 1.63.0 all 18 pass on `0cd4fad2`, one process each. The full suite was **not** run a second time, and smoke alone did not finish
+  within its time limit (its modules are part of full).
 
 Not tested: Windows, a real installation of any platform, a built wheel (the pattern in `pyproject.toml` is checked, not the archive).
 
