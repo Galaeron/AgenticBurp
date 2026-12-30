@@ -34,7 +34,7 @@ MAX_STRUCTURE = 4_000_000
 HAR, POSTMAN, BURP = "har", "postman", "burp"
 UNREADABLE = "unreadable"
 
-_TEXT_TYPE = re.compile(r"^$|^text/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv", re.I)
+_TEXT_TYPE = re.compile(r"^$|^text/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv|grpc-web-text", re.I)
 
 
 class ImportRefused(ValueError):

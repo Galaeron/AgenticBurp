@@ -1,14 +1,17 @@
 """gRPC-web in its text form: texts as inputs, answers as text (validators.messages.grpc_web, P25)."""
 import asyncio
 import base64
+import json
+import random
 import sqlite3
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote
 
 import httpx
 
-from harness import grpc_web, message_settings
+from harness import grpc_web, message_settings, session_import
 from harness.message_settings import MessageSettings
 from harness.models import Finding, HttpExchange
 from harness.orchestrator import Orchestrator
@@ -203,6 +206,20 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(asyncio.run(go()).response_body, "field_1: Rome\ngrpc-status: 0\ngrpc-message: \n")
         self.assertEqual(asyncio.run(go()), capture(answer=body(part(1, "Rome")) + trailers(0)))
 
+    def test_a_browsers_recording_gives_the_message_and_its_answer(self):
+        answer = body(part(1, "Rome")) + trailers(0)
+        for content in ({"text": answer}, {"text": base64.b64encode(answer.encode()).decode(), "encoding": "base64"}):
+            recording = {"log": {"entries": [{
+                "startedDateTime": "2026-12-01T10:00:00Z", "request": {
+                    "url": "http://127.0.0.1:9/shop.Cities/Find", "method": "POST", "headers": [
+                        {"name": "Content-Type", "value": TYPE}, {"name": "X-Grpc-Web", "value": "1"}], "postData": {"mimeType": TYPE, "text": body(MESSAGE)}},
+                "response": {"status": 200, "headers": [{"name": "Content-Type", "value": TYPE}], "content": {"mimeType": TYPE, **content}}}]}}
+            out = session_import.import_recordings([json.dumps(recording).encode()], target="http://127.0.0.1:9", allowed_hosts=["127.0.0.1"])
+            [exchange] = [c.exchange for c in out.captures]
+            with message_settings.bound(ON):
+                self.assertEqual(request_inputs.body_inputs(exchange)[0], "field_1")
+                self.assertEqual(grpc_web.as_read(exchange).response_body, "field_1: Rome\ngrpc-status: 0\ngrpc-message: \n")
+
     def test_the_rules_of_the_sender_read_the_message(self):
         asked = []
 
@@ -226,6 +243,48 @@ class CheckTests(unittest.TestCase):
         with message_settings.bound(ON), LoopbackApp(lambda *_: (200, {"Content-Type": TYPE}, trailers(7, "not yours"))) as app:
             out = asyncio.run(go(app.base + "/x"))
         self.assertEqual((out.outcome, out.status, out.body), ("ok", 403, "grpc-status: 7\ngrpc-message: not yours\n"))
+
+
+class ChanceTests(unittest.TestCase):
+    """A server whose answers do not follow the message: nothing may be confirmed."""
+    SEEDS = 60          # of each way
+    ANSWERS = (body(part(1, "Rome")) + trailers(0), trailers(0), body(part(1, "Rome") + part(1, "Oslo")) + trailers(0),
+               trailers(2, 'sqlite3.OperationalError: near "x": syntax error'))
+
+    def test_nothing_is_confirmed(self):
+        servers, asked = {}, []
+
+        async def one(origin, way, seed, room):
+            dice = random.Random(f"{way}{seed}")
+            turn, share = dice.choice((2, 3, 4)), dice.choice((0.1, 0.3, 0.5, 0.8))
+            asked_here = []
+
+            def answer():
+                asked_here.append(1)
+                if way == "turns":
+                    return self.ANSWERS[len(asked_here) % turn]
+                if way == "noise":
+                    return body(part(1, "Rome") + part(2, f"{dice.getrandbits(64):x}")) + trailers(0)
+                return dice.choice(self.ANSWERS[1:]) if dice.random() < share else self.ANSWERS[0]
+            servers[f"{way}-{seed}"] = answer
+            async with room, RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=300, gate_config={
+                    "active_enabled": True, "allow_mutating_replay": True, "max_mutating_requests_per_finding": 20}) as run:
+                result = await bind_case(InbandInjectionValidator(allowed_hosts=["127.0.0.1"], run_context=run), "c").validate(Finding(
+                    vulnerability_class="SQL Injection", confidence=0.5, severity="medium", summary="s", evidence="", suggested_test="",
+                    basis="derived", finding_id=f"f-{way}-{seed}", parameter_name="field_1", parameter_location="body"),
+                    capture(None, f"{origin}/{way}-{seed}", self.ANSWERS[0]))
+            asked.extend(asked_here)
+            return result.confirmed
+
+        async def everything(origin):
+            room = asyncio.Semaphore(12)
+            cases = [(way, seed) for way in ("chance", "turns", "noise") for seed in range(self.SEEDS)]
+            return [case for case, wrong in zip(cases, await asyncio.gather(*(one(origin, *case, room) for case in cases))) if wrong]
+        rng = random.Random(7)      # the order of the proofs, the same in every run of this test
+        with message_settings.bound(ON), patch("harness.validators.random_order.secrets.SystemRandom", lambda: rng), LoopbackApp(
+                lambda _method, path, *_: (200, {"Content-Type": TYPE}, servers[path.strip("/")]())) as app:
+            self.assertEqual(asyncio.run(everything(app.base)), [])
+        self.assertGreater(len(asked), 4 * 3 * self.SEEDS)
 
 
 if __name__ == "__main__":
