@@ -13,7 +13,7 @@ owner-local notes, not in the repository). The IDs are the audit's; each line na
 
 ### Outside tools, several agents, memory and application files
 
-Off as shipped, but for the last three lines. The egress proxy and agent-shell images must be rebuilt.
+Off as shipped, but for the last four lines. The egress proxy and agent-shell images must be rebuilt.
 
 - `outside_tools`: Nuclei, Nikto, Wapiti, testssl, Dalfox and Commix run in containers behind the egress proxy and through the run's
   budget, scope and pace, and are asked for nothing that writes or runs a command; OpenVAS and Metasploit reports of the operator are
@@ -30,6 +30,7 @@ Off as shipped, but for the last three lines. The egress proxy and agent-shell i
 - Reports show a secret by its length and, from 20 characters on, its first four; internal addresses, host names and paths are shown as they are.
 - `soap_action` confirms where only the refused account's capture of the operation is there.
 - `verb_tamper` sees a refusal between two accounts of one role, and judges it whichever account comes first.
+- A log line whose arguments do not fit its text is written without them; it no longer ends the work it reports on.
 
 ### How requests are read, server-side fetches, messages and known platforms
 

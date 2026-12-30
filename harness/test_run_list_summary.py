@@ -9,6 +9,8 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -190,7 +192,10 @@ class JobStoreSchemaTests(unittest.TestCase):
             for born, alive in ((started + 3600, False), (started - 3600, True), (None, True)):
                 with self.subTest(born=born), patch.object(job_status, "_process_started", return_value=born):
                     self.assertIs(job_status.job_process_alive(1, started), alive)
-        self.assertLess(abs((job_status._process_started(os.getpid()) or started) - started), 3600)
+        child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.stdin.close)
+        self.assertLess(abs((job_status._process_started(child.pid) or started) - started), 60)
 
     def test_a_summary_never_holds_the_result(self):
         summary = JobStatusStore.summary({"job_id": "a", "host": HOST, "base_url": "https://u:p@h/", "status": "done",

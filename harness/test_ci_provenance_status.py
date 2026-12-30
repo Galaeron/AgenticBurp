@@ -15,7 +15,8 @@ from pathlib import Path
 import yaml
 
 _WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
-_UNIT_MINUTES, _OTHER_MINUTES = 90, 30
+# Nightly, a part of the unit suite runs in one process and takes longer.
+_UNIT_MINUTES, _OTHER_MINUTES = "${{ github.event_name == 'schedule' && 240 || 110 }}", 30
 
 
 def _load(name: str) -> dict:

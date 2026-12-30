@@ -15,9 +15,13 @@ from unittest import mock
 from harness import config_model, config_schema, engagement_extras, engagement_terms, global_throttle, outside_lookup
 from harness.models import HttpExchange
 from harness.run_context import RunContext
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.validators import ai_services
 from harness.validators import leaked_key_validator as keys
 from harness.validators import service_exposure_validator as services
+
+# An engagement run keeps findings, proofs and cached answers: in a temporary folder.
+setUpModule, tearDownModule = module_temp_store()
 
 MONGO_OK = services._mongo("x")[:21] + b"\x01ok\x00" + b"\x00\x00\x00\x00\x00\x00\xf0?" + b"\x04databases\x00secret-db"
 MONGO_NO = services._mongo("x")[:21] + b"\x01ok\x00" + b"\x00" * 8
