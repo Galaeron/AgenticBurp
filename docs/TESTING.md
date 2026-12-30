@@ -126,8 +126,9 @@ verified by its own runs.
 
 | Job | Runs on | What it runs | What a pass establishes |
 |---|---|---|---|
-| `full` | every pull request and push to `main`, the nightly schedule (07:00 UTC) and manual dispatch; windows-latest, Python 3.14 | `pip install -r harness/requirements.lock`, setuptools (so `test_wheel_contents` builds a real wheel), Playwright 1.63.0 and Chromium; every unittest module (`harness.suite unit`), `harness.suite native`, the requirement-coverage gate (`harness.coverage_manifest --check`), then `harness.suite evaluation`; the last three run after a failed test too, and all tests with `--strict-skips` | Every commit is judged by the whole suite on a clean checkout, not a subset |
-| `linux-process-tests` | every pull request and push to `main`, the nightly schedule and manual dispatch; ubuntu-latest, Python 3.14 | The modules that start, stop and cancel real tool processes and investigation jobs | Stopping a tool works on Linux, where the code differs from the Windows path `full` runs; nothing else is judged on Linux |
+| `unit` | every pull request and push to `main`, the nightly schedule (07:00 UTC) and manual dispatch; four windows-latest machines side by side, Python 3.14 | `pip install -r harness/requirements.lock`, setuptools (so `test_wheel_contents` builds a real wheel), Playwright 1.63.0 and Chromium; a quarter of the unittest modules each (`harness.suite unit --part K/4`) with `--strict-skips`; the coverage evidence is uploaded | Together the four parts run every unittest module on a clean checkout |
+| `full` | after `unit`, on the same triggers, also when a part failed; windows-latest, Python 3.14 | The evidence of all parts in one folder; `harness.suite native`, the requirement-coverage gate (`harness.coverage_manifest --check`), then `harness.suite evaluation`; it fails when a part of `unit` did not pass | Every commit is judged by the whole suite, not a subset: this job is green only when all of it is |
+| `linux-process-tests` | every pull request and push to `main`, the nightly schedule and manual dispatch; ubuntu-latest, Python 3.14 | The modules that start, stop and cancel real tool processes and investigation jobs | Stopping a tool works on Linux, where the code differs from the Windows path `unit` runs; nothing else is judged on Linux |
 | `static-checks` | every pull request and push to `main`; windows-latest, Python 3.14 | The lock plus `requirements-lint.txt`; `ruff check .` (`ruff.toml`), `python -m mypy` (`mypy.ini`: lenient on `harness/` source, strict on run_queue, store_writer, events, events_audit_chain, config_model and `testing_fixtures/`), and `python tools/import_rules.py` (layer rules plus import-cycle and `harness.validators.base` load-count ceilings) | No new lint, type or import-layer violation: violations that existed when the checks were added are recorded as baselines in those files, so a pass does not mean the code is clean |
 | `burp-extension-build` | every pull request and push to `main`; ubuntu-latest, JDK 17 | `./gradlew test shadowJar` from `burp-extension/` (Gradle 8.7 wrapper, distribution checksum pinned, Java 17 toolchain), after validating the wrapper jar | The Java sources compile and their unit tests pass; loading the jar into Burp is not exercised |
 | `dependency-audit` | every trigger; ubuntu-latest | CycloneDX SBOM, base-image digest report, ffuf wordlist hashes, and `pip-audit` on the lock | Advisory only: the `pip-audit` step has `continue-on-error`, so a published CVE never fails a pull request |
@@ -139,9 +140,9 @@ A skipped or unavailable job is not a pass. The allowlist file has one `[[ignore
 per accepted vulnerability, each with `id`, `owner`, `reason` and an `expires` date;
 `python -m harness.audit_allowlist check` validates it locally.
 
-On the nightly schedule `full` runs `harness.suite discover` in place of `harness.suite unit`: one process
-for the whole suite can show state a module leaves for the next.
-A job has 30 minutes, `full` 150.
+On the nightly schedule each part of `unit` runs `harness.suite discover --part K/4` in place of `harness.suite unit`:
+one process for all its modules can show state a module leaves for a later one of the same part.
+A job has 30 minutes, a part of `unit` 90.
 
 For real-model/target evaluation, record the checkout and dirty state, config,
 corpus, fresh cache, model, run ID, completion/health and supporting artifacts.

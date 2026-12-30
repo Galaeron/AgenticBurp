@@ -11,7 +11,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from harness import suite
-from harness.suite import PYTEST_NATIVE, SMOKE_MODULES, commands
+from harness.suite import PYTEST_NATIVE, SMOKE_MODULES, commands, part_named, part_of, test_modules
+from harness.suite_parallel import unit_modules
 
 ROOT = Path(__file__).resolve().parent.parent
 CASE_BASE_MODULES = frozenset({
@@ -155,21 +156,31 @@ class NoOrphanTestFilesTest(unittest.TestCase):
         # Rule 2: one `full` tier runs on every push/PR (the former fast-smoke /
         # full-nightly split is gone). It must reference the canonical
         # harness.suite selections (native + evaluation) rather than a
-        # hand-maintained copy of the module lists, and run the whole unittest
-        # discover plus the coverage gate.
+        # hand-maintained copy of the module lists, and run the coverage gate. The whole unittest
+        # discover runs in the parts of `unit`, which `full` needs.
         import yaml
         jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'))['jobs']
         scripts = [step.get('run', '').strip() for step in jobs['full']['steps']]
         self.assertIn('python -m harness.suite native --strict-skips', scripts)
         self.assertIn('python -m harness.suite evaluation --strict-skips', scripts)
-        # Exactly one of the two whole-suite steps runs: one process nightly, else parallel.
-        whole = {step['run'].strip(): step.get('if') for step in jobs['full']['steps']
+        # Exactly one of the two unit steps runs in each part: one process nightly, else parallel.
+        self.assertEqual(jobs['full']['needs'], 'unit')
+        parts = jobs['unit']['strategy']['matrix']['part']
+        for tier in ('unit', 'discover'):
+            named = [part_of(unit_modules() if tier == 'unit' else test_modules(), part_named(part)) for part in parts]
+            self.assertEqual(sorted(m for part in named for m in part), test_modules())
+            for part, modules in zip(parts, named):
+                command = commands(tier, part=part)[0]
+                self.assertEqual(command, ['-m', 'harness.suite_parallel', '--part', part] if tier == 'unit'
+                                 else ['-m', 'unittest', *modules])
+        whole = {step['run'].strip(): step.get('if') for step in jobs['unit']['steps']
                  if 'harness.suite discover' in step.get('run', '')
                  or 'harness.suite unit' in step.get('run', '')}
         self.assertEqual(whole, {
-            'python -m harness.suite discover --strict-skips':
+            'python -m harness.suite discover --strict-skips --part ${{ matrix.part }}':
                 "${{ github.event_name == 'schedule' }}",
-            'python -m harness.suite unit --strict-skips': "${{ github.event_name != 'schedule' }}"})
+            'python -m harness.suite unit --strict-skips --part ${{ matrix.part }}':
+                "${{ github.event_name != 'schedule' }}"})
         self.assertTrue(any('coverage_manifest --check' in s for s in scripts),
                         'full tier must run the coverage gate')
 

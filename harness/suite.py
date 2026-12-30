@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -79,8 +80,25 @@ def real_state_problem(before: dict, after: dict, what: str) -> str:
             'store); give it temp_store() / a temporary folder.')
 
 
-def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
-    unit = ['-m', 'harness.suite_parallel']
+def test_modules(root: Path = ROOT) -> list[str]:
+    """Every harness/test_*.py unittest can collect from."""
+    native = {Path(p).name for p in PYTEST_NATIVE}
+    return [f'harness.{p.stem}' for p in sorted((root / 'harness').glob('test_*.py')) if p.name not in native]
+
+
+def part_named(text: str) -> tuple[int, int]:
+    """(K, N) of 'K/N'."""
+    if not (m := re.fullmatch(r'([1-9]\d?)/([1-9]\d?)', text)) or int(m[1]) > int(m[2]):
+        raise argparse.ArgumentTypeError(f'{text!r} is no part K/N with K from 1 to N')
+    return int(m[1]), int(m[2])
+
+
+def part_of(modules: list[str], which: tuple[int, int]) -> list[str]:
+    return modules[which[0] - 1::which[1]]
+
+
+def commands(tier: str, modules: tuple[str, ...] = (), part: str = '') -> list[list[str]]:
+    unit = ['-m', 'harness.suite_parallel', *(['--part', part] if part else [])]
     native = ['-m', 'pytest', '-q', *PYTEST_NATIVE]
     coverage_gate = ['-m', 'harness.coverage_manifest', '--check']
     evaluation = [
@@ -89,6 +107,8 @@ def commands(tier: str, modules: tuple[str, ...] = ()) -> list[list[str]]:
     ]
     if tier == 'unit':
         return [unit]
+    if tier == 'discover' and part:
+        return [['-m', 'unittest', *part_of(test_modules(), part_named(part))]]
     if tier == 'discover':   # the unit tests in one process: shows state a module leaves for the next
         return [['-m', 'unittest', 'discover', '-t', '.', '-s', 'harness', '-p', 'test_*.py']]
     if tier == 'native':
@@ -133,6 +153,8 @@ def main(argv=None) -> int:
     parser.add_argument('--strict-skips', action='store_true',
                         help='Fail on a skipped test that harness/skip_allowlist.toml does not '
                              'hold for this platform, and on an entry whose test is gone')
+    parser.add_argument('--part', default='', metavar='K/N',
+                        help="Only the K-th of N parts of the modules ('unit' and 'discover'); CI runs all parts")
     parser.add_argument('--real-state-empty', action='store_true',
                         help='Only check that no file a real run writes exists (harness/run-output, '
                              'the harness databases, engagement stores): a fresh CI checkout after '
@@ -146,6 +168,13 @@ def main(argv=None) -> int:
         parser.error('a tier is required')
     if (args.tier == 'modules') != bool(args.modules):
         parser.error("name test modules with the 'modules' tier, and only with it")
+    if args.part:
+        if args.tier not in ('unit', 'discover'):
+            parser.error("--part goes with 'unit' and 'discover'")
+        try:
+            part_named(args.part)
+        except argparse.ArgumentTypeError as error:
+            parser.error(str(error))
     if not args.list:
         from harness.verification_snapshot import preflight, SnapshotError, INVENTORY, isolate_imports
         try:
@@ -161,7 +190,7 @@ def main(argv=None) -> int:
     # Local runs must not reuse evidence merely because Git HEAD is unchanged.
     env.setdefault('COVERAGE_RUN_ID', 'local-' + uuid.uuid4().hex)
     env['PYTHONPATH'] = os.pathsep.join(str(Path(p or '.').resolve()) for p in sys.path)
-    for command in commands(args.tier, tuple(args.modules)):
+    for command in commands(args.tier, tuple(args.modules), args.part):
         line = subprocess.list2cmdline([sys.executable, *command])
         print(line, flush=True)
         if not args.list:
