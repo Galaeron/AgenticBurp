@@ -1,28 +1,21 @@
 # P24 and P25: handoff
 
-**P24 is complete, with two repairs. P25: SOAP values and event streams are built; WebSocket messages and gRPC-web are not begun**
-(context limit of the second session).
+**P24 is complete, with two repairs. P25: SOAP values, event streams and WebSocket messages are built. gRPC-web, the three
+checks left out of SOAP and streams, and the clean-twin pages are not begun** (context limit of the third session).
 
-## Exact next step (a fresh session, same branch): WebSocket messages, then gRPC-web, each pushed before the next
-**WebSocket messages.**
-1. A switch `validators.messages.websocket` (off) and `max_messages` beside `soap`; add both to `message_settings.MessageSettings`, `config.yaml`,
-   `config_schema.py` (the passive list) and `orchestrator.py`, then `python -m harness.config_settings_gen`.
-2. A reader for `_webSocketMessages` of a HAR entry in `session_import_readers.read_har` (`_har_entry`): type, time, opcode, data.
-3. An adapter shows one sent JSON message as an exchange: the handshake's URL, a JSON body of its fields, the messages that came after it as
-   the answer. `run_context.TargetTransport._execute` is where one request becomes one answer: `event_streams.request` is hooked in there and
-   shows the place. The message has to pass `run_context_send.admit_call` and `admit_hop` as a request with its own text as the body, so that
-   scope, policy, listed accounts, the address rule, the gate and the budget see each one. Give it the method POST, so that it counts as a write.
-4. The socket itself: `admitted_socket.open_socket`, which counts the connect. `websocket_validator._attempt_handshake` does the handshake only;
-   frames (mask, ping, close, continuation, a size limit) are to be written. Python's `websockets` is in the lock and may do them over that socket.
-5. Then the same message as another account, and after the logout, by the existing access checks.
-Early check against real servers: npm `ws`, `socket.io` (its own framing: `42["event",{...}]`) and `graphql-ws` (`connection_init` first).
-
-**gRPC-web.** Only the text form (base64) can come from a capture; a binary body arrives as `binary_unsupported`. Change a field only where the
-wire type is certain (a length-delimited field that is valid UTF-8 and no message). Real servers: `sonora` with `grpcio`, or `@grpc/grpc-js` behind a proxy.
-
-**Left out of SOAP and streams** (each needs a check of its own with class, row, CWE and golden files, and there was no room for it): SOAPAction and
-body that disagree (CWE-436), XML injection into a value of our own account, operations from a WSDL, line breaks that make an event of their own.
-No clean-twin page for SOAP or streams yet; the look-alikes are in `test_message_fields.py`.
+## Exact next step (a fresh session, same branch), each pushed before the next
+1. **gRPC-web.** Only the text form (base64, `application/grpc-web-text`) can come from a capture; a binary body arrives as `binary_unsupported`.
+   A module beside `soap_body.py`, asked by `request_inputs` in the same places (`_soap`). Change a field only where the wire type is certain (a
+   length-delimited field that is valid UTF-8 and no message); write the lengths of all enclosing messages and of the frame again. The answer has to be
+   decoded for the proofs too. Real servers: `sonora` with `grpcio`, or `@grpc/grpc-js` behind a proxy.
+2. **Three checks** of their own, each with class, row, CWE and golden files by the contract: SOAPAction and body that disagree (CWE-436; proof: the
+   action's operation answers where the body's is refused, or the reverse; control: both agree; an operation that only reads), XML injection into a
+   value of our own account (proof: a second element of ours is read back as a value of its own; control: the same text escaped), an event of our own
+   in a stream by a line break (proof: our random event arrives as an event of its own; control: the same text without the break).
+   `soap_body.mutate` escapes always, so the second needs a raw way in. Operations from a WSDL for the coverage list only if small.
+3. **Look-alike pages** in the clean twin for messages: SOAP, streams, and a socket that repeats what it gets, one with bound values, one everybody
+   may read. For now they are in `test_message_fields.py` and `test_socket_messages.py`.
+4. **WebSocket, what is open**: see "Not covered" below; first a run through the engagement (seed captures, coverage drive) with a socket server.
 
 **What the Burp extension would have to deliver** (nothing changed there): the messages of a socket with direction, time, type and the handshake
 they belong to; the bytes of a binary body, as base64 with a mark, for gRPC and gRPC-web; the start of an event stream that has not ended.
@@ -34,8 +27,24 @@ they belong to; the bytes of a binary body, as base64 with a mark, for gRPC and 
 - `event_streams`: `harness/event_streams.py`, hooked into the run's transport. A `text/event-stream` answer is read for `connection_seconds`, at
   most `max_stream_bytes`, and closed; the existing access checks then compare the events of two accounts. Every other answer is read as before.
   Not covered: a proof by delay and a synchronised burst read an answer as before.
+- `websocket`: `harness/socket_messages.py` (a message as a request and back), `harness/socket_client.py` (the connection), the HAR reader in
+  `session_import_readers.py`. A sent message gets an address of its own, `/live/~socket-message~/getOrder-3f9a2c11`; one that certainly only reads is
+  a GET with its fields in the query, every other a POST and a write. The gate refuses such an address to every sender but the run's transport.
+  - Certain to read: GraphQL queries and subscriptions, the opening messages of graphql-ws and socket.io, names in `read_messages` (empty).
+  - The handshake, each opening message and the message pass `admit_hop` one by one, all before anything connects. `max_messages` (2000) a run,
+    `connection_seconds`, `max_stream_bytes`. Pings are answered and not counted.
+  - A token in the recording is withheld; the sending account's own takes its place, or nothing is sent.
+  - One try costs the handshake, the opening messages and the message from `max_requests`, and up to a second (0.5 s of quiet, twice).
+  - An answer: 200 with the messages, 204 for none, the status of a refused handshake, 401 or 403 for close codes that say so.
+  - Tried against real servers: `ws`, `socket.io` (event, acknowledgement, namespace) and `graphql-ws`: the five injectable messages were confirmed, the
+    one with bound values and the harmless mutation were not.
+  - **Not covered**: messages in Burp's XML or Postman files; binary messages; opening messages past three; a login that travelled by long polling;
+    proofs by delay and bursts over a socket; the check of other accounts compares reads with an id in a field, not writes. The logout check chooses
+    its own page and never a message: only the transport was tested with a session that has ended (401). The handshake itself is still not
+    imported. No run through the whole engagement, and no servers that answer by chance or by turns, yet. With more than one input a write reaches
+    the 20 writes of one finding and says so.
 - `harness/message_settings.py`: the switches; `bound()` for a test.
-- Requests: none of their own. A field is one more input for a check, within the check's own limits.
+- Requests of SOAP and streams: none of their own. A field is one more input for a check, within the check's own limits.
 - Tried against real software: SOAP with `spyne` (Python) and `soap` (npm): the injectable operation was confirmed on both, the one with bound values
   on spyne was not. Streams with `better-sse` (npm).
 
@@ -108,6 +117,15 @@ import rules are clean on the merge. The full suite on the merge was started; it
 | the smoke modules, four at a time, then the coverage gate | still running when this was written |
 | `python -m harness.suite full` | still running when this was written |
 
+## Checks of the third session (WebSocket messages; Python 3.13.18, Linux)
+| Command | Result |
+|---|---|
+| `test_socket_messages` and 15 neighbours (import, transport, gate, config, inventory, the four of P24), each alone | OK |
+| `test_orchestrator_precondition`, `ruff check`, `mypy` (2.4.1), `tools/import_rules.py`, the settings stub | clean |
+| `python -m harness.suite smoke`, then `full`, on f9b380f | still running when this was written |
+
+`tools/import_rules_layers.txt`: `socket_client` joined the named cycle of the transport, as `transport_burst` had; no number was raised.
+
 Not run: Windows, Python 3.14, any live target.
 
 ## Changelog lines
@@ -115,6 +133,7 @@ Not run: Windows, Python 3.14, any live target.
 - The sender refuses addresses of a cloud's metadata service, but for one harmless field each that `reach_metadata` reads.
 
 - New, off: the values of SOAP messages as inputs (`validators.messages.soap`), and event streams read for a while (`event_streams`).
+- New, off: captured WebSocket messages sent again on our own connections (`validators.messages.websocket`, `read_messages`, `max_messages`).
 
 ## Questions for the owner
 None open. Answered: the refusal of metadata addresses holds for every check, also with the switches off; the two made-up control addresses stay.
