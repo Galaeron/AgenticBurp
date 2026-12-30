@@ -94,6 +94,7 @@ class Capture:
     body: str = ""
     type: str = ""
     headers: tuple[tuple[str, str], ...] = ()
+    said: tuple[tuple[str, str], ...] = ()      # a WebSocket: ("send" or "receive", text), the last sent one is the capture
 
 
 Handler = Callable[["Twin", Request, bool], Reply]
