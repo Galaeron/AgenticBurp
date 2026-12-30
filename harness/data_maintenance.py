@@ -46,13 +46,13 @@ def maintenance_plan() -> dict:
                          "quiesced sealed backup for restore", "manual external-artifact inventory"]}
 
 
-_RENAME_TRIES, _RENAME_WAIT_S = 20, 0.1
+_RENAME_TRIES, _RENAME_WAIT_S = 40, 0.25
 
 
 def _rename_when_free(source: Path, destination: Path) -> None:
     """Rename a file this process has just written and closed. On Windows a scanner or
     indexer can hold such a file for a moment, and the rename is then refused, so a
-    PermissionError is tried again for about two seconds. An existing destination
+    PermissionError is tried again for about ten seconds. An existing destination
     (FileExistsError) and any other error are raised at once."""
     for left in reversed(range(_RENAME_TRIES)):
         try:
