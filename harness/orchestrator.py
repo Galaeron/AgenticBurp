@@ -312,6 +312,11 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         from harness.target_request_policy import TargetRequestPolicy
         engagement_terms.set_default(
             engagement_terms.EngagementTerms.from_section(self.settings.engagement_terms))
+        from harness import message_settings
+        messages = self.settings.validators.messages
+        message_settings.set_default(message_settings.MessageSettings(
+            soap=messages.soap is True, event_streams=messages.event_streams is True,
+            connection_seconds=float(messages.connection_seconds), max_stream_bytes=int(messages.max_stream_bytes)))
         target_request_policy.set_default(TargetRequestPolicy.from_config(self.settings))
         # Tool containers behind the egress-proxy allowlist (off by default); the
         # decision lines go beside the run's other artifacts.

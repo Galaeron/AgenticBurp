@@ -6,7 +6,7 @@ which is also how a GraphQL variable is named ("/variables/id"). What a body hol
 is listed by `untested_inputs`, so a check can say what it left out instead of calling it clean:
 GraphQL arguments written into the document, a body that is neither JSON nor a form, and
 whatever lies past the limits below. The content of an uploaded file is no parameter: the upload
-checks own it.
+checks own it. With validators.messages.soap the values of a SOAP message are inputs too (soap_body).
 """
 from __future__ import annotations
 
@@ -16,7 +16,9 @@ from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qsl
 
+from harness import message_settings
 from harness.models import HttpExchange
+from . import soap_body
 from .sqlmap_params import _content_type_of, _looks_like_json, _mutate_form_param
 
 _MAX_DEPTH = 8
@@ -137,6 +139,12 @@ class _Multipart:
         return out
 
 
+def _soap(exchange: HttpExchange) -> str:
+    """The body when it is a SOAP message whose values are inputs, else ""."""
+    body = exchange.request_body or ""
+    return body if message_settings.current().soap and soap_body.is_soap(body) else ""
+
+
 def _not_a_form(exchange: HttpExchange) -> str:
     """What a body is that is neither JSON nor a form, or ""."""
     body, kind = (exchange.request_body or "").lstrip(), _content_type_of(exchange).lower()
@@ -160,6 +168,8 @@ def _body_inputs(exchange: HttpExchange) -> tuple[list[str], list[str]]:
     if _looks_like_json(body, _content_type_of(exchange)):
         doc = _document(exchange)
         return _json_inputs(doc) if doc is not None else ([], ["the JSON body (unreadable)"])
+    if _soap(exchange):
+        return soap_body.inputs(body)
     if other := _not_a_form(exchange):
         return [], [other]
     return [k for k, _ in parse_qsl(body, keep_blank_values=True)], []
@@ -186,6 +196,8 @@ def body_value(exchange: HttpExchange, param: str) -> Any:
         for step in ([param] if isinstance(value, dict) and param in value else _steps(param)):
             value = _child(value, step)
         return value if _scalar(value) else None
+    if message := _soap(exchange):
+        return soap_body.value(message, param)
     return next((v for k, v in parse_qsl(exchange.request_body or "", keep_blank_values=True) if k == param), None)
 
 
@@ -208,6 +220,8 @@ def mutate_body(exchange: HttpExchange, param: str, value: Any) -> str | None:
                 parts.pieces[number] = f"{head}{value}{end}"
                 return parts.mark.join(parts.pieces)
         return None
+    if _soap(exchange):
+        return soap_body.mutate(body, param, value)
     if not _looks_like_json(body, _content_type_of(exchange)):
         return None if _not_a_form(exchange) else _mutate_form_param(body, param, value)
     doc = _document(exchange)

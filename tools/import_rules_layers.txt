@@ -37,8 +37,10 @@ harness.error_disclosure
 harness.events*
 harness.evidence
 harness.evidence_audit
+harness.event_streams
 harness.evidence_redaction
 harness.masked_values
+harness.message_settings
 harness.proof_assessment
 harness.exchange_text
 harness.finding_lifecycle
