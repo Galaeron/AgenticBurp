@@ -5,8 +5,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from harness import message_settings, test_param_dispatch_caller as caller
-from harness.coverage_model import CellStatus
-from harness.coverage_model_cells import derive_input_cases_from_template
+from harness.coverage_model import CellStatus, derive_input_cases_from_template
 from harness.coverage_tracker import CoverageMatrix
 from harness.engagement_capture import capture_identity_key, template_from_exchange
 from harness.grpc_web import packed
