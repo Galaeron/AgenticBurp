@@ -2198,6 +2198,35 @@ runs:
   # SAFE DEFAULT: false -- no journal is written and only a job with a result resumes.
   journal: false
 
+# Outside tools: other people's scanners in containers (harness/outside_tools; round 9).
+# OFF. Needs validators.active_enabled, Docker, the egress proxy image and the tool's own image
+# (tools/<name>.Dockerfile, built locally). Every request of a tool goes through the run: scope,
+# engagement terms, budget and pace hold there. A report is a lead; an existing check decides.
+# An image is a tag, pinned to the local image ID for the run, or name@sha256:<digest>.
+outside_tools:
+  enabled: false
+  max_leads: 40                  # a tool; the most severe first, the rest is counted
+  nuclei:                        # read-only http templates (tools/nuclei_templates.py picks them)
+    enabled: false
+    image: "harness/nuclei:3.11.1"
+    max_requests: 12000          # about 6300 templates, most with one request
+    max_seconds: 5400
+  nikto:
+    enabled: false
+    image: "harness/nikto:2.5.0"
+    max_requests: 15000
+    max_seconds: 1200
+  wapiti:                        # its modules that read, held to GET
+    enabled: false
+    image: "harness/wapiti:3.3.8"
+    max_requests: 3000
+    max_seconds: 1200
+  testssl:                       # https targets only; a request here is a connection
+    enabled: false
+    image: "harness/testssl:3.2.4"
+    max_requests: 1500
+    max_seconds: 900
+
 # Ownership declarations are opt-in and belong in config.local.yaml:
 # authz:
 #   owners:

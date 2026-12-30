@@ -168,6 +168,10 @@ harness.admitted_socket
 harness.browser_driver*
 harness.egress_proxy
 harness.ffuf_runner
+harness.outside_tools
+harness.outside_tools.contract
+harness.outside_tools.entries
+harness.outside_tools.readers
 harness.resource_governor
 harness.listed_accounts
 harness.password_tries
@@ -183,6 +187,7 @@ harness.target_errors
 harness.target_request_policy
 harness.tls_policy
 harness.tool_proxy
+harness.tool_tunnel
 harness.tool_runner
 harness.tool_runner_sandbox
 harness.tool_runner_tags
@@ -284,6 +289,8 @@ harness.orchestrator*
 harness.pattern_memory
 harness.retest_session
 harness.session_import*
+harness.outside_tools.launch
+harness.outside_tools.stage
 harness.platform_pack_run
 harness.public_backend_run
 harness.pivot_memory

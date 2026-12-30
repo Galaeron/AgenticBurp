@@ -289,6 +289,7 @@ class HarnessConfig(BaseModel):
     pattern_memory: PatternMemorySettings
     store: StoreSettings
     runs: RunsSettings
+    outside_tools: OutsideToolsSettings
     authz: AuthzSettings
     analyze: AnalyzeSettings | None
     collaborator: CollaboratorSettings | None
@@ -381,6 +382,43 @@ class OracleSettings(BaseModel):
     n_required: int
     safe_passive_default: bool
     read_only_default: bool
+
+
+class OutsideToolsNiktoSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsNucleiSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsSettings(BaseModel):
+    enabled: bool
+    max_leads: int
+    nuclei: OutsideToolsNucleiSettings
+    nikto: OutsideToolsNiktoSettings
+    wapiti: OutsideToolsWapitiSettings
+    testssl: OutsideToolsTestsslSettings
+
+
+class OutsideToolsTestsslSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsWapitiSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
 
 
 class PackageRegistryChecksSettings(BaseModel):
@@ -1215,6 +1253,8 @@ def typed_section(name: Literal['store'], values: dict[str, Any] | None = None) 
 @overload
 def typed_section(name: Literal['runs'], values: dict[str, Any] | None = None) -> RunsSettings: ...
 @overload
+def typed_section(name: Literal['outside_tools'], values: dict[str, Any] | None = None) -> OutsideToolsSettings: ...
+@overload
 def typed_section(name: Literal['authz'], values: dict[str, Any] | None = None) -> AuthzSettings: ...
 @overload
 def typed_section(name: Literal['analyze'], values: dict[str, Any] | None = None) -> AnalyzeSettings | None: ...
@@ -1308,6 +1348,8 @@ def section_from(name: Literal['pattern_memory'], value: Any) -> PatternMemorySe
 def section_from(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_from(name: Literal['runs'], value: Any) -> RunsSettings: ...
+@overload
+def section_from(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload
 def section_from(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload
@@ -1403,6 +1445,8 @@ def section_of(config: Any, name: Literal['store']) -> StoreSettings: ...
 @overload
 def section_of(config: Any, name: Literal['runs']) -> RunsSettings: ...
 @overload
+def section_of(config: Any, name: Literal['outside_tools']) -> OutsideToolsSettings: ...
+@overload
 def section_of(config: Any, name: Literal['authz']) -> AuthzSettings: ...
 @overload
 def section_of(config: Any, name: Literal['analyze']) -> AnalyzeSettings | None: ...
@@ -1496,6 +1540,8 @@ def section_types_only(name: Literal['pattern_memory'], value: Any) -> PatternMe
 def section_types_only(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_types_only(name: Literal['runs'], value: Any) -> RunsSettings: ...
+@overload
+def section_types_only(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload
 def section_types_only(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import Counter
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -33,6 +34,7 @@ log = logging.getLogger("harness.tool_proxy")
 
 _MAX_HEADER_BYTES = 64 * 1024
 _MAX_BODY_BYTES = 4 * 1024 * 1024
+_ADDRESS = re.compile(r"(?:[A-Za-z0-9._~%!$&'()*+,;=-]*@)?(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?\Z")
 _OFF_ORIGIN_PATH = "/__harness_off_origin__"
 _CLIENT_TIMEOUT_SECONDS = 30.0   # a tool writes its whole request at once
 _CLOSE_TIMEOUT_SECONDS = 2.0
@@ -59,7 +61,7 @@ class ToolProxy:
                  bind_host: str = "127.0.0.1",
                  client_timeout: float | None = None,
                  max_forwarded: int | None = None, cap_stops: bool = False,
-                 case_ref: str = "", withhold=None):
+                 case_ref: str = "", withhold=None, judge=None):
         self.run = run
         # The case the tool's sends belong to. Given, each mutating send is counted
         # against that case's mutating ceiling (SafetyGate._reserve_mutating, under
@@ -78,6 +80,11 @@ class ToolProxy:
         # withhold(url) -> True for an address the caller must not request (discovery's
         # state-changing words): not sent, answered 404 so the tool goes on.
         self.withhold = withhold
+        # judge(method, url, headers, body) -> why an outside tool may not send this, or "".
+        # With it an absolute address of another origin is refused, named in `foreign` and
+        # ends the scan; without it the address is read as one of the target's.
+        self.judge = judge
+        self.foreign: list[str] = []
         # Paths whose response actually came back through the run (a transport
         # error or a refusal is not one): what the tool really saw.
         self.forwarded_paths: set[str] = set()
@@ -226,8 +233,17 @@ class ToolProxy:
         if p.path == _OFF_ORIGIN_PATH:
             self._refuse("off_origin_redirect")
             return 403, {}, b"harness tool proxy: redirect target is outside the tool's origin"
+        if self.judge is not None and p.netloc and not self._own_address(p.netloc):
+            if p.scheme.lower() not in ("http", "https") or not _ADDRESS.match(p.netloc):
+                self._refuse("bad_request")     # "//path", or a scanner's malformed target
+                return 400, {}, b"harness tool proxy: not a request target"
+            if len(self.foreign) < 10:
+                self.foreign.append(p.netloc.rpartition("@")[2][:260])
+            self._refuse("out_of_scope")
+            self.stop_reason = self.stop_reason or "out_of_scope"
+            return 403, {}, b"harness tool proxy: not the tool's target"
         url = self.target_origin + (p.path or "/") + (f"?{p.query}" if p.query else "")
-        unsent = self._not_sent(url)
+        unsent = self._not_sent(url) or self._judged(method, url, headers, body)
         if unsent is not None:
             return unsent
         if self.case_ref and self._ceiling_spent(method):
@@ -262,6 +278,18 @@ class ToolProxy:
         if location:
             resp_headers[location] = self._rewrite_location(url, resp_headers[location])
         return out.status or 502, resp_headers, (out.body or "").encode("utf-8")
+
+    def _own_address(self, netloc: str) -> bool:
+        """Whether a tool that names `netloc` means this proxy."""
+        host, _, port = netloc.lower().rpartition(":")
+        return port == str(self.port) and host in ("127.0.0.1", "localhost", "host.docker.internal")
+
+    def _judged(self, method: str, url: str, headers: dict, body: str | None) -> "tuple[int, dict, bytes] | None":
+        reason = self.judge(method.upper(), url, headers, body) if self.judge is not None else ""
+        if not reason:
+            return None
+        self._refuse(reason)
+        return 403, {}, f"harness tool proxy: not sent ({reason})".encode()
 
     def _not_sent(self, url: str) -> "tuple[int, dict, bytes] | None":
         """The answer to a request the caller withholds or its share no longer covers;

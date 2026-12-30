@@ -98,6 +98,8 @@ class _AgentSection(_Strict):
     temperature: Optional[_Number] = None
 
 
+_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl")
+
 # Keys config.yaml ships as null, or as an empty list/map, typed here.
 _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.ca_bundle": Optional[StrictStr],
@@ -143,6 +145,10 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.execution_proof.max_inputs": Annotated[StrictInt, Field(ge=1, le=6)],
     "validators.execution_proof.repeats": Annotated[StrictInt, Field(ge=3, le=8)],
     "validators.execution_proof.wait_seconds": Annotated[StrictInt | StrictFloat, Field(ge=1, le=30)],
+    # A tool in a container: its requests and its seconds (never under 30: it must start and report).
+    "outside_tools.max_leads": _PositiveInt,
+    **{f"outside_tools.{tool}.max_requests": _PositiveInt for tool in _OUTSIDE_TOOLS},
+    **{f"outside_tools.{tool}.max_seconds": Annotated[StrictInt, Field(ge=30, le=21600)] for tool in _OUTSIDE_TOOLS},
     "validators.write_integrity.restore_routes": list[StrictStr],
     "validators.browser_isolation.stated_cookies": StatedCookies,
     "validators.business_flow.read_backs": list[StrictStr],

@@ -571,7 +571,8 @@ class ChainFinishMixin:
             "assessment": health,
             "findings": collect_result_findings(disc.state, args.base_url, [
                 *projection["findings"], *((legs.public_backends or {}).get("findings") or ()),
-                *((legs.platform_packs or {}).get("findings") or ())]),
+                *((legs.platform_packs or {}).get("findings") or ()),
+                *((legs.outside_tools or {}).get("findings") or ())]),
             **wl._resume_report(),
             "summary": disc.state.summary(),
             "worklist": disc.state.result_worklist(50),
@@ -583,7 +584,8 @@ class ChainFinishMixin:
             "chain_rounds": rounds_out.rounds,
             "crawl_loop": {**self._finish_crawl_loop(args, disc, wl, final_report),
                            **({"public_backends": legs.public_backends["report"]} if legs.public_backends else {}),
-                           **({"platform_packs": legs.platform_packs["report"]} if legs.platform_packs else {})},
+                           **({"platform_packs": legs.platform_packs["report"]} if legs.platform_packs else {}),
+                           **({"outside_tools": legs.outside_tools["report"]} if legs.outside_tools else {})},
             # engagement.server_errors: the 5xx answers this run's own sends drew, and
             # the disclosures and injection leads followed up from them.
             "server_errors": server_errors,
