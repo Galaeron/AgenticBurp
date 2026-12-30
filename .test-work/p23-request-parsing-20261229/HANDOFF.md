@@ -26,7 +26,7 @@ All CWE-444, all off, all in the passive-only force-off list, each with its own 
 - Extended: `wire_raw.py` (`KeptConnection`: several requests on one connection, HTTP/2 headers as given, a held body; each hidden
   request passes scope, policy and gate by itself; `screen` sees an answer before anything is recorded), `practice_targets.py`,
   factory, categories, CWE, CVSS, catalog, tracker tables, guardrails, issues, writeups, config (yaml, schema, stub), docs.
-- Golden: capability +3 decisions and +651 rows, routing +75 registry routes. Compared as data: no old entry changed its meaning.
+- Golden: capability +3 decisions and +651 rows, routing +75 registry routes. Compared as data: no old entry changed its meaning. Coverage summary: counts only.
   Pinned: 140 to 143 requirements; three legs with a page and no vulnerable form in the clean twin.
 
 ## Requests and writes for one address (measured on the test pair)
@@ -61,7 +61,16 @@ All CWE-444, all off, all in the passive-only force-off list, each with its own 
 
 ## Checks
 Python 3.13.18, dependencies of `harness/requirements.lock` in a venv.
-- Smoke, `test_orchestrator_precondition` and the full suite: running on the pushed commit when this was written; result to follow here.
+- `python -m harness.suite full`, once, on the code before the last fixes: **exit 1**. 786 modules, 12,007 tests, 302 skipped, 10 modules failed;
+  the `testing/` tests failed as well (one test).
+  - Mine, fixed afterwards in the commit that holds this text: test_coverage_split, test_dev_extra_and_testing_doc, test_safety_gate,
+    test_write_accounting, test_confirmed_golden, testing/test_class_table. All were lists that had to name the new checks, a send helper
+    that hid its arguments, and a count in a golden file (+24 cells, 3 rows on 8 endpoints).
+  - Not from this batch: test_browser_experiments (20 tests), test_upload_depth_drive, test_clean_twin_storage_scripts and
+    test_clean_twin_uploads (1 each) fail on exactly the same tests at `27fdcc8c` here; test_suite_skips fails there too. This container's
+    browser does not match the pinned Playwright, and browser tests are among the skipped ones.
+- After the fixes: each of the six above, every other touched module in its own process, `python -m harness.suite smoke`,
+  `python -m unittest harness.test_orchestrator_precondition` and all of `testing/`: exit 0. **The full suite was not run again.**
 - `ruff check harness`: clean. `mypy`: no error. `tools/import_rules.py`: violations=0.
 - **Chance.** Whole checks against servers without a flaw, whose wrong answers are the ones the check waits for (`test_desync_chance`:
   by chance, by turns, with failing reads). 2,000 tries each of 9 servers: HTTP/2, length, capture 0; queue 2, both with one server.
@@ -75,6 +84,7 @@ Broken on purpose, one at a time in a copy; a test of `test_desync_checks` faile
 the second connection left out.
 
 ## Not tested
+- A green full suite, and the browser tests (see above).
 - No live target, no TLS with ALPN (the HTTP/2 tests speak it in cleartext), no real front server product, no Windows run.
 - Python 3.13 here; CI runs 3.14.
 

@@ -190,11 +190,12 @@ class Desync:
         return KeptConnection(self.run, capability=self.leg.name, case_ref=self.case_ref, http2=self.http2,
                               timeout=self.settings.answer_timeout, screen=screen or (self.reader.screen if self.reader else None))
 
-    async def send(self, at: KeptConnection, request: WireRequest, **kw: Any) -> Any:
+    async def send(self, at: KeptConnection, request: WireRequest, *, hidden: tuple[WireRequest, ...] = (),
+                   held: bytes = b"", hold: float = 0.0) -> Any:
         """The wire result of one request; it may have no answer. Raises Stopped when it was not sent."""
         if self.sent >= self.settings.max_requests:
             raise Stopped(f"the limit of {self.settings.max_requests} requests was reached (max_requests)")
-        got = await at.send(request, **kw)
+        got = await at.send(request, hidden=hidden, held=held, hold=hold)      # `at` holds the finding it counts for
         if not got.executed:
             from harness import guardrails
             raise Stopped(f"a request was not sent ({got.error})", guardrails.from_outcome(got.outcomes[0]))
