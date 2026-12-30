@@ -129,7 +129,7 @@ Read-only audits with an account the client supplies. Decision D4 comes first.
 |---|---|---|---|---|---|
 | P41 `cloud-audit` | AWS, Azure, Google Cloud, Entra ID | Setting read back from the provider | Correct setting | off, read-only role | P35 |
 | P42 `containers` | Kubernetes and Docker | As P41 | As P41 | off, read-only | P35 |
-| P43 `internal-network` | Active Directory and internal networks: discovery and misconfiguration | Setting or share read with the supplied account | No access | off, read-only | P37 |
+| P43 `internal-network` (dropped by the owner on 2026-12-30, not built) | Active Directory and internal networks: discovery and misconfiguration | Setting or share read with the supplied account | No access | off, read-only | P37 |
 | P44 `infrastructure` | VPNs, firewalls, hypervisors, databases, mail servers | Exposed page or anonymous read | Login required | off, read-only | P37 |
 | P45 `offline-files` | Firmware, industrial captures and binaries, read offline | Secret or version found in the file | Clean file | operator action | P33 |
 
@@ -187,7 +187,7 @@ one verification, one Windows run and one merge per round.
 | 9 | Files read offline | P33, P45 |
 | 10 | AI apps | P31, P32 |
 | 10 | Source code | P38, P39, P40 (D8) |
-| 10 | Beyond web apps | P41, P42, P43, P44 (D4) |
+| 10 | Beyond web apps | P41, P42, P44 (D4); P43 dropped |
 | 11 | Reports and connections | P50, P51, P52, P53 |
 
 Rules for a group: each batch is pushed when it is finished, in commits of its own and behind its own switch, so that one can be left out
@@ -281,7 +281,7 @@ Checkpoint 1 follows wave 6; checkpoint 2 follows round 8.
 | Changed-code testing, fixes, pull requests, fix verification | P40 |
 | AWS, Azure, Google Cloud, Entra ID | P41 |
 | Kubernetes and Docker | P42 |
-| Active Directory and internal networks | P43 |
+| Active Directory and internal networks | P43, dropped |
 | VPNs, firewalls, hypervisors, databases, mail servers | P44 |
 | Firmware, industrial systems, binaries | P45 |
 | Many agents in parallel | P46 |
