@@ -42,6 +42,10 @@ class _Connection:
     async def empty(self):
         return 0
 
+    async def renew(self):
+        """A new connection to the same server, which goes on erring as before."""
+        self.usable = True
+
     async def send(self, request, *, hidden=(), held=b"", hold=0.0):
         world = self.world
         path = urlsplit(request.url).path

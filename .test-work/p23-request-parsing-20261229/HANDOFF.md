@@ -3,7 +3,7 @@
 Branch `claude/r8a-request-parsing`, from `27fdcc8c`. P23 and all four parts of P26 are built, and `access_bypass` is repaired.
 
 ## Exact next step
-The full suite runs on the commit before this one; read its result below, and repair what it finds.
+P23 and P26 are ready for the verifier. The full suite ran once and its three failures are repaired; it has not run again on the last commit.
 
 ## P26.4: parser disagreement (`validators.parser_disagreement`, off; AV-PARSER-01; class `parser_disagreement`, CWE-436)
 - **Body** of a POST search: a field twice in a JSON object (both orders, and once with the second name written with an escape), and two
@@ -45,7 +45,13 @@ Deviations and limits:
 - Touched modules and neighbours each in its own process, ruff, mypy, import rules: clean. Golden files compared as data: capability +217 rows,
   routing +15, nothing gone, nothing changed; confirmed: counts only. Requirements 147.
 - `test_proof_class_binding` failed on a name of `weak_cipher` that no list held (from part 2): added to `categories.py`.
-- Full suite: running when this was pushed; the result follows in the next commit.
+- Full suite: `python -m harness.suite full --strict-skips`, once, on the commit "access_bypass judges a refused page whichever identity
+  comes first": **exit 1**: 792 modules, 12,072 tests, 10 skipped (all allowed), 3 modules failed; `testing/` 445 and `evaluation_integrity/` 60 passed.
+  Repaired, each module green afterwards, with 21 neighbouring modules, ruff, mypy, import rules:
+  - `test_coverage_shared_class_attribution`: "weak cipher" was a name of the TLS row and of the row from part 2. It belongs to the class
+    `weak_cipher` now; the TLS row keeps "weak ciphers", "weak tls" and the others. A TLS finding labelled just "weak cipher" counts for part 2's row.
+  - `test_desync_chance`: the made-up connection had no `renew`, which the capture check calls since the third session. Added; 0 to 3 of 300 as before.
+  - `test_stage_reservations`: its catalogue drive has more than 100 cells now, and the test's own budget was 100; it is 200. No assertion changed.
 
 ## Question for the owner
 Should `verb_tamper` also run where two accounts of one role got different answers? Recommendation: yes, in a batch of its own: it is on by
@@ -151,7 +157,13 @@ Python 3.13.18, `requirements.lock`, `requirements-lint.txt`, playwright 1.63.0.
 Python 3.13.18, `requirements.lock`, `requirements-lint.txt`, playwright 1.63.0.
 - Each touched module in its own process, test_orchestrator_precondition, ruff, mypy, import rules: clean.
 - Golden files compared as data: capability +217 rows, routing +27, nothing gone and nothing changed.
-- `python -m harness.suite smoke` and `full`: running when this was pushed; the result follows in the next commit.
+- `python -m harness.suite smoke` and `full`: `python -m harness.suite full --strict-skips`, once, on the commit "access_bypass judges a refused page whichever identity
+  comes first": **exit 1**: 792 modules, 12,072 tests, 10 skipped (all allowed), 3 modules failed; `testing/` 445 and `evaluation_integrity/` 60 passed.
+  Repaired, each module green afterwards, with 21 neighbouring modules, ruff, mypy, import rules:
+  - `test_coverage_shared_class_attribution`: "weak cipher" was a name of the TLS row and of the row from part 2. It belongs to the class
+    `weak_cipher` now; the TLS row keeps "weak ciphers", "weak tls" and the others. A TLS finding labelled just "weak cipher" counts for part 2's row.
+  - `test_desync_chance`: the made-up connection had no `renew`, which the capture check calls since the third session. Added; 0 to 3 of 300 as before.
+  - `test_stage_reservations`: its catalogue drive has more than 100 cells now, and the test's own budget was 100; it is 200. No assertion changed.
 - Not tested: a live target, Windows, Python 3.14, the clean twin with real front servers.
 
 # P23

@@ -41,7 +41,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           specific_classes=(
               "tls", "ssl", "ssl/tls", "weak tls", "weak_tls", "tls configuration",
               "tls_configuration", "tls misconfiguration", "tls_misconfiguration",
-              "weak cipher", "weak_cipher", "weak ciphers", "weak_ciphers",
+              "weak ciphers", "weak_ciphers",
           )),
     Check("WSTG-CONF-07", "HTTP Strict Transport Security", Phase.DOMAIN,
           "misconfig", _always_applicable, "crypto",

@@ -119,7 +119,7 @@ class _Negative:
 
 
 class CoverageDeadlineTests(unittest.TestCase):
-    def _legs(self, deadline, *, clock=None, advance=0.0, budget=100):
+    def _legs(self, deadline, *, clock=None, advance=0.0, budget=200):
         sent = []
 
         async def run_leg(identity, method, path, check):
@@ -147,7 +147,7 @@ class CoverageDeadlineTests(unittest.TestCase):
         with patch.object(coverage_tracker_drive, "time", clock or time):
             report = asyncio.run(coverage_tracker.build_coverage_cases_driven(
                 state or _coverage_endpoints(), [SimpleNamespace(role="user")], run_case,
-                budget=100, deadline=deadline, driveable=driveable))
+                budget=200, deadline=deadline, driveable=driveable))
         return sent, report
 
     def test_unexpired_deadline_drives_every_leg(self):
