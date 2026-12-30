@@ -2395,6 +2395,41 @@ runs:
   # SAFE DEFAULT: false -- no journal is written and only a job with a result resumes.
   journal: false
 
+# P51. OFF. Tells you in Slack, Discord or by mail that a run finished, stopped or proved something
+# new (harness/alerts.py). A message holds counts, class, severity and issue number: no evidence, no
+# text of the target. The address of a webhook is a secret: name an environment variable or a file
+# that holds it, never write it here. Try it with `python -m harness.alerts`.
+alerts:
+  enabled: false
+  on_run_finished: true
+  on_run_stopped: true           # cancelled, failed, or ended before its review was complete
+  on_new_issue: "high"           # a new proven issue of this severity or higher; "" = never
+  name_host: false               # also name the target's host: the service then learns who is tested
+  max_per_hour: 20
+  slack:
+    webhook_env: ""              # the NAME of a variable that holds https://hooks.slack.com/...
+    webhook_file: ""
+  discord:
+    webhook_env: ""
+    webhook_file: ""
+  email:
+    server: ""
+    port: 587
+    tls: "starttls"              # or "tls" (port 465); a mail is never sent without TLS
+    sender: ""
+    to: []
+    user: ""                     # "" = no login
+    secret_env: ""               # its password, as with the webhooks
+    secret_file: ""
+
+# P51. OFF. A picture of the page that proved an XSS, taken by the browser check from the page it has
+# already loaded (harness/proof_pictures.py): no extra request. Form fields, frames and known secret
+# values are covered first, and there is no picture when that cannot be shown to work.
+evidence_pictures:
+  enabled: false
+  max_per_run: 20
+  max_bytes: 1000000
+
 # Outside tools: other people's scanners in containers (harness/outside_tools; round 9).
 # OFF. Needs validators.active_enabled, Docker, the egress proxy image and the tool's own image
 # (tools/<name>.Dockerfile, built locally). Every request of a tool goes through the run: scope,

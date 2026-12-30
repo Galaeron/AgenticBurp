@@ -107,6 +107,8 @@ ROUTE_TABLE_BEFORE_CREATE_APP = sorted([
 ])
 # The routes added since, by router module: the unsafe-mode agent's.
 ROUTES_ADDED_SINCE = sorted([
+    ('GET', '/report/export', 'server_routes_exports', 'report_export'),
+    ('GET', '/evidence/pictures/{digest}', 'server_routes_exports', 'evidence_picture'),
     ('GET', '/analyze/jobs/{job_id}', 'server_routes_analysis_jobs', 'analysis_job_status'),
     ('POST', '/analyze/jobs', 'server_routes_analysis_jobs', 'analysis_job_start'),
     ('POST', '/analyze/jobs/{job_id}/cancel', 'server_routes_analysis_jobs', 'analysis_job_cancel'),

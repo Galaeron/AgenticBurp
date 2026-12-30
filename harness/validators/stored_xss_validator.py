@@ -67,7 +67,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from harness import global_throttle, guardrails, run_changes
+from harness import global_throttle, guardrails, proof_pictures, run_changes
 from harness.control_outcome import PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
@@ -1028,9 +1028,12 @@ class StoredXssValidator(Validator):
                                f"{', '.join(clicks)} could not be made "
                                f"({'; '.join(done)[:200] or 'no click reported'}); "
                                f"{_CHECK_MANUALLY}.")
-            executed, note = self._judge(obs, url, expected)
-            return executed, how + note
-        return self._judge(obs, url, expected)
+        else:
+            how = ""
+        executed, note = self._judge(obs, url, expected)
+        if executed:
+            proof_pictures.keep(self.run_context, obs, url=url)
+        return executed, how + note
 
     @staticmethod
     def _judge(obs, url: str, expected: str) -> tuple[bool, str]:

@@ -46,6 +46,7 @@ CHANNELS = {
     ("browser_driver.py", "PlaywrightDriver._open_browser"): BEHIND,    # every request is routed
     ("browser_driver.py", "PlaywrightDriver.cross_site_submit"): BEHIND,    # its own route handler
     ("browser_driver.py", "PlaywrightDriver.storage_probe"): BEHIND,    # its one way out is the router's port
+    ("browser_driver.py", "PlaywrightDriver.print_html"): NO_TARGET,    # prints a page of ours, offline
     ("safety_gate.py", "GatedAsyncClient.__init__"): BEHIND,        # with a run it sends through it
     ("tool_runner.py", "_spawn"): SHELL,
     ("tool_runner.py", "_ToolRun.launch"): SHELL,
@@ -70,6 +71,7 @@ CHANNELS = {
         "outside_lookup.py": ["read"],              # a key's issuer, a public index; named in the terms
         "github_advisories.py": ["GitHubAdvisoryClient._lookup_network"],
         "mail_sink.py": ["Catcher.open"],           # the operator's mail catcher, read only
+        "alert_channels.py": ["_Connection.connect", "Mail.send"],      # the operator's Slack, Discord or mail server
         "kev_check.py": ["KevClient._ensure_loaded"],
         "web_search.py": ["WebSearch.ask"],         # the operator's search service, one masked question
         "package_registry_checks.py": ["PackageRegistryClient._check_npm",
@@ -89,7 +91,7 @@ ASKS = {"run_context_send.py": "admit_hop", "wire_raw.py": "_reserve",
         "unsafe_agent/admission.py": "AdmittedTransport.send"}
 OPENERS = {"open_connection", "create_connection", "create_datagram_endpoint", "Popen",
            "create_subprocess_exec", "create_subprocess_shell", "urlopen", "HTTPConnection",
-           "HTTPSConnection", "AsyncClient", "Client", "_target_client", "launch",
+           "HTTPSConnection", "SMTP", "SMTP_SSL", "AsyncClient", "Client", "_target_client", "launch",
            "connect_over_cdp", "_launch"}
 
 

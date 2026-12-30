@@ -136,7 +136,8 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "exhausted budget stops the tool."),
     TransportSite("browser_driver.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools",
-                  note="Playwright/Chromium adapter for browser_xss/dom_xss/stored_xss. "
+                  note="Playwright/Chromium adapter for browser_xss/dom_xss/stored_xss. Its print_html makes "
+                       "a PDF of the harness's own page: offline, every request aborted. "
                        "Executor browser adapter is T08 follow-on."),
     TransportSite("browser_driver_router.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools",
@@ -175,6 +176,10 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "own addresses in the browser, and lets one armed logout, or one sign-in by the page's form, through the gate."),
 
     # ---- egress: public intelligence APIs, NOT the target ----
+    TransportSite("alert_channels.py", CHANNEL_SOCKET, SCOPE_EGRESS, ROUTING_DIRECT, owner="P51",
+                  constructs_client=False,
+                  note="Alerts to the operator (off by default): one https POST to the exact hosts of Slack or Discord, or "
+                       "one mail over TLS to the named server; no redirect, no proxy; never the target or its transport."),
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="GitHub advisory API; public egress, out of target-executor scope."),
     TransportSite("setting_audits/calls.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,

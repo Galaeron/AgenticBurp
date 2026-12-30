@@ -167,6 +167,7 @@ harness.store*
 
 [run]
 # The run's policy executor and every way it reaches the target.
+harness.proof_pictures
 harness.tool_artifacts
 harness.adaptive_pacing
 harness.admitted_socket
@@ -333,6 +334,10 @@ harness.outside_names
 harness.public_backend_run
 harness.pivot_memory
 harness.plan_dispatch
+harness.alert_channels
+harness.alerts
+harness.report_formats*
+harness.terminal_recording
 harness.report_generator
 harness.report_negatives
 harness.report_sections

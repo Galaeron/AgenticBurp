@@ -374,6 +374,10 @@ class _InvestigateJob:
             record['delivery_error'] = 'manifest persistence failed; execution record is incomplete'
             log.warning('job manifest persistence failed (%s)', type(exc).__name__)
         self.srv._save_job_status(record)
+        try:
+            self.srv.alerts.run_ended(record["job_id"], status, self.req.base_url)
+        except Exception as exc:  # boundary: an alert never changes how a run ends
+            log.warning('the end of job %s was not told (%s)', record["job_id"], type(exc).__name__)
         return record
 
     def _ended(self, status: str, result: dict | None, error: str | None = None) -> dict:
@@ -584,6 +588,7 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
 
         runner = _InvestigateJob(srv, req, job, run_context, manifest, roles,
                                  resume.coverage_checkpoint, declarations_source)
+        srv.alerts.run_started(job_id, req.base_url)
         job["task"] = asyncio.create_task(runner.run())
         job['task'].add_done_callback(runner.ensure_cancelled)
         srv._INVESTIGATE_JOBS[job_id] = job

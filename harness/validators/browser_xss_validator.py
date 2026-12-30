@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from harness import global_throttle, guardrails
+from harness import global_throttle, guardrails, proof_pictures
 from harness.models import Finding, HttpExchange
 from .routing import LabelRule
 from .base import Validator, ValidationResult
@@ -400,6 +400,7 @@ class BrowserXssValidator(Validator):
                 validator=self.name, status="confirmed", finding_class="xss",
                 confidence=0.95, summary=summary, evidence=evidence,
                 raw_output=obs.all_text()[:800], tested_parameters=sweep.tested)
+            proof_pictures.keep(self.run_context, obs, url=url)
             # Name the attack load, the captured URL's load and a
             # benign-value control (two more loads, after execution only).
             return await name_browser_proof(

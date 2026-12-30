@@ -1461,6 +1461,7 @@ tab only), and use:
   write-ups, the run's findings and result JSON, and the run's own manifest,
   handoff and target change log. The report, SARIF, leads and write-ups cover
   every stored finding on the host, not only that run. There is no HTML report.
+  The other formats of the next section are listed there too.
 - **New run**: an entry of `server.allowed_hosts` (a host, `host:port`, or IPv6, in
   brackets when it has a port) and the base URL it fills in, budget (nodes, steps,
   chain rounds, discovery caps), roles with their credential headers (sent with
@@ -1519,6 +1520,75 @@ A run sends live traffic, so it is refused (403) until the master switch is on
 and the target is in scope. The page holds no data and loads without a token;
 every `/ui/api/*` read and every change needs the token and passes the same
 cross-site and Origin checks as any other client.
+
+### Reports in other formats
+
+`GET /report/export?url=...&format=...` serves the host's report as a file, with the token and
+the scope parameters of `GET /report/sarif`. The same from the command line, for a pipeline:
+
+```sh
+python -m harness.report_formats --target https://app.example.test/ --format junit --out report.xml --fail-on high
+```
+
+| Format | What it is |
+|---|---|
+| `junit` | JUnit XML: a proven issue fails, a check that ran and held passes, one that could not be made is skipped with its reason. A host where nothing was tested is an error |
+| `defectdojo` | JSON for DefectDojo's "Generic Findings Import". Import it yourself; nothing is uploaded |
+| `hackerone`, `bugcrowd` | A text for each open proven issue, with the platform's fields. Read, complete and paste it. With `--out` a folder with one Markdown file per issue |
+| `compliance` | Proven issues and tested controls by OWASP Top 10 (2021, 2025), OWASP ASVS 5.0.0, PCI DSS 4.0.1, ISO 27001 Annex A and SOC 2. **No audit**: it lists what was not tested first and calls no control passed |
+| `pdf`, `compliance-pdf` | The Markdown report and the compliance view, printed. Needs Chromium (`python -m playwright install chromium`); without it you get a message and the other formats still work |
+
+- Only what the harness proved is shown as proven. JUnit and the submission texts leave other
+  issues out and say how many; DefectDojo gets them as not active, not verified, severity Info.
+- An issue counts as closed when a retest (`python -m harness.issue_retest`) held for every
+  proven place of it and nothing proved it again since. The Markdown and SARIF reports still list it.
+- `--fail-on SEVERITY` sets the exit code: 1 when an open proven issue has that severity or a
+  higher one, 3 when nothing was tested or the newest run did not finish, else 0. Without it: 0.
+  2 is a wrong argument, 4 a PDF without Chromium.
+- The stored checks do not say for which engagement they ran. With `engagement_id`, a clean
+  result on an address outside that engagement's findings is therefore only counted, not shown.
+- In a second DefectDojo import an issue keeps its number, title and description. An issue that
+  was not proven at first gets a new entry once it is proven.
+
+### Alerts (off by default)
+
+`alerts` tells you in Slack, Discord or by mail that a run finished, that one stopped, or that
+an issue of `on_new_issue` severity or higher was newly proven. Set it up in `config.local.yaml`:
+
+```yaml
+alerts:
+  enabled: true
+  slack: {webhook_env: "HARNESS_SLACK_WEBHOOK"}     # the NAME of the variable, never the address
+  email: {server: "mail.example.test", sender: "harness@example.test", to: ["you@example.test"],
+          user: "harness", secret_file: "/etc/harness/mail-password"}
+```
+
+Then `python -m harness.alerts` sends one test message. The Settings tab shows what each channel
+sent and its last error.
+
+- A message holds the number of open proven issues by severity, each new one's class, severity and
+  issue number, the run's number and the address of the page on the harness's own machine. It never
+  holds evidence, a request or text of the target. `name_host: true` adds the host's name: the
+  service then learns who is tested.
+- Webhooks go over https to `hooks.slack.com`, `discord.com` or `discordapp.com` only. A redirect is
+  a failure. Mail goes to the named server and only after TLS. Proxy settings of the environment are
+  not used, so behind a proxy that must be used alerts do not arrive.
+- At most `max_per_hour` messages; the next one says how many were held back. A failure is tried
+  three times at most. No alert stops or delays a run. A server that is killed tells nothing.
+
+### Pictures of a proof, and recorded tool output
+
+`evidence_pictures.enabled: true` keeps a picture of the page that proved a reflected, DOM-based or
+stored XSS. The browser check takes it from the page it has loaded; nothing more is sent. Form fields,
+frames, canvases and the known secret values of the run's sessions are covered. There is no picture
+when a secret on the page cannot be covered, or when the page shows something else that looks like
+one. A secret drawn by a style sheet or inside an image is not recognised: look at a picture before
+you pass it on. `GET /findings/{ref}/evidence` names it as the `response_blob` of the event
+`browser.picture`; `GET /evidence/pictures/{digest}` serves it. It is deleted with the evidence.
+
+`python -m harness.terminal_recording --finding REF --out FOLDER` (or `--file RESULT.json`) makes
+asciinema v2 files from tool output that is already recorded. Only what the record holds can be
+shown, and some records keep the head of an output only. The times are not real.
 
 ### Starting a run from a recorded session
 

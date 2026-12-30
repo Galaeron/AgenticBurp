@@ -39,7 +39,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 # The router modules, in registration order.
 ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_analysis_jobs",
                        "server_routes_active",
-                       "server_routes_engagement", "server_routes_reports",
+                       "server_routes_engagement", "server_routes_reports", "server_routes_exports",
                        "server_routes_investigate", "server_routes_steering", "server_routes_data", "server_routes_ui",
                        "server_routes_unsafe_agent", "server_routes_import")
 
@@ -210,6 +210,8 @@ class HarnessServer:
         # POST /analyze/jobs, in this process only (server_routes_analysis_jobs).
         self._ANALYSIS_JOBS: dict[str, dict] = {}
         self._health_probe_cache: dict = {}
+        from harness.alerts import Alerts
+        self.alerts = Alerts.of(self.settings, config=self.config)     # `alerts`; off: does nothing
         self.app: FastAPI | None = None
 
     @staticmethod

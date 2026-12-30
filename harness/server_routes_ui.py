@@ -69,7 +69,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
-from harness import server_admission
+from harness import server_admission, server_routes_exports
 from harness.scope_lock import scope_problems
 from harness.telemetry import record_error
 from harness.server_admission import _ACTIVE_TRAFFIC, _admit_active_traffic
@@ -672,6 +672,7 @@ def _reports(srv: Any, run: dict, is_job: bool) -> list[dict]:
         {"key": "writeups", "title": "Write-ups", "format": "json", "scope": "host",
          "path": on_host + "/writeups", "filename": f"writeups-{safe_host}.json",
          "note": "One write-up per proof-bound issue; empty unless writeups.export_markdown is on."},
+        *server_routes_exports.report_rows(base_url, host, host_note),
     ]
     if is_job:
         out.append({"key": "result", "title": "Run result", "format": "json", "scope": "run",
@@ -756,6 +757,7 @@ def _add_overview_route(srv: Any, router: APIRouter) -> None:
             "run_bounds": {"max_nodes": [1, 100], "step_budget": [1, 64], "max_chain_rounds": [0, 10],
                            "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]},
             # Read-only: no UI route can turn the switch on or change the acknowledgement.
+            "alerts": srv.alerts.status(),
             "unsafe_mode": unsafe,
             "unsafe_agent": {**unsafe_agent_view(srv, unsafe),
                              "shell_tools": await asyncio.to_thread(shell_tools_view, srv, unsafe)},
