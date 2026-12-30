@@ -1866,7 +1866,7 @@ validators:
   padding_oracle:
     enabled: false
     timeout: 5.0
-    max_requests_per_input: 18     # also the most
+    max_requests_per_input: 18     # also the most; 8 more where blocks of 16 show nothing and blocks of 8 fit too
     max_inputs: 20
     seconds_between_requests: 0.2
 

@@ -1,9 +1,7 @@
 """Clean-twin pages: encrypted values an application reads back (validators.padding_oracle)."""
 from __future__ import annotations
 
-import functools
 import hmac
-import os
 from hashlib import sha256
 from typing import Any
 
@@ -18,10 +16,9 @@ def _cbc(iv: bytes) -> Any:
     return Cipher(algorithms.AES(_KEY), modes.CBC(iv))
 
 
-@functools.lru_cache
 def seal(text: bytes, *, signed: bool = False) -> str:
-    """`text` in AES-CBC behind its IV, in hexadecimal; one value for a text, as a capture has it."""
-    iv, pad = os.urandom(16), 16 - len(text) % 16
+    """`text` in AES-CBC behind its IV, in hexadecimal; one value for a text, as a capture has it (a fixed IV for each)."""
+    iv, pad = sha256(b"iv" + text).digest()[:16], 16 - len(text) % 16
     worker = _cbc(iv).encryptor()
     raw: bytes = iv + worker.update(text + bytes([pad]) * pad) + worker.finalize()
     return (raw + (hmac.new(_KEY, raw, sha256).digest() if signed else b"")).hex()

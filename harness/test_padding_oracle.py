@@ -17,6 +17,30 @@ from harness.validators.padding_oracle_validator import MOST_ASKED, PaddingOracl
 setUpModule, tearDownModule = module_temp_store()
 
 
+def _eights(iv):
+    from cryptography.hazmat.primitives.ciphers import Cipher, modes
+    try:
+        from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+    except ImportError:
+        from cryptography.hazmat.primitives.ciphers.algorithms import TripleDES
+    return Cipher(TripleDES(bytes(range(1, 25))), modes.CBC(iv))
+
+
+def seal_eights(text):
+    pad, worker = 8 - len(text) % 8, _eights(b"8 bytes.").encryptor()
+    return (b"8 bytes." + worker.update(text + bytes([pad]) * pad) + worker.finalize()).hex()
+
+
+def judged_eights(value, *, tells):
+    raw = bytes.fromhex(value)
+    worker = _eights(raw[:8]).decryptor()
+    text = worker.update(raw[8:]) + worker.finalize()
+    right = 1 <= text[-1] <= 8 and text.endswith(text[-1:] * text[-1])
+    if right and text.startswith(b"order=") and text[6:-text[-1]].strip(b"7") == b"":
+        return 200, "Your order leaves the depot tomorrow"
+    return (500, "The link could not be read") if tells and not right else (400, "This link is not valid")
+
+
 async def _no_wait(*_a, **_kw):
     return None
 
@@ -28,9 +52,11 @@ def page(answer):
 
 
 class PaddingTests(unittest.TestCase):
-    def ask(self, app, value, *, method="GET", run=None):
-        """The result of the check and the values it sent, against `app(value) -> (status, text)`."""
-        sent = []
+    def ask(self, app, value, *, method="GET", run=None, seed=0, token_bytes=None):
+        """The result of the check and the values it sent, against `app(value) -> (status, text)`. The orders and the random
+        bytes are those of `seed`."""
+        sent, drawn = [], random.Random(f"bytes {seed}")
+        orders = random.Random(f"order {seed}")
         run = run or make_run()
         run.probed_inputs.clear()           # a run asks an input once, and 20 inputs at most
         exchange = HttpExchange(url="http://127.0.0.1/link?" + urlencode({"t": value}), method=method, response_status=200, response_body="")
@@ -41,7 +67,9 @@ class PaddingTests(unittest.TestCase):
             sent.append(dict(parse_qsl(urlsplit(request.url).query))["t"])
             return page(app(sent[-1]))
         with mock.patch.object(run, "target_transport", lambda: SimpleNamespace(execute=execute)), \
-                mock.patch.object(value_probe.global_throttle, "acquire", _no_wait):
+                mock.patch.object(value_probe.global_throttle, "acquire", _no_wait), \
+                mock.patch("harness.validators.random_order.secrets", SimpleNamespace(SystemRandom=lambda: orders)), \
+                mock.patch.object(padding_oracle_validator, "secrets", SimpleNamespace(token_bytes=token_bytes or drawn.randbytes, choice=drawn.choice)):
             check = PaddingOracleValidator(allowed_hosts=["127.0.0.1"], run_context=run, seconds_between_requests=0.0)
             return asyncio.run(check.validate(finding, exchange)), sent
 
@@ -50,8 +78,29 @@ class PaddingTests(unittest.TestCase):
             value = seal(b"order=" + b"7" * length)
             result, sent = self.ask(functools.partial(judged, tells=True), value)
             self.assertEqual(result.status, "confirmed", (length, result.summary))
-            self.assertEqual(len(sent), MOST_ASKED + 16 + 1)        # the captured value once more at the end
+            # The captured value once more at the end; two or three more where another change made a right padding as well.
+            self.assertIn(len(sent), {MOST_ASKED + 16 + 1 + again for again in (0, 2, 3)})
             self.assertTrue(all(s[:len(value) - 64] == value[:-64] and s[-32:] == value[-32:] for s in sent))   # one block changes
+
+    def test_a_second_right_padding_by_chance_is_asked_again(self):
+        # The plaintext ends in 08 08. With 08 ^ 02 over the byte before the last, the change 08 ^ 02 gives 02 02: right as well.
+        fixed, drawn, calls = bytes(14) + bytes([8 ^ 2]), random.Random(3), []
+
+        def token_bytes(n):
+            calls.append(n)
+            return fixed if len(calls) <= 16 else drawn.randbytes(n)
+        result, sent = self.ask(functools.partial(judged, tells=True), seal(b"order=17"), token_bytes=token_bytes)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(len(sent), MOST_ASKED + 2 + 16 + 1)
+
+    def test_blocks_of_eight(self):
+        for length in range(16):
+            for tells in (True, False):
+                value = seal_eights(b"order=" + b"7" * length)
+                result, sent = self.ask(functools.partial(judged_eights, tells=tells), value, seed=length)
+                self.assertEqual(result.status, "confirmed" if tells else "not_confirmed", (length, result.summary))
+                twice = len(value) % 32 == 0 and len(value) >= 64
+                self.assertLessEqual(len(sent), (MOST_ASKED + 8 if twice else 10) + (16 + 1 + 3 if tells else 0))
 
     def test_look_alikes_stay_unconfirmed(self):
         value = seal(b"order=17")
@@ -114,9 +163,7 @@ class PaddingTests(unittest.TestCase):
     def none_confirms(self, name, make, value, tries, run):
         got = asked = 0
         for seed in range(tries):
-            orders = random.Random(f"order {seed}")
-            with mock.patch("harness.validators.random_order.secrets", SimpleNamespace(SystemRandom=lambda orders=orders: orders)):
-                result, sent = self.ask(make(random.Random(seed)), value, run=run)
+            result, sent = self.ask(make(random.Random(seed)), value, run=run, seed=seed)
             got, asked = got + (result.status == "confirmed"), asked + (len(sent) > 1)
         self.assertEqual(got, 0, name)
         self.assertGreater(asked, 0.9 * tries, name)      # the checks did run

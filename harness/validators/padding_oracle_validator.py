@@ -7,7 +7,8 @@ the flaw, a checked signature removes it.
 In CBC the last byte of the block before the last decides the last byte of the plaintext, and a plaintext that ends in 01 has a
 right padding whatever stands before it. A padding of p bytes ends in p, so one change of that byte out of `changes_for`, p ^ 1,
 gives 01. The check sends each of them once, with the other bytes of the block at random. An application with the flaw answers
-all of them alike but one. Then that one and other changes go out eight times each, in a secret random order and with new
+all of them alike but one. (Once in 256 values another one makes a longer right padding by chance; where two or three stand
+out they are asked again.) A length that divides by 16 is read as blocks of 16 first, then as blocks of 8. Then that one and other changes go out eight times each, in a secret random order and with new
 random bytes each time: what the value says is different in every request, only the padding stays right.
 
 It says that the oracle is there. It decrypts nothing and makes no value that means something. A signed value is refused alike
@@ -18,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import dataclasses
 import re
 import secrets
 from collections.abc import Callable
@@ -30,7 +32,7 @@ from .injection_targets import current_value
 from .random_order import READ_REPEATS, follows, shuffled
 from .value_probe import CONFIRMED, NEGATIVE, Case, Probe, ValueProbeValidator, texts
 
-MOST_ASKED = 18         # the captured value twice, 16 changes
+MOST_ASKED = 18         # the captured value twice, 16 changes; 8 more where blocks of 16 show nothing and blocks of 8 fit too
 _LONGEST = 4096
 _HEX = re.compile(r"(?:[0-9a-f]{2})+|(?:[0-9A-F]{2})+")
 _BASE64 = re.compile(r"[A-Za-z0-9+/_-]+={0,2}")
@@ -111,13 +113,8 @@ class PaddingOracleValidator(ValueProbeValidator):
             return []
         return [t for t in super().candidates(exchange, finding) if cipher_of(current_value(exchange, *t))]
 
-    async def examine(self, probe: Probe) -> Case:
-        captured = current_value(probe.exchange, probe.loc, probe.param)
-        cipher = cipher_of(captured)
-        assert cipher is not None       # candidates() asked already
-        as_captured = sign(await probe.ask(captured), captured)
-        if sign(await probe.ask(captured), captured) != as_captured:
-            return Case(NEGATIVE, "the page reads differently each time, so an answer cannot be told from another one")
+    async def _looked(self, probe: Probe, cipher: Cipher) -> tuple[dict[int, tuple[Any, tuple]], tuple]:
+        """Each change once, in a random order: its answer with what it says, and what most of them say."""
         changes = changes_for(cipher.size)
         answers: dict[int, tuple[Any, tuple]] = {}
         for i in shuffled(len(changes)):
@@ -126,19 +123,37 @@ class PaddingOracleValidator(ValueProbeValidator):
             out = await probe.ask(value)
             answers[changes[i]] = out, sign(out, value)
         signs = [s for _, s in answers.values()]
-        refused = max(signs, key=signs.count)
-        if signs.count(refused) == len(signs):
+        return answers, max(signs, key=signs.count)
+
+    async def examine(self, probe: Probe) -> Case:
+        captured = current_value(probe.exchange, probe.loc, probe.param)
+        cipher = cipher_of(captured)
+        assert cipher is not None       # candidates() asked already
+        as_captured = sign(await probe.ask(captured), captured)
+        if sign(await probe.ask(captured), captured) != as_captured:
+            return Case(NEGATIVE, "the page reads differently each time, so an answer cannot be told from another one")
+        answers, refused = await self._looked(probe, cipher)
+        if cipher.size == 16 and all(s == refused for _, s in answers.values()):
+            in_eights = dataclasses.replace(cipher, size=8)     # a cipher with blocks of 8 did not see those changes
+            probe.limit += len(changes_for(8))
+            eights, refused_eights = await self._looked(probe, in_eights)
+            if any(s != refused_eights for _, s in eights.values()):
+                cipher, answers, refused = in_eights, eights, refused_eights
+        odd = [change for change, (_, s) in answers.items() if s != refused]
+        if not odd:
             same = "the value is not read" if refused == as_captured else "every changed value is refused alike"
             return Case(NEGATIVE, f"{same}: no change was answered in another way")
-        odd = [change for change, (_, s) in answers.items() if s != refused]
-        if len(odd) != 1 or refused == as_captured:
-            return Case(NEGATIVE, "the answers differ, but not as a padding does: that is one change, and only one")
-        right, others = odd[0], [n for n in range(256) if n != odd[0]]
 
         async def asked(change: int) -> bool:
+            """Whether the change is refused like the others, with new random bytes."""
             await asyncio.sleep(self.pause)
             value = cipher.changed(change)
             return sign(await probe._again(value), value) == refused
+        if 1 < len(odd) <= 3 and refused != as_captured:    # one of them may have made a longer right padding by chance
+            odd = [change for change in odd if not await asked(change)]
+        if len(odd) != 1 or refused == as_captured:
+            return Case(NEGATIVE, "the answers differ, but not as a padding does: that is one change, and only one")
+        right, others = odd[0], [n for n in range(256) if n != odd[0]]
 
         async def attack() -> bool:
             return not await asked(right)
@@ -149,7 +164,7 @@ class PaddingOracleValidator(ValueProbeValidator):
             return Case(NEGATIVE, "one change was answered in another way, but not every time", unsteady=True)
         out, wrong = answers[right][0], next(o for change, (o, _) in answers.items() if change != right)
         return Case(CONFIRMED, "a wrong padding is answered in another way than a right one",
-                    f"The value is {len(cipher.raw)} bytes, blocks of {cipher.size}. Of {len(changes)} changes of the last byte of the block "
+                    f"The value is {len(cipher.raw)} bytes, blocks of {cipher.size}. Of {len(answers)} changes of the last byte of the block "
                     f"before the last, one was answered with status {out.status} and all others with {wrong.status} or another text; it is the "
                     f"change that makes the last block end in a right padding. {READ_REPEATS} requests a side in a random order, the other "
                     "bytes of that block random each time, all agreed. Such an answer lets somebody read and write encrypted values "
