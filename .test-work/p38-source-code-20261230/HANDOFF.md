@@ -1,9 +1,10 @@
 # Handoff: P38, P39 and P40 (branch `claude/r10b-source-code`)
 
-All three parts are built and off as shipped. The full suite was still running on `f0794ff` when this was written; its result follows here.
+All three parts are built and off as shipped. The full suite was still running on `ce3ff13` when this was written; its result follows here.
 
 ## Commits
-P38 `beef283`, P39 `cbd0ba5`, repairs of P38 after its check `d49fa81`, P40 `f0794ff`.
+P38 `beef283`, P39 `cbd0ba5`, repairs of P38 after its check `d49fa81`, P40 `f0794ff`, repairs of P39 `dcf518b`, repairs
+of P40 `542d3ff`, merge of `claude/tender-darwin-8xspa9` (`a3155a3`) `ce3ff13`.
 
 ## What was built
 - **P38** `harness/source_map/` (folder, readers for Python, JavaScript/TypeScript, Java, PHP, C# and Ruby into one small tree, `rules.py`,
@@ -42,6 +43,22 @@ files at random and repaired; about 17,000 folders since then ended well.
 
 Opengrep 1.12.1, Bandit 1.9.4, Gitleaks 8.28.0, TruffleHog 3.90.8 and Trivy 0.66.0 ran in the scratch folder with the entries' own arguments.
 Trivy opens its database for writing, so `tools/trivy.Dockerfile` builds it with one change (open for reading); that build worked against a read-only mount.
+
+## Is there one sign that all forms of an attack have?
+A program could take that sign out and still be open, so each class was asked. `FiltersAndRepairs` in `harness/test_source_fix.py` runs filters
+and real repairs against the running application; every filter is refused, every repair passes.
+
+| Class | Found | Now |
+|---|---|---|
+| command injection | nearly all forms had `$` or `;` | `expr` and `printf` without `$`, `&`, `&&`, `\|\|`, a new line, tabs for blanks |
+| template, code | all had `*` | a sum, minus of a minus, a list, a method, two texts without any digit |
+| XSS | all had `<` | out of an attribute, out of a script's text; the page is read with an HTML parser, so a quote in plain text does not count |
+| open redirect | no tab or new line | both, and the address is read as a browser reads it |
+| SQL injection | every form in quotes had a word (AND, OR, LIKE) | one without words. The quote stays common to them: in quotes, taking it out closes the hole. Not tested: a backslash at the end of one input with a second input behind it |
+| path traversal | `/` is common | none added: without `/` no path leaves the folder on POSIX. A backslash alone (Windows) is not tested, the sandbox is Linux |
+
+The run's circuit for routes that only answer with errors stopped the sends of a trial, so the forms after it looked defused. A trial now goes on.
+An error the server gave before the patch too is not held against the patch, except for SQL injection.
 
 ## Not tested
 - No Docker daemon was there: no image was built, no container started. The argv is tested with fakes; P40's containers with a script that plays docker.
