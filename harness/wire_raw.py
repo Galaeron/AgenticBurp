@@ -127,6 +127,33 @@ class WireRequest:
     body: bytes = b""
 
 
+@dataclass(frozen=True)
+class Pseudo:
+    """HTTP/2 pseudo-headers as given, and a Host header beside them. An empty field is written from the checked URL; more than one
+    value goes out as several headers. `named` is every address they name: the send asks scope and policy about each."""
+    path: tuple[str, ...] = ()
+    authority: tuple[str, ...] = ()
+    scheme: tuple[str, ...] = ()
+    host: str = ""
+
+    def written(self, url: str) -> list[tuple[str, str]]:
+        parts = urlsplit(url)
+        fields = ((":scheme", self.scheme or (parts.scheme.lower(),)), (":authority", self.authority or (_authority(url),)),
+                  (":path", self.path or ((parts.path or "/") + (f"?{parts.query}" if parts.query else ""),)))
+        return [(k, v) for k, values in fields for v in values] + ([("host", self.host)] if self.host else [])
+
+    def named(self, url: str) -> list[str]:
+        """The checked URL, each path that is an address itself, and each scheme, authority or Host and path put together."""
+        fields = self.written(url)
+
+        def of(*names: str) -> list[str]:
+            return [v for k, v in fields if k in names]
+        paths = of(":path")
+        found = [url, *(p for p in paths if "://" in p.split("?")[0])]
+        found += [f"{s}://{a}{p if p.startswith('/') else '/' + p}" for s in of(":scheme") for a in of(":authority", "host") for p in paths]
+        return list(dict.fromkeys(found))
+
+
 # ---------------------------------------------------------------------------
 # Whether a wire send can be used at all
 # ---------------------------------------------------------------------------
@@ -184,6 +211,14 @@ class _Send:
     transport: TargetTransport
     headers: list[tuple[str, str]] = field(default_factory=list)
     counted: bool = False   # admitted as a write that counts against the finding's ceiling
+    pseudo: "Pseudo | None" = None
+
+    def shown(self) -> dict[str, str]:
+        """The headers for the evidence."""
+        own: dict[str, str] = {}
+        for k, v in self.pseudo.written(self.request.url) if self.pseudo else []:
+            own[k] = f"{own[k]} | {v}" if k in own else v
+        return {**dict(self.headers), **own}
 
     def artifact(self, outcome: str, **kw):
         return self.transport._artifact(self.request.url, outcome, self.session_ref,
@@ -310,7 +345,7 @@ def _ok(send: _Send, response: WireResponse, elapsed_ms: float) -> ExecutionOutc
         outcome="ok", status=response.status, body=text, headers=hdrs,
         final_url=send.request.url,
         artifact=send.artifact("ok", status=response.status, method=send.request.method.upper(),
-                               req_headers=dict(send.headers),
+                               req_headers=send.shown(),
                                req_body=send.request.body.decode("utf-8", errors="replace") or None,
                                resp_headers=hdrs, resp_body=text, capability=send.capability,
                                elapsed_ms=elapsed_ms, size_bytes=len(response.body))))
@@ -555,6 +590,36 @@ def _admit_hidden(send: _Send, hidden: tuple[WireRequest, ...]) -> None:
             raise _Refused("blocked", decision.reason)
 
 
+def _admit_named(send: _Send, pseudo: Pseudo) -> None:
+    """Every address the pseudo-headers name is one the target may take the request for: scope, practice targets, the
+    session's origins, request policy and the gate decide about each. Such a request may only read."""
+    ctx, session = send.ctx, send.ctx.sessions.get(send.session_ref)
+    if send.request.method.upper() != "GET" or send.request.body:
+        raise _Refused("blocked", "a request with pseudo-headers of its own may only be a GET without a body")
+    if any(not v.isascii() or not v.isprintable() or " " in v for _, v in pseudo.written(send.request.url)):
+        raise _Refused("blocked", "a pseudo-header may hold printable characters without spaces only")
+    for url in pseudo.named(send.request.url):
+        try:
+            parts = urlsplit(url)
+            usable = parts.scheme in ("http", "https") and bool(parts.hostname) and (parts.port or 1) > 0 and "@" not in parts.netloc
+            origin = ScopePolicy.origin_of(url) if usable else ""
+        except ValueError:
+            origin = ""
+        if not origin or not ctx.scope.in_scope(url):
+            raise _Refused("out_of_scope", "an address named by a pseudo-header is out of scope")
+        if session and origin not in session.allowed_origins:
+            raise _Refused("blocked", "session is not authorized for an address named by a pseudo-header",
+                           "credential_destination_blocked")
+        reason = (practice_targets.send_refusal(ctx, send.capability, url)
+                  or ctx.target_policy.denial_reason(url, [*(session.headers if session else {}).items(), *send.request.headers]))
+        if reason:
+            raise _Refused("blocked", reason)
+        decision = ctx.gate.authorize(validator_name=send.capability, method="GET", url=url, body=None,
+                                      finding_id=send.mutation_key or None)
+        if not decision.allowed:
+            raise _Refused("blocked", decision.reason)
+
+
 def _request_line(req: WireRequest) -> bytes:
     parts = urlsplit(req.url)
     return f"{req.method.upper()} {parts.path or '/'}{'?' + parts.query if parts.query else ''} HTTP/1.1".encode("latin-1", "replace")
@@ -592,16 +657,19 @@ class KeptConnection:
         await self.close()
 
     async def send(self, request: WireRequest, *, hidden: tuple[WireRequest, ...] = (),
-                   held: bytes = b"", hold: float = 0.0) -> WireResult:
+                   held: bytes = b"", hold: float = 0.0, pseudo: Pseudo | None = None) -> WireResult:
         """One request and its answer. `held`: the end of the body, written only after the answer came or
         `hold` seconds passed; `dispatch["early"]` says whether the answer came before it. `hidden`: requests that must be
-        allowed before this one goes out; each that is in its body is paced, admitted and counted like a request of its own."""
+        allowed before this one goes out; each that is in its body is paced, admitted and counted like a request of its own.
+        `pseudo`: HTTP/2 pseudo-headers in place of the URL's; every address they name must be allowed."""
         async with origin_quiet.together(self.ctx, request.url):
-            return await self._send(request, hidden, held, hold)
+            return await self._send(request, hidden, held, hold, pseudo)
 
-    async def _send(self, request: WireRequest, hidden: tuple[WireRequest, ...], held: bytes, hold: float) -> WireResult:
+    async def _send(self, request: WireRequest, hidden: tuple[WireRequest, ...], held: bytes, hold: float,
+                    pseudo: Pseudo | None) -> WireResult:
         whole = WireRequest(request.method, request.url, tuple(request.headers), request.body + held)
         [send] = _sends(self.ctx, [whole], capability=self.capability, session_ref=self.session_ref, case_ref=self.case_ref)
+        send.pseudo = pseudo
         _planned(send)
         try:
             if not self.usable:
@@ -611,7 +679,11 @@ class KeptConnection:
                 raise _Refused("blocked", "a kept connection serves one origin")
             if held and self.http2:
                 raise _Refused("blocked", "a held body is an HTTP/1.1 send")
+            if pseudo and not self.http2:
+                raise _Refused("blocked", "pseudo-headers are an HTTP/2 send")
             _admit(send)
+            if pseudo:
+                _admit_named(send, pseudo)
             _admit_hidden(send, hidden)
             if self._writer is None:
                 await self._connect(request.url)
@@ -690,9 +762,7 @@ class KeptConnection:
     async def _ask_h2(self, send: _Send) -> WireResponse:
         import h2.events as ev
         conn, req = self._h2, send.request
-        parts = urlsplit(req.url)
-        own = [(":method", req.method.upper()), (":scheme", parts.scheme.lower()), (":authority", _authority(req.url)),
-               (":path", (parts.path or "/") + (f"?{parts.query}" if parts.query else ""))]
+        own = [(":method", req.method.upper()), *(send.pseudo or Pseudo()).written(req.url)]
         sid = conn.get_next_available_stream_id()
         if len(req.body) > _H2_MAX_BODY:
             raise ValueError("a body larger than the initial h2 window")

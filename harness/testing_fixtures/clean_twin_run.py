@@ -41,7 +41,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks "
            "mail_header mail_command export_formula format_string upload_photo upload_two_kinds upload_active upload_tools "
-           "upload_settings upload_archive upload_race desync_http2 desync_length request_capture "
+           "upload_settings upload_archive upload_race desync_http2 desync_length request_capture pseudo_headers "
            "browser_storage").split()
 
 
@@ -137,6 +137,7 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["oauth"]["complete_flows"] = True
         validators["padding_oracle"].update(enabled=True, seconds_between_requests=0.0)
         validators["weak_cipher"].update(enabled=True, seconds_between_requests=0.0)
+        validators["pseudo_headers"].update(enabled=True, seconds_between_requests=0.0)
         validators["reset_flow"]["enabled"] = True
         validators["mail_header"]["enabled"] = validators["export_formula"]["enabled"] = True
         for name in ("mail_command", "format_string"):

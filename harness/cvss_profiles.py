@@ -245,6 +245,7 @@ PROFILES: dict[str, Profile] = {
                                  note="commands that read proved it; the others run with the session's own mailbox rights"),
     "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
     "padding_oracle": _p("H", "L", "N", _LNN, ac="H", ac_basis="class default: many requests, and a value somebody wants to read"),
+    "pseudo_header_bypass": _p("H", "N", "N", _LNN, pr="L"),
     "weak_cipher": _p("H", "L", "N", _LNN, ac="H", ac_basis="class default: what a value gives away depends on its text"),
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
     # P27, validators.upload_depth.

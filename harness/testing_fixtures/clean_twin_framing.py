@@ -14,6 +14,12 @@ def pipeline(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     return Reply("<html><body><p>Parcels leave the depot every morning at seven</p></body></html>")
 
 
+@page("staff-only", legs="pseudo_headers", proves="", group=_G, captures=Capture("/staff-only"),
+      looks="refuses everybody by the one address it reads, whatever else a request names")
+def staff_only(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    return Reply("<html><body><p>You may not see this page</p></body></html>", 403)
+
+
 @page("repeater", legs=_LEGS, proves="", group=_G, captures=Capture("/repeater"),
       looks="shows the last thing it was sent, a hidden request included, as text")
 def repeater(twin: Twin, req: Request, vulnerable: bool) -> Reply:

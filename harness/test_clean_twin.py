@@ -54,7 +54,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual({leg for p in PAGES.values() for leg in p.legs} - shown,
                          {"csrf", "http_request_smuggling",
                           # one HTTP server cannot disagree with itself: two_servers.py is their flawed pair (test_desync_checks)
-                          "desync_http2", "desync_length", "request_capture"})
+                          "desync_http2", "desync_length", "request_capture", "pseudo_headers"})
 
     def test_only_the_noisy_group_has_no_vulnerable_form(self):
         shown = {p.group for p in PAGES.values() if p.proves}

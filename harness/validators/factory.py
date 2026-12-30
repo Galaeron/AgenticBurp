@@ -65,6 +65,11 @@ def _weak_cipher(s: Any, f: "ValidatorFactory") -> dict:
     return {**_padding_oracle(s, f), "max_requests_per_input": int(setting(s, "max_requests_per_input", 6))}
 
 
+def _pseudo_headers(s: Any, f: "ValidatorFactory") -> dict:
+    return {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 5.0), "max_requests": int(setting(s, "max_requests", 60)),
+            "seconds_between_requests": max(0.0, float(setting(s, "seconds_between_requests", 0.2)))}
+
+
 def _padding_oracle(s: Any, f: "ValidatorFactory") -> dict:
     return {**_value_probe(s, f), "max_requests_per_input": int(setting(s, "max_requests_per_input", 18)),
             "seconds_between_requests": max(0.0, float(setting(s, "seconds_between_requests", 0.2)))}
@@ -220,6 +225,7 @@ SPECS: dict[str, _Spec] = {
     "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
     "padding_oracle": (".padding_oracle_validator:PaddingOracleValidator", _padding_oracle),
     "weak_cipher": (".weak_cipher_validator:WeakCipherValidator", _weak_cipher),
+    "pseudo_headers": (".pseudo_headers_validator:PseudoHeadersValidator", _pseudo_headers),
     # P27, what an uploaded file really does; each has its switch in validators.upload_depth. Default off.
     "upload_photo": (".upload_photo_validator:UploadPhotoValidator", _upload_depth),
     "upload_two_kinds": (".upload_two_kinds_validator:UploadTwoKindsValidator", _upload_depth),
@@ -451,7 +457,7 @@ _DEFAULT_OFF = frozenset({
     "client_injection",
     "code_eval", "argument_option", "page_directives",
     "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",
-    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
+    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "pseudo_headers", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
 
 
 def validator_class(name: str):

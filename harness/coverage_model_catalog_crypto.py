@@ -1,4 +1,5 @@
-"""Catalog rows of the checks for encrypted values (validators.padding_oracle, validators.weak_cipher).
+"""Catalog rows of the checks for encrypted values (validators.padding_oracle, validators.weak_cipher)
+and for addresses two servers read differently (validators.pseudo_headers).
 
 Part of harness.coverage_model_catalog; import CHECK_CATALOG from harness.coverage_model.
 """
@@ -6,7 +7,7 @@ from __future__ import annotations
 
 from harness.coverage_model_catalog_outputs import _ref
 from harness.coverage_model_cells import Phase
-from harness.coverage_model_checks import Check, _accepts_input
+from harness.coverage_model_checks import Check, _accepts_input, _is_denied_get
 
 CRYPTO_ROWS: tuple[Check, ...] = (
     Check("WSTG-CRYP-02", "Padding oracle", Phase.PARAMETER, "padding_oracle", _accepts_input, "padding_oracle",
@@ -21,4 +22,10 @@ CRYPTO_ROWS: tuple[Check, ...] = (
           "hash of another field counts when a random hash is refused.",
           external_refs=(_ref(327, "Use of a Broken or Risky Cryptographic Algorithm"),),
           specific_classes=("weak_cipher", "weak cipher")),
+    Check("AV-H2-PSEUDO-01", "HTTP/2 pseudo-headers that disagree", Phase.ENDPOINT, "pseudo_header_bypass", _is_denied_get, "pseudo_headers",
+          "Ask for a refused page over HTTP/2 with :path, :authority, :scheme and Host that disagree; confirm only when the answer shows the "
+          "content another identity may read, 8 of 8 times against 8 controls (the ordinary request, an address that does not exist) in a "
+          "random order. Every address the headers name is checked against the scope first.",
+          external_refs=(_ref(444, "Inconsistent Interpretation of HTTP Requests"),),
+          specific_classes=("pseudo_header_bypass", "pseudo header bypass")),
 )

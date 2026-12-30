@@ -113,6 +113,7 @@ NOT_MEASURED = {
     "export_formula_validator": "one cell is a formula or it is not; there is no set to count",
     "format_string_validator": _FIRST_HIT,
     "padding_oracle_validator": "it is there or it is not; nothing is decrypted, so there is nothing to count",
+    "pseudo_headers_validator": "one refused page opens or it does not; who else is refused is not asked",
     "weak_cipher_validator": "a value is made with weak cryptography or it is not; what the values protect is not looked at",
     "upload_two_kinds_validator": "it is so or it is not; there is no set to count",
     "upload_leg": "the shared base of the checks of upload_depth; it judges nothing itself",

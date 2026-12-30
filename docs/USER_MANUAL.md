@@ -558,6 +558,9 @@ Three switches, each also needs `active_enabled`:
   the objects Elasticsearch and a DynamoDB scan filter take where a JSON field holds a string.
 - `validators.type_confusion.enabled`: one JSON field of a read as another type, and the password field of the
   declared login of an identity the run owns.
+- `validators.pseudo_headers.enabled`: a page one identity is refused (401, 403) opens when the HTTP/2 headers `:path`, `:authority`,
+  `:scheme` and `Host` disagree. Needs HTTPS or `transport.http2`, and a second identity that may read the page; without one it is a
+  lead. Reads only. Every address the headers name must be in scope, so name a second host of the target in the scope to have it tried.
 - `validators.repeated_parameters.enabled`: one name twice, where a value is refused alone and gets through beside
   another. The result also says which of two values the application uses.
 

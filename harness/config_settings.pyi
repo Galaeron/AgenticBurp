@@ -842,6 +842,13 @@ class ValidatorsPrototypePollutionSettings(BaseModel):
     timeout: int | float
 
 
+class ValidatorsPseudoHeadersSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests: int
+    seconds_between_requests: int | float
+
+
 class ValidatorsPublicBackendsSettings(BaseModel):
     enabled: bool
     shared_projects: list[Any]
@@ -960,6 +967,7 @@ class ValidatorsSettings(BaseModel):
     format_string: ValidatorsFormatStringSettings
     padding_oracle: ValidatorsPaddingOracleSettings
     weak_cipher: ValidatorsWeakCipherSettings
+    pseudo_headers: ValidatorsPseudoHeadersSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1543,6 +1551,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['format_stri
 def validator_section(validators: ValidatorsSettings, name: Literal['padding_oracle']) -> ValidatorsPaddingOracleSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['weak_cipher']) -> ValidatorsWeakCipherSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['pseudo_headers']) -> ValidatorsPseudoHeadersSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

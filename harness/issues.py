@@ -601,7 +601,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "desync_http2": ("h2_downgrade_smuggling",), "desync_length": ("ignored_length_smuggling",),
     "request_capture": ("request_capture",),
     "padding_oracle": ("padding_oracle",),
-    "weak_cipher": ("weak_cipher",),
+    "weak_cipher": ("weak_cipher",), "pseudo_headers": ("pseudo_header_bypass",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1119,6 +1119,7 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "ignored_length_smuggling": "Every server must read the length of a request, also where it expects no body.",
     "request_capture": "One client's request must never become part of another one's.",
     "padding_oracle": "An encrypted value must pass a check of its signature before it is decrypted.",
+    "pseudo_header_bypass": "Access must be decided on the address the application uses, and HTTP/2 pseudo-headers that disagree refused.",
     "weak_cipher": "A value must be made with authenticated encryption and a new nonce, or with a keyed hash.",
     "upload_race": "An uploaded file must be judged before it lies where it is served.",
     "open_redirect": "A redirect target must be validated against an allowlist.",

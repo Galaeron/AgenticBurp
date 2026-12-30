@@ -1877,6 +1877,14 @@ validators:
     max_requests_per_input: 6      # also the most
     max_inputs: 20
     seconds_between_requests: 0.2
+  # A refused page (401, 403) that opens when HTTP/2 pseudo-headers disagree with each other or with Host (CWE-444). Reads only, on
+  # HTTPS or with transport.http2. Every address such a header names must be in scope and allowed. 9 to 20 requests, 16 more to
+  # confirm; confirms only where another identity of the run may read the page.
+  pseudo_headers:
+    enabled: false
+    timeout: 5.0
+    max_requests: 60               # for one address; also the most
+    seconds_between_requests: 0.2
 
 # A mailbox of the run's own (harness/mail_sink.py), for the checks whose proof is a mail that arrived. Off
 # by default: no port is opened. Set exactly one of listen, folder and catcher. Only the addresses declared

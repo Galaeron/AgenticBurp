@@ -169,6 +169,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | page_directive_injection | L | N | N | U | H/L/N | L/L/N | 8.2 high |
 | padding_oracle | H | N | N | U | H/L/N | L/N/N | 6.5 medium |
+| pseudo_header_bypass | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
 | weak_cipher | H | N | N | U | H/L/N | L/N/N | 6.5 medium |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | photo_location | H | N | N | U | L/N/N | L/N/N | 3.7 low |

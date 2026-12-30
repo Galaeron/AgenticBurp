@@ -28,19 +28,23 @@ async def _no_wait(*_a, **_kw):
 class DriveCase(unittest.TestCase):
     LEG = ""
 
-    def drive(self, path, answer, on, *, body="", leg_config=None):
+    def drive(self, path, answer, on, *, body="", leg_config=None, front=None):
         """(the confirmed classes, the requests that came), for a site that answers with `answer(method, path, headers, body)`."""
-        pair = TwoServers(answer=answer)
+        front = dict(front or {})
+        http2, roles, status = front.pop("http2", False), front.pop("roles", [RoleSession("anonymous", {})]), front.pop("status", 200)
+        pair = TwoServers(answer=answer, **front)
         self.addCleanup(pair.close)
         config = caller._config()
         config.setdefault("ollama", {}).update(transient_retries=0)     # no model answers here
+        if http2:
+            config.setdefault("transport", {})["http2"] = True
         validators = config["validators"]
         for name in SPECS:
             if name != self.LEG:
                 validators.setdefault(name, {})["enabled"] = False
         if on is not None:
             validators[self.LEG] = {**validators.get(self.LEG, {}), "seconds_between_requests": 0.0, **(leg_config or {}), "enabled": on}
-        seed = HttpExchange(url=pair.base + path, method="GET", response_status=200, response_body=body)
+        seed = HttpExchange(url=pair.base + path, method="GET", request_headers=roles[0].headers, response_status=status, response_body=body)
 
         async def go():
             orch = Orchestrator(config)
@@ -49,7 +53,7 @@ class DriveCase(unittest.TestCase):
                 "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
             async with RunContext.create(allowed_hosts=["127.0.0.1"], config=config,
                                          gate_config=per_run_gate_config(config, orch.validator_registry)) as run:
-                return await orch.investigate_engagement(pair.base, [RoleSession("anonymous", {})], max_nodes=0, step_budget=4,
+                return await orch.investigate_engagement(pair.base, roles, max_nodes=0, step_budget=4,
                                                          max_chain_rounds=0, discovery_max_pages=2, discovery_max_probes=5,
                                                          run_context=run, seed_exchanges=[seed])
         with caller.chain_patch("shape_precondition_legs", return_value=[]), \
@@ -59,11 +63,11 @@ class DriveCase(unittest.TestCase):
         found = {f["vulnerability_class"] for f in result["findings"] if f["confirmed"]}
         return found, [(m, re.sub(r"[0-9a-f]{12,}", "*", p)) for m, p in pair.seen]
 
-    def off_is_unchanged(self, path, answer, body=""):
-        runs = [self.drive(path, answer, on, body=body) for on in (None, False)]
+    def off_is_unchanged(self, path, answer, body="", front=None):
+        runs = [self.drive(path, answer, on, body=body, front=front) for on in (None, False)]
         with mock.patch.dict(SPECS):
             SPECS.pop(self.LEG)
-            runs.append(self.drive(path, answer, None, body=body))
+            runs.append(self.drive(path, answer, None, body=body, front=front))
         self.assertTrue(runs[0][1])
         self.assertEqual([found for found, _ in runs], [set()] * 3)
         self.assertEqual(runs[0][1], runs[1][1])
@@ -108,6 +112,30 @@ class WeakCipherDriveTests(DriveCase):
 
     def test_off_the_same_requests_go_out(self):
         self.off_is_unchanged(self.PATH, self.site(True))
+
+
+class PseudoHeadersDriveTests(DriveCase):
+    LEG = "pseudo_headers"
+    PATH = "/admin/pay"
+
+    def front(self, uses):
+        def refuse(head):
+            return next(v for k, v in head if k == ":path").startswith("/admin") and ("cookie", "s=ann") not in head
+        return {"guard": refuse, "address": lambda head: ("x", [v for k, v in head if k == ":path"][uses]), "http2": True,
+                "roles": [RoleSession("kim", {"Cookie": "s=kim"}), RoleSession("ann", {"Cookie": "s=ann"})], "status": 403}
+
+    @staticmethod
+    def site(method, path, headers, body):
+        if path != "/admin/pay":
+            return None
+        return 200, "payroll of the staff: smith 4100 jones 3900 brown 5200 miller 4700 davis 3650 wilson 6100"
+
+    def test_on_a_finding_and_none_for_the_look_alike(self):
+        self.assertEqual(self.drive(self.PATH, self.site, True, front=self.front(-1))[0], {"pseudo_header_bypass"})
+        self.assertEqual(self.drive(self.PATH, self.site, True, front=self.front(0))[0], set())
+
+    def test_off_the_same_requests_go_out(self):
+        self.off_is_unchanged(self.PATH, self.site, front=self.front(-1))
 
 
 if __name__ == "__main__":

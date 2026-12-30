@@ -11,6 +11,8 @@ about where a request ends. Without a switch they agree. For the checks of valid
   no_http2                          the front speaks HTTP/1.1 only and answers the HTTP/2 preface with 400 (no flaw)
   counts                            the server behind says how many requests a connection still takes
 `upstream`: "own" (one connection behind for each client connection), "shared" (one for all) or "fresh" (one a request).
+`guard(headers)`: over HTTP/2 the front refuses the request (403) where it says so; `address(headers)`: the (host, path) it asks the
+server behind for. Both get the HTTP/2 headers in order, pseudo-headers included.
 `guest(n)` is another client: it reads /guest/<n> and says whether it got its own page.
 """
 from __future__ import annotations
@@ -163,6 +165,10 @@ class _Front(_Server):
                 bodies[sid] += data
             if kind not in (0, 1) or not flags & 1:
                 continue
+            if self.pair.guard is not None and self.pair.guard(heads[sid]):
+                self.pair.refused += 1
+                conn.sendall(_frame(1, 4, sid, encoder.encode([(":status", "403")])) + _frame(0, 1, sid, b"you may not see this page"))
+                continue
             raw = self._rewritten(heads[sid], bodies[sid])
             if raw is None:
                 conn.sendall(_frame(3, 0, sid, struct.pack(">I", 1)))
@@ -186,7 +192,10 @@ class _Front(_Server):
             fields = [(k, v) for k, v in fields if k != "content-length"]
             if body:
                 fields.append(("content-length", str(len(body))))
-        lines = [f"{own[':method']} {own[':path']} HTTP/1.1", f"Host: {own[':authority']}", *(f"{k}: {v}" for k, v in fields)]
+        host, path = self.pair.address(head) if self.pair.address else (own[":authority"], own[":path"])
+        if self.pair.address:
+            fields = [(k, v) for k, v in fields if k != "host"]
+        lines = [f"{own[':method']} {path} HTTP/1.1", f"Host: {host}", *(f"{k}: {v}" for k, v in fields)]
         return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
 
 
@@ -196,10 +205,11 @@ def _frame(kind: int, flags: int, sid: int, data: bytes) -> bytes:
 
 class TwoServers:
     def __init__(self, flaws: str = "", *, upstream: str = "own", answer: Answer | None = None, delay: float = 0.0,
-                 closes: Callable[[bytes], bool] | None = None, names_missing: bool = True) -> None:
+                 closes: Callable[[bytes], bool] | None = None, names_missing: bool = True,
+                 guard: Callable[[Headers], bool] | None = None, address: Callable[[Headers], tuple[str, str]] | None = None) -> None:
         self.flaws, self.upstream, self.answer, self.delay = set(flaws.split()), upstream, answer, delay
         self.closes = closes or (lambda answer: False)
-        self.names_missing = names_missing
+        self.names_missing, self.guard, self.address, self.refused = names_missing, guard, address, 0
         self.seen: list[tuple[str, str]] = []
         self.back = _Back(self)
         self.shared = _Upstream(self.back.port)

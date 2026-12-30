@@ -101,6 +101,7 @@ or no-leg classes) or return a passive "held" audit:
 - `upload_settings`, `upload_archive`, `upload_race` (the same)
 - `padding_oracle` (as `code_eval`)
 - `weak_cipher` (as `code_eval`)
+- `pseudo_headers` (never `control_held`; `not_run` when nothing could be judged)
 - `desync_http2`, `desync_length`, `request_capture` (never `control_held`; `not_run` when nothing could be judged)
 - `reset_flow` (never `control_held`; `partial_coverage` for a lead, or when headers or the plain flow were not tested
   for want of mails; `not_run` when it is undecided)
