@@ -374,7 +374,7 @@ class ServerTests(unittest.TestCase):
         for told in (mock.Mock(), mock.Mock(side_effect=RuntimeError("x"))):
             srv = mock.Mock(alerts=SimpleNamespace(run_ended=told))
             job = _InvestigateJob(srv, mock.Mock(base_url="https://h.test/"), {"job_id": "j1"}, mock.Mock(), mock.Mock(),
-                                  [], None, None)
+                                  [], None, None, mock.Mock())
             record = {"job_id": "j1", "status": "done", "result": None, "error": None}
             self.assertIs(job._store_terminal(record), record)
             told.assert_called_once_with("j1", "done", "https://h.test/")
