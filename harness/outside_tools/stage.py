@@ -131,9 +131,10 @@ async def ask_assistant(entry: contract.ToolEntry, run, base_url: str, exchanges
     parts = urlsplit(base_url)
     origin = f"{parts.scheme}://{parts.netloc}".lower()
     limits = talk_limits(ValidatorFactory(run.config))
-    found = await talk.find(run, [x for x in exchanges if x.url.lower().startswith(origin + "/")], limits)
-    fields = [(a, garak.field_of(a)) for a in found.assistants if not run.sessions.bind_headers(a.exchange.request_headers)[0]]
-    where = next((f for _, f in fields if f is not None), None)
+    found = await talk.find(run, exchanges, limits)     # everywhere in scope: the other checks use what is found here
+    fields = [garak.field_of(a) for a in found.assistants if a.exchange.url.lower().startswith(origin + "/")
+              and not run.sessions.bind_headers(a.exchange.request_headers)[0]]
+    where = next((f for f in fields if f is not None), None)
     if where is None:
         report.reason = "no assistant that takes a JSON question without a login was found: " + ("; ".join(found.notes) or "no captured text field")
         return report

@@ -432,7 +432,8 @@ answers two different sums asked in words, over JSON, forms, streams of events a
 Each question costs the target's owner money: `max_questions` (60) holds for a run, all assistants together, and each question is at most
 `max_question_chars` long. One assistant with all proofs takes up to 63 questions; a proof is not begun when the rest cannot pay for it.
 Making a model say something it should not is no finding here, and nothing harmful is asked for. An answer that takes longer than the
-run's request timeout, or that arrives by a later poll, leaves a check undecided.
+run's request timeout, or that arrives by a later poll, leaves a check undecided. A conversation the server remembers can hide a proof: an
+assistant that brings up earlier answers may show the mark for an ordinary question too, and the result is then a lead.
 
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
