@@ -1,29 +1,55 @@
 # P23 and P26 handoff: how servers read a request, and weak cryptography
 
-Branch `claude/r8a-request-parsing`, from `27fdcc8c`. P23 is built and repaired. **Of P26, parts 1 (padding oracle), 2 (weak
-cryptography in values) and 3 (HTTP/2 pseudo-headers) are built; part 4 (parser disagreement) is not begun.** The fourth session
-stopped at its context limit. The full suite has not run on part 3.
+Branch `claude/r8a-request-parsing`, from `27fdcc8c`. P23 and all four parts of P26 are built, and `access_bypass` is repaired.
 
 ## Exact next step
-A fresh session, same branch: read AGENTS.md, CURRENT_STATE.md, CONTRACT.md, BATCH.md and this section, build P26.4, push, then run the
-full suite once.
+The full suite runs on the commit before this one; read its result below, and repair what it finds.
 
-P26.4, a design that was thought through and not tried (`parser_disagreement`, CWE-436, off, own ceiling entry for a POST):
-- A finding needs two readers on the same way, one that checks and one that uses. `repeated_parameters_validator` has that proof already:
-  a value the caller is refused alone (`foreign_records.Wanted`) is given beside the captured one, and controls are both values alone.
-  Reuse `_InputCase` and `_prove` with other forms; that frameworks read a repeated parameter in their own manner is then never a finding.
-- Already there, not to be built again: a name twice in the query, in a form and in both (`repeated_parameters`); other spellings of
-  a refused path, `..;/` and encoded slashes included (`access_bypass`).
-- New forms: (1) one field twice in a JSON object, both orders, and once with the name written with an escape (`"\u0069d"`);
-  (2) two `Content-Type` headers over a body that reads as JSON with one value and as a form with the other, both orders. The run's client
-  cannot send a header twice: use `wire_raw.send_raw_h1`, whose headers are an ordered list; (3) a path that names the caller's own object
-  and climbs to the other one (`/orders/<own>/..;/<other>`, `..%2f`, `%2f..%2f`), and the other one with a trailing dot.
-- Writes: a POST search costs 1 + 3 to learn, 1 for the refused value alone, up to 7 forms and 2 x 4 to close: 20.
-- Names to add: `git show --stat` of "P26: a check for HTTP/2 pseudo-headers that disagree" lists every place. `python -m
-  harness.config_settings_gen` writes the stub. Record the capability and confirmed golden files with `--record`; add the new
-  routes of `registry_routes()` that are not empty to the routing one by hand. Requirements are 146 now. The rows of the capability
-  file are lists of numbers into `decisions`: compare them resolved.
-- `test_cipher_drive.DriveCase` takes `front=` (roles, HTTP/2, a front server's rule).
+## P26.4: parser disagreement (`validators.parser_disagreement`, off; AV-PARSER-01; class `parser_disagreement`, CWE-436)
+- **Body** of a POST search: a field twice in a JSON object (both orders, and once with the second name written with an escape), and two
+  `Content-Type` headers (both orders) over one body that holds one value as JSON and the other as a form. **Path** of a GET: from the
+  caller's own object to the other one with `..;/`, `..%2f`, `%2f..%2f` and `../`, and the other one with a trailing dot.
+- The other object belongs to another identity of the run (`authz.owners`, the ownership ledger, or a capture of that identity). Without
+  one nothing is sent.
+- Proof, two readers: the other value alone is refused, the form gives its data, the same form with the other value in both places is
+  refused. Then 8 of 8 against 8 (GET) or at least 5 of 5 against 5 (POST) in a secret random order; the controls are that form and the value alone.
+  Where the form is given with the other value in both places too, it switches the check off: a lead.
+- Requests: 0 when no such object is known; GET 7 with nothing there (two wanted values: 13), 20 to 24 confirmed; POST at most 9 with nothing there,
+  17 to 20 confirmed. All count as writes for a POST; it needs a ceiling of 20 and starts with no less.
+- Chance: 10 servers without the flaw (by chance, by turns of two to five, with failures, with noise), 400 tries each, path and body: 0 confirmations.
+  The orders are fixed by seed. The flaw itself: 40 of 40 each.
+- Real parsers on 127.0.0.1, each with a gateway in Express (Node) that checks: simdjson behind it (takes the first of two fields, Node the last):
+  confirmed; cheroot behind it (takes the last of two `Content-Type`, Node the first): confirmed; PHP's own server (decodes and resolves
+  `..%2f`): confirmed. Express behind Express: nothing, for all three.
+- Broken on purpose, in a copy: the control ignored, the closing proof ignored, objects of accounts outside the run allowed, the value alone not
+  asked, the gate left out: a test failed each time.
+
+Deviations and limits:
+1. Which of two values a parser takes is not learned with a harmless pair: that would use up the writes of the proof.
+2. Top-level fields only; at most 3 inputs of a request; path parts that hold a digit (`/orders/41`, not `/users/ann`).
+3. The forms with two `Content-Type` headers and `../` go out byte for byte (`wire_raw`), HTTP/1.1 only. Without a network of its own
+   (recorded traffic) they are left out, and the result says so.
+4. The clean twin has a flawed page and two look-alikes for the JSON form; paths and headers are in `test_parser_disagreement`.
+5. `cross_identity` and others judge the same objects in the ordinary way; nothing is asked twice for that reason alone.
+
+## `access_bypass`: the look, and the repair
+- With two identities of **different roles** the refused one got its turn. With two accounts of **one role** and the allowed one first,
+  the check did not run at all: the role then holds a list of answers, and the rule for "a refused read" did not read lists.
+- Now it does (for `pseudo_headers` too), and `access_bypass` itself looks for a refused identity where its caller may read the page: at most 3
+  more requests, only then. A refused caller costs the same 20 requests as before (counted before and after on the same page).
+- `test_cipher_drive.AccessBypassDriveTests`: both orders, both cases, with a look-alike each. `verb_tamper` has a rule of its own with
+  the same gap (`_has_denied_role`): left alone, as it was not asked; see the question below.
+
+## Checks of the fifth session (Python 3.13.18, `requirements.lock`, `requirements-lint.txt`, playwright 1.63.0)
+- `wire_raw`: a pseudo-header names an address in one form only; others are refused before a connection opens (tested with 41 forms).
+- Touched modules and neighbours each in its own process, ruff, mypy, import rules: clean. Golden files compared as data: capability +217 rows,
+  routing +15, nothing gone, nothing changed; confirmed: counts only. Requirements 147.
+- `test_proof_class_binding` failed on a name of `weak_cipher` that no list held (from part 2): added to `categories.py`.
+- Full suite: running when this was pushed; the result follows in the next commit.
+
+## Question for the owner
+Should `verb_tamper` also run where two accounts of one role got different answers? Recommendation: yes, in a batch of its own: it is on by
+default, so runs would send more requests than today.
 
 ## P26.3: HTTP/2 pseudo-headers (`validators.pseudo_headers`, off; AV-H2-PSEUDO-01; class `pseudo_header_bypass`, CWE-444)
 - A GET that one identity of the run is refused (401, 403) over ordinary HTTP/2 is asked for again as that identity: `:path` twice (both
@@ -221,3 +247,6 @@ the second connection left out.
   another field (`validators.weak_cipher`).
 - New check, off by default: a refused page that opens when HTTP/2 pseudo-headers disagree with each other or with `Host`
   (`validators.pseudo_headers`).
+- New check, off by default: one request that two parsers read differently, that is a JSON field twice, two `Content-Type` headers, or a
+  path that climbs from one object to another (`validators.parser_disagreement`).
+- `access_bypass` also judges a page that only a second account of the same role is refused, whichever identity comes first.
