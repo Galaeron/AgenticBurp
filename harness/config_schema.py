@@ -378,6 +378,9 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.upload_depth.remote_include",
     "validators.upload_depth.archive_paths",
     "validators.upload_depth.upload_race",
+    # Messages: more inputs for the checks, and streams that are read for a while.
+    "validators.messages.soap",
+    "validators.messages.event_streams",
     # What an SSRF reaches: requests the target makes to itself, its cloud and its network.
     "validators.ssrf.cloud_metadata",
     "validators.ssrf.internal_services",

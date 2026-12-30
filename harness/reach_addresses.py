@@ -259,15 +259,21 @@ def _folded(text: str) -> str:
     return text.translate(table)
 
 
-def _spellings(text: str) -> set[str]:
-    """`text`, and what is left after undoing the escapes it may be wrapped in."""
-    found, now = {text}, text
+_BREAKS = re.compile(r"[\t\r\n]+")
+
+
+def _spellings(text: str, joined: bool = False) -> list[str]:
+    """`text`, and what is left after undoing the escapes it may be wrapped in. `joined`: without its tabs and line breaks, which
+    a URL parser drops before it reads an escape; so they go before each undoing."""
+    now = _BREAKS.sub("", text) if joined else text
+    found = [now]
     for _ in range(4):
         now = _WIDE_ESCAPE.sub(lambda m: chr(int(m[1], 16)), unquote(now)).replace("\\/", "/")
         now = _folded(_XML_ESCAPE.sub(lambda m: chr(int(m[1], 16) if m[1] else int(m[2])), now))
+        now = _BREAKS.sub("", now) if joined else now
         if now in found:
             break
-        found.add(now)
+        found.append(now)
     return found
 
 
@@ -298,17 +304,18 @@ def _without_fields(text: str) -> str:
 
 def _names_metadata(text: str, names: bool = True) -> bool:
     """Whether `text` holds an address of a metadata service. A name or a number without a dot counts only where a parser
-    looks for a host: `metadata: foo` is a text. `names`: whether such a name counts at all."""
+    looks for a host: `metadata: foo` is a text. `names`: whether such a name counts everywhere there, or only as the whole host
+    after two slashes."""
     if any(_is_metadata_v6(run.lower().rstrip(".")) for run in set(_V6.findall(text)) if run.count(":") > 1):
         return True
-    seen: set[tuple[str, bool]] = set()
+    seen: set[tuple[str, bool, bool]] = set()
     for token in _WORDS.findall(text):
         before, sep = "", ""
         for part, after in _PARTS.findall(token):
             host, to_path = _host_follows(before, sep), after[:1] in _SLASHES and sep[:1] not in _SLASHES
             if host or "." in part or ":" in part or (to_path and part[-1:].isalnum()):
-                for found in _hosts(part, host, to_path):
-                    if found not in seen and (names or "." in found[0] or found[0][0].isdigit()) and _is_metadata(found[0]):
+                for found in _hosts(part, host, to_path, len(sep) > 1):
+                    if found not in seen and (names or found[2]) and _is_metadata(found[0]):
                         return True
                     seen.add(found)
             before, sep = part, after
@@ -335,14 +342,16 @@ def _host_follows(before: str, sep: str) -> bool:
     return len(sep) > 1 and (not before or before[-1] in "=,;(&[")
 
 
-def _hosts(part: str, host: bool, to_path: bool) -> Iterator[tuple[str, bool]]:
-    """What in `part`, a text between slashes, may be a host: (it, whether a parser looks for one there). `to_path`: a path
-    follows, and none came before."""
+def _hosts(part: str, host: bool, to_path: bool, two: bool) -> Iterator[tuple[str, bool, bool]]:
+    """What in `part`, a text between slashes, may be a host: (it, whether a parser looks for one there, whether it is one
+    without doubt: a number, a name with a dot, or the whole host after two slashes). `to_path`: a path follows, and none came
+    before. `two`: two slashes stand before `part`."""
     pieces = _PIECES.split(part)
     for i in range(0, len(pieces), 2):
         piece, more = pieces[i], pieces[i + 1:i + 2]
         if piece and (host or "." in piece or (to_path and not more and piece[0].isdigit())):
-            yield piece, host
+            whole = two and (not more or (more == [":"] and pieces[i + 2].isdigit()))
+            yield piece, host, whole or "." in piece or piece[0].isdigit()
         host = host or (more == [":"] and bool(_SPECIAL.search(piece[-6:])))
 
 
@@ -419,17 +428,24 @@ def refusal(run: Any, capability: str, url: str, headers: dict[str, str] | None,
     except ValueError:
         own, values = ("", 0), [url, text]
     for joined, leg in ((_VALUES_END.join(values), capability), (_VALUES_END.join(str(v) for v in (headers or {}).values()), "")):
+        read: set[str] = set()
         for spelled in _spellings(joined) if joined else ():
             if why := _text_refusal(run, leg, own, spelled):
                 return why
+            if not _BREAKS.search(spelled):
+                continue
+            for whole in _spellings(_without_fields(spelled) if leg == METADATA else spelled, joined=True):
+                if whole in read:
+                    break       # the rest of this row was read with it
+                read.add(whole)
+                if _names_metadata(_without_fields(whole) if leg == METADATA else whole, names=False):
+                    return _NOT_A_FIELD
     return ""
 
 
 def _text_refusal(run: Any, capability: str, own: tuple[str, int], text: str) -> str:
     if capability == METADATA:
         text = _without_fields(text)
-    elif re.search(r"[\t\r\n]", text) and _names_metadata(re.sub(r"[\t\r\n]+", "", text), names=False):     # URL parsers drop these
-        return _NOT_A_FIELD
     if _names_metadata(text):
         return _NOT_A_FIELD
     if capability not in LEGS:
@@ -437,8 +453,11 @@ def _text_refusal(run: Any, capability: str, own: tuple[str, int], text: str) ->
     read = end = 0
     for match in _SCHEME.finditer(text):
         scheme = match[0][:-1].lstrip("0123456789+.-")
+        # Judged before the rest is read: a text may hold very many colons.
+        if match.start() < end or not scheme or not (text[match.end():match.end() + 1] in ("/", "\\") or _SPECIAL.match(scheme)):
+            continue
         rest = _REST.match(text, match.end())
-        if match.start() < end or not scheme or not rest or not rest[0] or not (rest[0][0] in "/\\" or _SPECIAL.match(scheme)):
+        if not rest or not rest[0]:
             continue
         read += len(rest[0])
         if read > _MAX_READ:

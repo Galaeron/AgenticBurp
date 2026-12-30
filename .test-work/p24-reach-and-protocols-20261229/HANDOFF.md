@@ -1,22 +1,47 @@
 # P24 and P25: handoff
 
-**P24 is complete. P25 is not begun**: the session reached its context limit when P24 was done.
+**P24 is complete, with two repairs. P25: SOAP values and event streams are built; WebSocket messages and gRPC-web are not begun**
+(context limit of the second session).
 
-## Exact next step (a fresh session, same branch): P25, one protocol after the other, each pushed before the next
-What P25 finds in the code today (read, not built):
-- **Captures.** `HttpExchange` holds one request and one answer, both as text. Neither the import (`session_import_readers.py`: HAR,
-  Postman, Burp) nor the Burp extension delivers WebSocket messages; the extension knows the handshake only. HAR files of Chrome may hold
-  them (`_webSocketMessages`), which no reader takes yet. A binary body arrives as `binary_unsupported`, so of gRPC only gRPC-web
-  as text (base64) can come from a capture. A change of the extension needs a question first.
-- **Inputs.** `validators/request_inputs.py` names the inputs of JSON, forms and multipart, and lists "the values of the XML body" and
-  gRPC bodies as untested. The existing proofs send through `run_context.target_transport().execute(TypedRequest)`.
-- **Sockets.** `admitted_socket.open_socket` is the one way to a socket of our own. It asks scope, policy, gate and budget once a
-  connect; P25 needs that for each message too, and a write counts as one.
+## Exact next step (a fresh session, same branch): WebSocket messages, then gRPC-web, each pushed before the next
+**WebSocket messages.**
+1. A switch `validators.messages.websocket` (off) and `max_messages` beside `soap`; add both to `message_settings.MessageSettings`, `config.yaml`,
+   `config_schema.py` (the passive list) and `orchestrator.py`, then `python -m harness.config_settings_gen`.
+2. A reader for `_webSocketMessages` of a HAR entry in `session_import_readers.read_har` (`_har_entry`): type, time, opcode, data.
+3. An adapter shows one sent JSON message as an exchange: the handshake's URL, a JSON body of its fields, the messages that came after it as
+   the answer. `run_context.TargetTransport._execute` is where one request becomes one answer: `event_streams.request` is hooked in there and
+   shows the place. The message has to pass `run_context_send.admit_call` and `admit_hop` as a request with its own text as the body, so that
+   scope, policy, listed accounts, the address rule, the gate and the budget see each one. Give it the method POST, so that it counts as a write.
+4. The socket itself: `admitted_socket.open_socket`, which counts the connect. `websocket_validator._attempt_handshake` does the handshake only;
+   frames (mask, ping, close, continuation, a size limit) are to be written. Python's `websockets` is in the lock and may do them over that socket.
+5. Then the same message as another account, and after the logout, by the existing access checks.
+Early check against real servers: npm `ws`, `socket.io` (its own framing: `42["event",{...}]`) and `graphql-ws` (`connection_init` first).
 
-Proposed way: an adapter shows a message to the existing checks as an exchange with a JSON body of its fields, and a transport of its own
-turns each request back into the message, sends it through the run's transport or an admitted socket, and gives the decoded answer
-back. The checks stay as they are. Suggested order, cheapest first: SOAP (plain HTTP and text; only the XML fields are missing), server-sent
-events, WebSocket messages, gRPC-web.
+**gRPC-web.** Only the text form (base64) can come from a capture; a binary body arrives as `binary_unsupported`. Change a field only where the
+wire type is certain (a length-delimited field that is valid UTF-8 and no message). Real servers: `sonora` with `grpcio`, or `@grpc/grpc-js` behind a proxy.
+
+**Left out of SOAP and streams** (each needs a check of its own with class, row, CWE and golden files, and there was no room for it): SOAPAction and
+body that disagree (CWE-436), XML injection into a value of our own account, operations from a WSDL, line breaks that make an event of their own.
+No clean-twin page for SOAP or streams yet; the look-alikes are in `test_message_fields.py`.
+
+**What the Burp extension would have to deliver** (nothing changed there): the messages of a socket with direction, time, type and the handshake
+they belong to; the bytes of a binary body, as base64 with a mark, for gRPC and gRPC-web; the start of an event stream that has not ended.
+
+## P25, what is there (`validators.messages`, all off, forced off by passive-only)
+- `soap`: `harness/validators/soap_body.py`, asked by `request_inputs`. A field of a captured SOAP 1.1 or 1.2 body is an input for every existing
+  check; the rest of the message goes out byte for byte. Header, attributes, empty elements and a message with a document type are no inputs and
+  are named as untested. No adapter was needed. A SOAP POST counts as a write, unless the gate itself calls it a read.
+- `event_streams`: `harness/event_streams.py`, hooked into the run's transport. A `text/event-stream` answer is read for `connection_seconds`, at
+  most `max_stream_bytes`, and closed; the existing access checks then compare the events of two accounts. Every other answer is read as before.
+  Not covered: a proof by delay and a synchronised burst read an answer as before.
+- `harness/message_settings.py`: the switches; `bound()` for a test.
+- Requests: none of their own. A field is one more input for a check, within the check's own limits.
+- Tried against real software: SOAP with `spyne` (Python) and `soap` (npm): the injectable operation was confirmed on both, the one with bound values
+  on spyne was not. Streams with `better-sse` (npm).
+
+## Repairs of P24
+- The sender reads every spelling also where a text holds tabs or line breaks, which go before each undoing of escapes.
+- The addresses of a text are judged before they are read, and what is read is counted; the time test has four more kinds of text.
 
 ## What is there
 Four checks below `validators.ssrf`, all off: `reach_metadata` (`cloud_metadata`), `reach_services` (`internal_services`),
@@ -58,7 +83,7 @@ Four checks below `validators.ssrf`, all off: `reach_metadata` (`cloud_metadata`
   else may. All claims of the model run on one of the four pages (some 5,000 requests), the claims of the ssrf agent on all four.
 - `reach_filter` knows the target by its own front page on its own port. A target behind a mapped port or TLS stays undecided.
 
-## Checks (Python 3.13.18, Linux, the packages of the lock; 3.14 could not be had here)
+## Checks of P24 (first session; Python 3.13.18, Linux, the packages of the lock; 3.14 could not be had here)
 | Command | Result |
 |---|---|
 | the touched test modules, each in processes of its own | OK |
@@ -69,13 +94,27 @@ Four checks below `validators.ssrf`, all off: `reach_metadata` (`cloud_metadata`
 | four rules taken out, one at a time (order, folding, metadata rule, the metadata check's bound) | a test fails each time |
 | `python -m harness.suite full` on e488b80 | exit 1: 786 modules, 12,013 tests, 10 skipped, 4 modules failed (`test_catalog_validator_rows`, `test_function_complexity_ratchet`, `test_function_size_ratchet`, `test_rules_of_engagement_doc`) |
 | those four after the repair, and every module the repair touches, each alone | OK; no limit or baseline was raised |
-| the full suite again, after the repair | **running when this was written: no result yet** |
+
+The first session's repair of those four modules was merged with the second session's work: the touched modules, mypy, ruff and the
+import rules are clean on the merge. The full suite on the merge was started; it has no result here yet.
+
+## Checks of the second session (same machine, the packages of the lock, Playwright 1.63.0 to fit the Chromium here)
+| Command | Result |
+|---|---|
+| `test_ssrf_reach`, `_ways`, `_drive`, `test_clean_twin_reach` | OK, after the repairs |
+| the new spelling test without the repair | fails |
+| `test_message_fields` and the neighbours (config, run_context, request_inputs, transport_inventory, passive) | OK |
+| `test_orchestrator_precondition`, `ruff check`, `mypy` (2.4.1), `tools/import_rules.py`, the settings stub | clean |
+| the smoke modules, four at a time, then the coverage gate | still running when this was written |
+| `python -m harness.suite full` | still running when this was written |
 
 Not run: Windows, Python 3.14, any live target.
 
 ## Changelog lines
 - New, off: what a confirmed SSRF reaches (`validators.ssrf`: `cloud_metadata`, `internal_services`, `other_protocols`, `filter_ways`).
 - The sender refuses addresses of a cloud's metadata service, but for one harmless field each that `reach_metadata` reads.
+
+- New, off: the values of SOAP messages as inputs (`validators.messages.soap`), and event streams read for a while (`event_streams`).
 
 ## Questions for the owner
 None open. Answered: the refusal of metadata addresses holds for every check, also with the switches off; the two made-up control addresses stay.

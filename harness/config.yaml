@@ -1827,6 +1827,13 @@ validators:
   # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
   export_formula:
     enabled: false
+  # Messages that are no plain request. Each kind has its switch; all are off. No checks of their own: the existing ones run over
+  # them, with the same scope, policy, gate and budget for each message.
+  messages:
+    soap: false                    # the values of a captured SOAP body are inputs (a POST counts as a write unless the gate calls it a read)
+    event_streams: false           # an answer that is a stream of events is read for a while instead of until it ends
+    connection_seconds: 3.0        # how long a stream is read
+    max_stream_bytes: 262144       # and how much of it
   # What a confirmed SSRF reaches (CWE-918). Each check has its switch; all are off. They run only on an input for which the ssrf
   # check saw a call to our listener in the same run. The addresses are a fixed list in the code (harness/reach_addresses.py),
   # and the sender refuses any other: no credentials, tokens, user data or keys, no command, no login. On a write each needs
