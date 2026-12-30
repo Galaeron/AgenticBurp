@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import socket
 import subprocess
@@ -17,8 +16,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from harness import config_model, config_schema, egress_proxy, engagement_terms, tool_runner, tool_runner_sandbox
 from harness.models import HttpExchange
-from harness.outside_tools import contract, launch, operator_reports, readers, stage
-from harness.outside_tools.entries import ENTRIES, only_markers
+from harness.outside_tools import contract, launch, operator_reports, payload_rules, readers, stage
+from harness.outside_tools.entries import ENTRIES, NOT_A_MARKER, only_markers
 from harness.testing_fixtures import outside_tool
 from harness.testing_fixtures.fake_run import make_run
 from harness.testing_fixtures.outside_tool import ask
@@ -299,22 +298,49 @@ class WhatAReportIsWorth(unittest.TestCase):
 class DalfoxAndCommix(unittest.TestCase):
     SUMMARY = "Identified the following injection point(s):\nParameter: host (GET)\n * Technique: Results-based\n"
 
-    def test_nothing_but_a_marker_passes(self):
-        at = "http://127.0.0.1/ping?host=abc"
-        for good in ("", ";echo ABCDEF$((9291+5635))GHIJKL&echo ABCDEF$((1+2))GHIJKL", "|echo ABCDEF$((98+61))$(echo ABCDEF)ABCDEF",
-                     "||echo ABCDEF$((93+46))$(echo ABCDEF)ABCDEF||:"):
-            self.assertEqual(only_markers(at + quote(good)), "", good)
-        for bad in (";cat /etc/passwd", ";id", "$(whoami)", "`id`", "|uname -a", ";sleep 5", ";echo x>/tmp/a", ";echo `id`",
-                    "$@s$@e$@t", ";/bin/id", "\nid\n", ";ping 192.0.2.1", ";ABCDEF id", "{id,}", ";echo ABCDEF;ls"):
-            self.assertEqual(only_markers(at + quote(bad)), "command_not_a_marker", bad)
-        self.assertEqual(only_markers("http://127.0.0.1/ping?host=abc&X=%3Bcat%20/etc/passwd"), "command_not_a_marker")
+    AGENT = ("User-Agent", "commix/v4.2.dev218 (https://commixproject.com)")
+
+    def marker(self, target, given="/ping?host=abc&n=5", method="GET", headers=(), body=""):
+        return only_markers(contract.ToolRequest(method, "http://127.0.0.1" + target, (self.AGENT, *headers), body,
+                                                 "http://127.0.0.1" + given))
+
+    def test_the_payloads_commix_sends(self):
+        """As the pinned version sent them, with `host` captured as abc."""
+        passes = ("abc", "OMQ", "", "abc;echo TJXZQV$((4063+6172))IGDOLD&echo TJXZQV$((4063+6172))IGDOLD|echo TJXZQV$((4063+6172))IGDOLD",
+                  "abc|echo TJXZQV&set /a (4063+6172)&echo IGDOLD&echo TJXZQV&set /a (4063+6172)&echo IGDOLD",
+                  "abc||echo ABCDEF$((93+46))$(echo ABCDEF)ABCDEF||:", "abc|echo ABCDEF$((98+61))$(echo ABCDEF)ABCDEF")
+        for value in passes:
+            self.assertEqual(self.marker(f"/ping?host={quote(value, safe='')}&n=5"), "", value)
+        code = "process.version+process.platform+process.arch"
+        for value in (code, "abc" + code, f"abcString({code})", f"abc'+{code}+'", f'abc"+String({code})+"', f"1{code}",
+                      "abc.print(phpinfo())", "abc)'}phpinfo()'#", "abc.print(RUBY_DESCRIPTION)", "abc;$PSVersionTable",
+                      "abc__import__('os').popen('id')", ";cat /etc/passwd|type C:\\Windows\\win.ini&&dir ../../||$(cat /etc/passwd)",
+                      "abc;id", "abc$(whoami)", "abc`id`", "abc|uname -a", "abc;sleep 5", "abc;echo x>/tmp/a", "abc;echo ABCDEF>12",
+                      "abc;echo `id`", "abc$@s$@e$@t", "abc;/bin/id", "abc\nid\n", "abc;ABCDEF id", "abc{id,}", "abc;echo ABCDEF;ls",
+                      "abc&set /a X=1", "abc&set X", "OMQ;id", "OMQ;echo ABCDEF", "abc%3Bid", "abc%0aid", "abc\\", "omq"):
+            self.assertEqual(self.marker(f"/ping?host={quote(value, safe='')}&n=5"), NOT_A_MARKER, value)
+
+    def test_nothing_but_the_captured_request_passes(self):
+        for target in ("/ping?host=abc;id=1", "/ping?;id", "/ping;id?host=abc", "/$(id)?host=abc", "/ping/?host=abc", "/other?host=abc",
+                       "/ping?host=abc&n=5&BKLN=1", "/ping?host=abc&n=5&BKLN=%3Bid", "/ping?host=1%253Bid", "/ping?host=1%250aid",
+                       "/ping?host%3Bid=abc", "/ping?host=xyz1"):
+            self.assertEqual(self.marker(target), NOT_A_MARKER, target)
+        # A captured value that is itself encoded twice gets no marker behind it.
+        self.assertEqual(self.marker("/ping?host=a%253Bb", "/ping?host=a%253Bb"), "")
+        self.assertEqual(self.marker("/ping?host=a%253Bb;echo%20ABCDEF", "/ping?host=a%253Bb"), NOT_A_MARKER)
+        good = "/ping?host=abc&n=5"
+        for more in ({"method": "POST"}, {"body": "a=1"}, {"headers": [("Cookie", "a=1")]}, {"headers": [("Referer", "x")]},
+                     {"headers": [("User-Agent", "x;id")]}, {"headers": [("X-Forwarded-For", "1")]}, {"headers": [("Accept", ";id")]}):
+            self.assertEqual(self.marker(good, **more), NOT_A_MARKER, more)
+        self.assertEqual(self.marker(good, headers=[("Accept", "*/*"), ("Connection", "close"), ("Host", "x")]), "")
 
     def test_each_captured_address_and_its_lead(self):
         seen = []
 
         def tool(args, port):
             at = args[args.index("-u") + 1]
-            seen.append((urlsplit(at).path, ask(port, at + "%3Bid"), ask(port, at)))
+            agent = dict([self.AGENT, ("Accept-Encoding", "gzip,deflate,br")])
+            seen.append((urlsplit(at).path, ask(port, at + "%3Bid", headers=agent), ask(port, at, headers=agent)))
             return self.SUMMARY if "ping" in at else "nothing found"
         with Shop() as shop:
             captured = [HttpExchange(url=shop.base + p, method=m) for p, m in (
@@ -460,18 +486,85 @@ class TheContainer(unittest.TestCase):
             self.assertIn("http://127.0.0.1:9/?a=;rm -rf ~", args)     # one argument, whatever stands in it
 
 
+class NoCommandsInAScan(unittest.TestCase):
+    """payload_rules: at the build and again at the proxy."""
+    RUNS = ("/chaosblade?cmd=$(id)", "/ping.php?ipdm=2;id;", "/x?pid=0;echo START;cat /etc/passwd;echo END;", "/a?templatefile=$(id)",
+            "/a?cmd=writeuploaddir&uploaddir=';id;'", "/a?Command=sysCommand&Cmd=ifconfig", "/a?x='yes'}echo md5(1)",
+            "/a?id=%25%7b%28%23_memberAccess%29%7d", "/a?s=x&method=runSchedule", "/a?id=1+AND+SLEEP(6)", "/a?id=1;select pg_sleep(6)--",
+            "/a?x=1%253Bid", "/a?x=1%250aid", "/a?x=%60id%60", "/a?x=|id", "/a;id", "/$(id)", "/a?;id", "/a?x=${7*7}", "/a?x={{7*7}}",
+            "/a?x=<?php echo 1", "/a?x=__import__('os')", "/a?file=x&c=whoami", "/scripts/..%255c../winnt/system32/cmd.exe?/c+dir",
+            "/level/16/exec//show", "/a?x=" + "c3lzdGVtKCdpZCcpOw==" + "", "/a?x=${jndi:ldap://x}", "/create_user/?username=a", "/bin/deletespace/Sandbox/?x=1", "/view/Main/?viewer=share&send=1",
+            "/a?q=1'%20into%20outfile%20'/tmp/x")
+    READS = ("/.git/config", "/a?file=../../../../etc/passwd%00", "/a?f=..\\..\\windows\\win.ini", "/a?x=%3Cscript%3Ealert(document.domain)%3C/script%3E",
+             "/index.php?option=com_x&task=download&id=5", "/list?type=date&sort=id&order=dir", "/a?q=1'+union+select+1,2--", "/redirect?url=//x.test",
+             "/api/v1/hosts?limit=10", "/phpinfo.php", "/server-status", "/bin/cart32.exe", "/bin/logs/access_log")
+
+    def test_the_rule(self):
+        for target in self.RUNS:
+            self.assertTrue(payload_rules.refusal(target), target)
+        for target in self.READS:
+            self.assertEqual(payload_rules.refusal(target), "", target)
+        for header, value in (("Cookie", "a=1;id;"), ("Cookie", "lang=x$(id)"), ("User-Agent", "() { :;}; /bin/id"), ("X-Api", "`id`"),
+                              ("Content-Type", "%{(#a=1)}")):
+            self.assertTrue(payload_rules.refusal("/", [(header, value)]), value)
+        self.assertEqual(payload_rules.refusal("/", [
+            ("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:1.9) Gecko/ Firefox/7.0"), ("Accept", "text/html;q=0.9,*/*;q=0.8"),
+            ("Cookie", "id=5; type=1; sid=ab12")]), "")
+
+    def test_the_images_hold_the_same_rule(self):
+        self.assertEqual((ROOT / "tools" / "payload_rules.py").read_text("utf-8"),
+                         (ROOT / "harness" / "outside_tools" / "payload_rules.py").read_text("utf-8"))
+
+    def test_the_proxy_asks_again(self):
+        for name in ("nuclei", "nikto"):
+            with Shop() as shop:
+                def tool(args, port, name=name):
+                    at = args[args.index("-u" if name == "nuclei" else "-host") + 1].rstrip("/")
+                    ask(port, at + "/a?x=1%3Bid")
+                    ask(port, at + "/a", headers={"Cookie": "a=$(id)"})
+                    ask(port, at + "/b?x=1")
+                    return ""
+                report, _ = run_one(tool, shop.base, name=name)
+                self.assertEqual((shop.paths(), report.refused), (["/b?x=1"], {"asks_to_run_something": 2}), name)
+
+    def test_the_rows_of_nikto(self):
+        from tools import nikto_tests
+        row = '"1","","{}","{}","{}","200","","","","","text","{}","{}"'.format
+        self.assertEqual(nikto_tests.refusal(row("1", "/backup/", "GET", "", "")), "")
+        for bad in (row("8", "/a?cmd=cat%20/etc/passwd", "GET", "", ""), row("1", "/a", "POST", "", ""), row("1", "/a", "GET", "x=1", ""),
+                    row("1", "http://192.0.2.1/", "GET", "", ""), row("1", "/a?f=@RFIURL", "GET", "", ""), "1,2",
+                    row("1", "/a", "GET", "", "Cookie: a=$(id)"), row("8", "@CGIDIRSa?p=/usr/bin/id|", "GET", "", "")):
+            self.assertTrue(nikto_tests.refusal(bad), bad)
+
+
 class TemplatePicker(unittest.TestCase):
     GOOD = "id: a\ninfo: {name: n, tags: 'config,exposure'}\nhttp:\n- method: GET\n  path: ['{{BaseURL}}/.git/config']\n"
 
     def setUp(self):
-        spec = importlib.util.spec_from_file_location("nuclei_templates", ROOT / "tools" / "nuclei_templates.py")
-        self.picker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.picker)
+        from tools import nuclei_templates
+        self.picker = nuclei_templates
+
+    def test_no_command_wherever_it_stands(self):
+        raw = "id: a\ninfo: {name: n}\nhttp:\n- raw:\n  - |\n    GET /x HTTP/1.1\n    Host: {{Hostname}}\n"
+        good = self.GOOD.replace("/.git/config", "/a?q={{url_encode(\"<script>alert(1)</script>\")}}&n={{randstr}}")
+        self.assertEqual(self.picker.refusal(good), "")
+        bad = [self.GOOD.replace("exposure", tag) for tag in ("rce", "cmdi", "injection", "ssti", "time-based-sqli")]
+        bad += [self.GOOD.replace("/.git/config", x) for x in (
+            "/a?x=$(id)", "/a?x={{url_encode(\";id;\")}}", "/a?x={{base64(\"system(1)\")}}", "/a?x={{7*7}}", "/a?x={{cmd}}", "/a?u=http://interact.sh")]
+        bad += [self.GOOD + "  headers: {Cookie: 'a=$(id)'}\n", raw + "    Cookie: a=`id`\n", self.GOOD + "variables: {v: 'cat /etc/passwd'}\n",
+                self.GOOD + "  matchers:\n  - {type: dsl, dsl: ['duration>=6']}\n"]
+        for text in bad:
+            text = text.replace("{{cmd}}", "{{cmd}}") + ("variables: {cmd: id}\n" if "{{cmd}}" in text else "")
+            with self.subTest(text[-70:]):
+                self.assertNotIn(self.picker.refusal(text), ("", "unreadable"))
+        redirect = self.GOOD.replace("exposure", "redirect").replace("/.git/config", "/a?u=http://interact.sh")
+        self.assertEqual(self.picker.refusal(redirect), "")
 
     def test_only_plain_reads_of_the_target_pass(self):
         raw = "id: a\ninfo: {name: n}\nhttp:\n- raw:\n  - |\n    GET /x HTTP/1.1\n    Host: {{Hostname}}\n"
         self.assertEqual([self.picker.refusal(self.GOOD), self.picker.refusal(raw)], ["", ""])
         bad = [self.GOOD.replace("GET", "POST"), self.GOOD.replace("{{BaseURL}}", "http://other.test"),
+               self.GOOD.replace("{{BaseURL}}", "{{BaseURL}}:4040"), self.GOOD.replace("{{BaseURL}}", "{{BaseURL}}@x.test"),
                self.GOOD.replace("exposure", "intrusive"), self.GOOD.replace("exposure", "default-login"),
                self.GOOD + "flow: http(1)\n", self.GOOD + "code:\n- engine: [sh]\n", self.GOOD + "javascript: []\n",
                self.GOOD + "headless: []\n", self.GOOD + "file: []\n", self.GOOD + "tcp: []\n",
@@ -530,7 +623,9 @@ class InsideAnEngagement(unittest.TestCase):
         found = {urlsplit(f["url"]).path: f for f in result["findings"] if f.get("tool") == "nuclei"}
         self.assertEqual(set(found), {"/go", "/safe-go", "/a"}, result["errors"])
         self.assertTrue(found["/go"]["confirmed"] and found["/go"]["proof_id"])
-        self.assertEqual(found["/go"]["severity"], "high")
+        # The harness's own severity for the class; the tool had said "high".
+        self.assertEqual((found["/go"]["severity"], found["/go"]["tool_severity"]), ("medium", "high"))
+        self.assertEqual(stage.confirmed_severity({**found["/go"], "tool_severity": "critical"}), "medium")
         for path in ("/safe-go", "/a"):
             self.assertFalse(found[path]["confirmed"])
             self.assertEqual(found[path]["severity"], "info")

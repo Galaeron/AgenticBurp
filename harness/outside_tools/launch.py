@@ -25,9 +25,10 @@ def capability_of(entry: ToolEntry) -> str:
     return f"outside_tool_{entry.name}"
 
 
-def judge(run, entry: ToolEntry, *, allow_actions: bool) -> Callable[..., str]:
+def judge(run, entry: ToolEntry, *, allow_actions: bool, given: list[str] | None = None) -> Callable[..., str]:
     """judge(method, url, headers, body): why the tool may not send this, or "". What a
-    request asks for is read as a server could read it: overriding headers and fields too."""
+    request asks for is read as a server could read it: overriding headers and fields too.
+    `given` holds the address of the launch that runs now."""
     writes = [0]
     policy = run.target_policy
 
@@ -44,11 +45,14 @@ def judge(run, entry: ToolEntry, *, allow_actions: bool) -> Callable[..., str]:
         for asked in (target, *request_meaning.rewrite_targets(headers)):
             if destructive_urls.withheld(asked, allow_actions=allow_actions, guessed=True) is not None:
                 return "state_changing"
+        if entry.request_rule is not None and (why := entry.request_rule(contract.ToolRequest(
+                method, url, tuple(sent), body or "", given[0] if given else url))):
+            return why
         if request_meaning.writes(request_meaning.asked_methods(method, url, headers, body)):
             if writes[0] >= entry.max_writes:
                 return "write_not_declared"
             writes[0] += 1
-        return entry.request_rule(url) if entry.request_rule is not None else ""
+        return ""
     return why_not
 
 
@@ -124,16 +128,18 @@ async def run_tool(entry: ToolEntry, run, base_url: str, *, image: str = "", max
         report.reason = reason
         return report
     way: ToolProxy | ToolTunnel
+    given = [""]
     if tunnel:
         way = ToolTunnel(run, origin + "/", capability=capability_of(entry), max_connections=max_requests)
     else:
         way = ToolProxy(run, origin, capability=capability_of(entry), max_forwarded=max_requests, cap_stops=True,
                         case_ref=capability_of(entry) if entry.max_writes else "",
-                        judge=judge(run, entry, allow_actions=allow_actions))
+                        judge=judge(run, entry, allow_actions=allow_actions, given=given))
     seconds = max(30, max_seconds // len(targets))
     async with way:
         with traffic_marker.bound(traffic_marker.of(run)):
             for target in targets:
+                given[0] = target
                 shown = target if tunnel else tool_runner.localhost_url(
                     way.url_for(target))    # type: ignore[union-attr]
                 if not await _one_target(entry, pinned, way, shown, run, report, origin=origin, seconds=seconds,

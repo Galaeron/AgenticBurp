@@ -140,6 +140,9 @@ def merge(reports: list[ToolReport]) -> list[tuple[ToolReport, Lead]]:
     return out
 
 
-def confirmed_severity(lead: Lead) -> str:
-    """The severity of a lead a check confirmed: the tool's word, never under medium."""
-    return lead.severity if contract.SEVERITIES.index(lead.severity) > 1 else "medium"
+def confirmed_severity(finding: dict) -> str:
+    """The severity of a lead a check confirmed: the harness's own for its class and proof. The
+    tool's word stays beside it (`tool_severity`)."""
+    from harness.cvss_profiles import derive
+    band = (derive(finding, confirmed=True).band or "").lower()
+    return band if band in contract.SEVERITIES else "medium"

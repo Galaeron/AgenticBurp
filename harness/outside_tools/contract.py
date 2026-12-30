@@ -56,6 +56,16 @@ class Lead:
 
 
 @dataclass(frozen=True)
+class ToolRequest:
+    """A request a tool wants to send, and `given`: the target's address it was started with."""
+    method: str
+    url: str
+    headers: tuple[tuple[str, str], ...]
+    body: str
+    given: str
+
+
+@dataclass(frozen=True)
 class ToolEntry:
     """One tool. `arguments(url, seconds)` is its command line; `max_writes` is how many
     writes it may send (0: it reads); `per_input` tools are given each captured address
@@ -69,9 +79,8 @@ class ToolEntry:
     max_writes: int = 0
     per_input: bool = False
     max_output: int = 8 * 1024 * 1024
-    # request_rule(url): why this tool may not send this address, or "": what it is held to
-    # beyond the rules for every tool.
-    request_rule: Callable[[str], str] | None = None
+    # What this tool is held to beyond the rules for every tool: why it may not send this, or "".
+    request_rule: Callable[[ToolRequest], str] | None = None
 
 
 @dataclass

@@ -5,7 +5,9 @@ The captured answers are searched for keys whose shape names their issuer. Only 
 engagement terms name (`engagement_terms.key_issuers`) is asked: one read a key, at the fixed
 address below, that says whose key it is and changes nothing, and once an issuer the same read
 with a made-up key of that shape. A key is live only when its answer has the form of a holder's
-and the made-up key was refused; an issuer that answers everybody alike proves nothing.
+and the made-up key was refused; an issuer that answers everybody alike proves nothing. A key
+of a client's own GitLab or GitHub server is not shown to the public one: when the scope or a
+capture names such a server, the key is not used.
 
 Kept: the issuer, the kind of key, live or not, and the names of its rights. Never the key, a
 part of it, or what the issuer said about the account. A live secret key of Stripe is money:
@@ -65,7 +67,11 @@ KINDS = (
     _kind("stripe", "restricted test key", "rk_test_", "[A-Za-z0-9]{16,120}", 24),
     _kind("stripe", "live secret key", "sk_live_", "[A-Za-z0-9]{16,120}", 24, usable=False),
     _kind("aws", "access key", "AKIA", "[A-Z2-7]{16}", 16))
-_AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])")
+# Not 40 hexadecimal digits: that is a commit or a hash.
+_AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+=])(?![0-9a-fA-F]{40}(?![A-Za-z0-9/+=]))[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])")
+_NEAR = 300
+_SERVER = re.compile(r"(?:https?:)?//([a-z0-9.-]*(gitlab|github)[a-z0-9.-]*)", re.I)
+_PUBLIC = re.compile(r"(?:.+\.)?(?:gitlab\.(?:com|io|net)|github\.(?:com|io|dev|blog)|github(?:usercontent|assets|copilot)\.com)\Z")
 
 
 @dataclass(frozen=True)
@@ -74,6 +80,28 @@ class Found:
     key: str = field(repr=False)
     secret: str = field(repr=False)          # AWS: the secret that stands near it, else ""
     exchange: HttpExchange = field(repr=False)
+
+
+def _secret_near(text: str, start: int, end: int) -> str:
+    """The first secret behind an access key, else the last one in front of it."""
+    if behind := _AWS_SECRET.search(text, end, end + _NEAR):
+        return behind.group()
+    return next((m.group() for m in reversed(list(_AWS_SECRET.finditer(text, max(0, start - _NEAR), start)))), "")
+
+
+def own_servers(exchanges: Iterable[HttpExchange], scope_entries: Iterable[str]) -> dict[str, str]:
+    """{issuer: host} of GitLab and GitHub servers that are not the public ones, in the scope,
+    the captured addresses and the captured answers."""
+    texts = [f"//{str(entry).removeprefix('*.')}" for entry in scope_entries]
+    for item in exchanges:
+        texts += [item.url, item.response_body or ""]
+    found: dict[str, str] = {}
+    for text in texts:
+        for host, issuer in _SERVER.findall(text.replace("\\/", "/")):
+            host = host.lower().strip(".")
+            if not _PUBLIC.match(host):
+                found.setdefault(issuer.lower(), host)
+    return found
 
 
 def find_keys(exchanges: Iterable[HttpExchange], limit: int) -> list[Found]:
@@ -87,8 +115,8 @@ def find_keys(exchanges: Iterable[HttpExchange], limit: int) -> list[Found]:
             for hit in kind.pattern.finditer(text):
                 if hit.group() in found:
                     continue
-                near = _AWS_SECRET.search(text, hit.end(), hit.end() + 300) if kind.issuer == "aws" else None
-                found[hit.group()] = Found(kind, hit.group(), near.group() if near else "", item)
+                near = _secret_near(text, hit.start(), hit.end()) if kind.issuer == "aws" else ""
+                found[hit.group()] = Found(kind, hit.group(), near, item)
                 if len(found) >= limit:
                     return list(found.values())
     return list(found.values())
@@ -116,6 +144,7 @@ def _scopes(text: str) -> tuple[str, ...]:
 class Verdict:
     state: str                    # live | refused | unclear
     scopes: tuple[str, ...] = ()
+    reason: str = ""
 
 
 def _github(a: Answer) -> Verdict:
@@ -155,8 +184,9 @@ def _stripe(a: Answer) -> Verdict:
 def _aws(a: Answer) -> Verdict:
     if a.status == 200 and "<GetCallerIdentityResult>" in a.text and "<Arn>arn:aws" in a.text:
         return Verdict("live")
-    return Verdict("refused" if a.status == 403 and re.search(
-        r"<Code>(?:InvalidClientTokenId|SignatureDoesNotMatch)</Code>", a.text) else "unclear")
+    if a.status == 403 and "<Code>SignatureDoesNotMatch</Code>" in a.text:      # it knows the access key
+        return Verdict("unclear", reason="the access key exists; the text near it is not its secret")
+    return Verdict("refused" if a.status == 403 and "<Code>InvalidClientTokenId</Code>" in a.text else "unclear")
 
 
 def _aws_headers(key: str, secret: str) -> dict[str, str]:
@@ -214,6 +244,7 @@ async def _ask(issuer: str, key: str, secret: str) -> Verdict:
 async def check_keys(ctx: Any, exchanges: list[HttpExchange], issuers: Iterable[str], *, lookups: bool, max_keys: int,
                      pause_seconds: float, case_for: Callable[[HttpExchange], str]) -> list[KeyReport]:
     named, controls, reports = frozenset(issuers), {}, []
+    own = own_servers(exchanges, ctx.scope.allowed_hosts)
     for found in find_keys(exchanges, max_keys):
         kind = found.kind
         parts = urlsplit(found.exchange.url)
@@ -227,6 +258,8 @@ async def check_keys(ctx: Any, exchanges: list[HttpExchange], issuers: Iterable[
             report.reason = "its issuer is not named in engagement_terms.key_issuers"
         elif not lookups:
             report.reason = "privacy.external_lookups is off"
+        elif kind.issuer in own:
+            report.reason = f"it may belong to the client's own server ({own[kind.issuer]})"
         elif kind.issuer == "aws" and not found.secret:
             report.reason = "no secret stands near the access key"
         elif ctx.cancel.cancelled or (terms is not None and terms.window_denial()):
@@ -239,16 +272,20 @@ async def check_keys(ctx: Any, exchanges: list[HttpExchange], issuers: Iterable[
                 fake = secrets.token_urlsafe(30)[:40].replace("-", "a").replace("_", "b")
                 controls[kind.issuer] = await _ask(kind.issuer, made_up(kind), fake)
                 await asyncio.sleep(pause_seconds)
+            control = controls[kind.issuer]
+            if control.state != "refused":      # not kept: the next key asks it again
+                del controls[kind.issuer]
+                report.state = "unclear"
+                report.reason = "the control was not clear: the issuer did not plainly refuse a made-up key"
+                continue
             verdict = await _ask(kind.issuer, found.key, found.secret)
             await asyncio.sleep(pause_seconds)
         except LookupFailed as exc:
             report.state, report.reason = "unclear", str(exc)
             continue
-        control = controls[kind.issuer]
-        report.state, report.scopes = verdict.state, verdict.scopes
-        if verdict.state == "live" and control.state != "refused":
-            report.state, report.scopes = "unclear", ()
-            report.reason = "the issuer did not refuse a made-up key either"
+        report.state, report.scopes, report.reason = verdict.state, verdict.scopes, verdict.reason
+        if verdict.state == "refused" and kind.issuer in ("github", "gitlab"):
+            report.reason = f"{kind.issuer}.com does not know it; it may belong to another server"
 
         def keep(what: str, state: str, case: str = case, issuer: str = kind.issuer) -> str:
             return record_tool_exchange(ctx, case, tool=LEG, url=ADDRESSES[issuer].partition("?")[0],

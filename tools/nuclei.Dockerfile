@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 python3
     && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:20c505f99c1794f5125ef7fdd003633cbc965f8a597db52244bfc1d648d3edfa \
     https://proxy.golang.org/github.com/projectdiscovery/nuclei-templates/@v/v10.5.0+incompatible.zip /templates.zip
-COPY nuclei_templates.py /nuclei_templates.py
+COPY payload_rules.py nuclei_templates.py /
 RUN unzip -q /templates.zip -d /source \
     && python3 /nuclei_templates.py /source/github.com/projectdiscovery/* /templates
 

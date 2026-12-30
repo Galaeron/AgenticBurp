@@ -4,8 +4,8 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote_plus, urlsplit
 
-from harness.outside_tools import readers
-from harness.outside_tools.contract import TLS, ToolEntry
+from harness.outside_tools import payload_rules, readers
+from harness.outside_tools.contract import TLS, ToolEntry, ToolRequest
 
 # The tool's own clock runs out before the container's, so that it still writes its report.
 _REPORT_SECONDS = 20
@@ -65,26 +65,68 @@ def _commix(url: str, seconds: int) -> list[str]:
             "--output-dir=/tmp/commix", "--timeout", _ANSWER_SECONDS]
 
 
-# One piece of what a marker payload is made of: a random word, a sum, `echo` of them, `:`.
-_COMMIX_PIECE = re.compile(r"\s*(?:echo(?:\s+[A-Z0-9$]*)?|[A-Z]{6}\$?|[\d\s+*-]*|\$|:)\s*\Z")
-_DISGUISED = re.compile(r"[$\\'\"]|/etc/")
-_SHELL_MARKS = re.compile(r"[;&|`\n\r()<>{}]+")
+def reads_only(asked: ToolRequest) -> str:
+    """Nuclei and Nikto: what their images hold was picked by the same rule; it is asked again
+    for what is really sent."""
+    parts = urlsplit(asked.url)
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    return "asks_to_run_something" if payload_rules.refusal(target, asked.headers, asked.body) else ""
 
 
-def only_markers(url: str) -> str:
-    """Commix also tries to read /etc/passwd (to see whether a filter stands before the
-    target) and to ask a shell it found for its system. Nothing passes but the `echo` of a
-    marker: every other command is refused here."""
-    for part in urlsplit(url).query.split("&"):
-        first, *pieces = _SHELL_MARKS.split(unquote_plus(part.partition("=")[2]))
-        if _DISGUISED.search(first) or not all(_COMMIX_PIECE.match(piece) for piece in pieces):
-            return "command_not_a_marker"
+# One piece of what a marker payload is made of: a random word, a sum, `echo` of them, `:`, and
+# for Windows `set /a` of a sum without a name, which prints it and sets nothing.
+_COMMIX_PIECE = re.compile(r"\s*(?:echo(?:\s+[A-Z0-9$]*)?|set /a|[A-Z]{6}\$?|[\d\s+*-]*|\$|:)\s*\Z")
+_SHELL_MARKS = re.compile(r"[;&|`\n\r()]+")
+_ENCODED = re.compile(r"%[0-9a-fA-F]{2}")
+_COMMIX_HEADERS = {"accept": "*/*", "accept-encoding": "gzip,deflate,br", "content-type": "application/x-www-form-urlencoded"}
+_COMMIX_AGENT = re.compile(r"commix/v4\.2[\w.]* \(https://commixproject\.com\)\Z")
+NOT_A_MARKER = "command_not_a_marker"
+
+
+def _headers_of_commix(headers: tuple[tuple[str, str], ...]) -> bool:
+    for name, value in headers:
+        low = name.lower()
+        if low in ("connection", "proxy-connection", "host"):
+            continue
+        if low == "user-agent" and _COMMIX_AGENT.match(value) or _COMMIX_HEADERS.get(low) == value:
+            continue
+        return False
+    return True
+
+
+def only_markers(asked: ToolRequest) -> str:
+    """Commix also tries to read /etc/passwd (to see whether a filter stands before the target),
+    to ask a shell it found for its system, and to run code of several languages. Nothing passes
+    but the captured address with the `echo` of a marker behind one of its captured values, and
+    the random letters of its reflection test. Any other path, name, header, method or body, and
+    a value that is still encoded once decoded, is refused."""
+    sent, known = urlsplit(asked.url), urlsplit(asked.given)
+    if asked.method != "GET" or asked.body or sent.path != known.path or not _headers_of_commix(asked.headers):
+        return NOT_A_MARKER
+    captured: dict[str, set[str]] = {}
+    for part in known.query.split("&"):
+        name, _, value = part.partition("=")
+        captured.setdefault(name, set()).add(unquote_plus(value))
+    for part in sent.query.split("&"):
+        name, _, raw = part.partition("=")
+        value = unquote_plus(raw)
+        if value in captured.get(name, ()):
+            continue
+        if name not in captured or _ENCODED.search(value) or re.search(r"[<>{}]", value):
+            return NOT_A_MARKER
+        mine = next((v for v in sorted(captured[name], key=len, reverse=True) if v and value.startswith(v)), "")
+        first, *pieces = _SHELL_MARKS.split(value[len(mine):])
+        if not (re.fullmatch(r"(?:[A-Z]{3,6})?", first) and (not first or not (mine or pieces))) \
+                or not all(_COMMIX_PIECE.match(piece) for piece in pieces):
+            return NOT_A_MARKER
     return ""
 
 
 ENTRIES: dict[str, ToolEntry] = {entry.name: entry for entry in (
-    ToolEntry("nuclei", "harness/nuclei:3.11.1", "vulnerability_scan", _nuclei, readers.nuclei),
-    ToolEntry("nikto", "harness/nikto:2.5.0", "vulnerability_scan", _nikto, readers.nikto),
+    ToolEntry("nuclei", "harness/nuclei:3.11.1", "vulnerability_scan", _nuclei, readers.nuclei,
+              request_rule=reads_only),
+    ToolEntry("nikto", "harness/nikto:2.5.0", "vulnerability_scan", _nikto, readers.nikto,
+              request_rule=reads_only),
     ToolEntry("wapiti", "harness/wapiti:3.3.8", "vulnerability_scan", _wapiti, readers.wapiti),
     ToolEntry("testssl", "harness/testssl:3.2.4", "tls_scan", _testssl, readers.testssl, route=TLS),
     ToolEntry("dalfox", "harness/dalfox:2.13.2", "xss_scan", _dalfox, readers.dalfox, per_input=True),

@@ -222,9 +222,9 @@ class Issuers:
         self.server.server_close()
 
 
-def check(body, issuers=keys.ISSUERS, lookups=True, max_keys=10):
+def check(body, issuers=keys.ISSUERS, lookups=True, max_keys=10, scope=()):
     async def go():
-        async with RunContext.create(run_id="lk", allowed_hosts=["shop.test"], gate_config={"active_enabled": True}) as ctx:
+        async with RunContext.create(run_id="lk", allowed_hosts=["shop.test", *scope], gate_config={"active_enabled": True}) as ctx:
             found = await keys.check_keys(ctx, [HttpExchange(url="https://shop.test/app.js?t=1", method="GET", response_body=body)],
                                           issuers, lookups=lookups, max_keys=max_keys, pause_seconds=0, case_for=lambda x: "case-1")
             stored = json.dumps([str(a) for a in getattr(ctx, "artifacts", [])])
@@ -249,11 +249,58 @@ class LeakedKeys(unittest.TestCase):
 
     def test_a_revoked_key_and_an_issuer_that_knows_everybody(self):
         with Issuers():
-            self.assertEqual({k.state for k in check(self.BODY)[0]}, {"refused"})
+            found, _ = check(self.BODY)
+            self.assertEqual({k.state for k in found}, {"refused"})
+            self.assertIn("gitlab.com does not know it; it may belong to another server", [k.reason for k in found])
         with Issuers(everybody=True):
             found, _ = check(self.BODY)
             self.assertEqual({k.state for k in found}, {"unclear"})
             self.assertEqual([r for _, r, _ in keys.finding_records(found)], [None] * 5)
+
+    def test_an_access_key_whose_secret_was_misread(self):
+        wrong = (403, {}, "<Code>SignatureDoesNotMatch</Code>")
+        with mock.patch.dict(LIVE, {"aws": wrong}), Issuers([KEYS["aws"]]):
+            (found,), _ = check(f'{KEYS["aws"]} {AWS_SECRET}')
+        self.assertEqual(found.state, "unclear")
+        self.assertIn("the access key exists", found.reason)
+
+    def test_the_secret_of_an_access_key(self):
+        commit, key = "0123456789abcdef" * 2 + "01234567", KEYS["aws"]
+
+        def secret(text):
+            (found,) = keys.find_keys([HttpExchange(url="http://a.test/", method="GET", response_body=text)], 5)
+            return found.secret
+        self.assertEqual(secret(f"{key} {commit}"), "")
+        self.assertEqual(secret(f"{key} {commit} {AWS_SECRET}"), AWS_SECRET)
+        self.assertEqual(secret(f"{AWS_SECRET[::-1]} x {AWS_SECRET} : {key} {commit}"), AWS_SECRET)
+        self.assertEqual(secret(AWS_SECRET + " " * 301 + key), "")
+
+    def test_a_key_of_the_clients_own_server(self):
+        for text, scope in ((" https://gitlab.shop.test/x", ()), (r" https:\/\/gitlab.shop.test\/x", ()), ("", ("gitlab.shop.test",)),
+                            ("", ("*.gitlab-ce.shop.test",))):
+            with self.subTest(text or scope), Issuers(KEYS.values()) as issuers:
+                (found,), _ = check(KEYS["gitlab"] + text, scope=scope)
+                self.assertEqual((issuers.asked, found.state), ([], "not_asked"))
+                self.assertIn("the client's own server", found.reason)
+        with Issuers(KEYS.values()):
+            (found,), _ = check(KEYS["gitlab"] + " https://gitlab.com/a https://docs.gitlab.com/b https://github.shop.test/")
+            self.assertEqual(found.state, "live")
+
+    def test_an_unclear_control_is_asked_again(self):
+        other = KEYS["gitlab"][:-1] + "Q"
+        with Issuers(KEYS.values()) as issuers, mock.patch.dict(DEAD, {"gitlab": (503, {}, "busy")}):
+            real, seen = keys._ask, []
+
+            async def ask(issuer, key, secret):
+                seen.append(key)
+                if len(seen) == 2:
+                    DEAD["gitlab"] = (401, {}, "{}")
+                return await real(issuer, key, secret)
+            with mock.patch.object(keys, "_ask", ask):
+                found, _ = check(f'{other} {KEYS["gitlab"]}')
+        self.assertEqual([k.state for k in found], ["unclear", "live"])
+        self.assertIn("control was not clear", found[0].reason)
+        self.assertEqual((len(issuers.asked), other in seen), (3, False))
 
     def test_who_is_not_asked(self):
         with Issuers(KEYS.values()) as issuers:

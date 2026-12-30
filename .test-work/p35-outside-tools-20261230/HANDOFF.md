@@ -3,7 +3,7 @@
 All four parts are built and off as shipped. The result of the full suite is in the report to the verifier, not here.
 
 ## Commits
-P35 `2b44464`, P36 `2c6df41`, P37 `c11e88b`, P34 the commit after it.
+P35 `2b44464`, P36 `2c6df41`, P37 `c11e88b`, P34 `0c9f157`; repairs after the check of each part: the last code commit.
 
 ## What was built
 - **P35** `harness/outside_tools/` (contract, readers, entries, launch, stage), `harness/tool_tunnel.py`, outside-tool mode in
@@ -26,7 +26,20 @@ P35 `2b44464`, P36 `2c6df41`, P37 `c11e88b`, P34 the commit after it.
 ## Checked against the real programs
 Nuclei 3.11.1, Nikto 2.5.0, Wapiti 3.3.8, testssl 3.2.4, Dalfox 2.13.2 and Commix 4.2 ran in the scratch folder with the
 entries' own arguments through the real egress proxy (tool mode) and `ToolProxy` or `ToolTunnel`, against a server on
-127.0.0.1. Nuclei ran with the folder `exposures/configs` of the picked templates, not with all 6258.
+127.0.0.1. Nuclei ran with every picked template (3321 requests, 73 seconds without a pace).
+
+## What the scanners may ask
+`outside_tools/payload_rules.py` refuses shell commands, code, expression languages, delays and writes in the path, every
+parameter, cookie and header, as written and decoded once and twice. It picks what the images hold and is asked again by the
+proxy for each request of Nuclei and Nikto. `tools/payload_rules.py` is a copy; a test keeps the two equal.
+
+nuclei-templates 10.5.0: **5886 kept, 5769 left out**. The reasons:
+has flow 1126; has self-contained 931; a raw request that is no plain read of the target 728; tagged osint 406; tagged rce 393; a request with payloads 316; tagged default-login 295; tagged intrusive 267; tagged oast 188; calls a service of others or changes the connection 161; tagged time-based-sqli 142; tagged fileupload 72; a request with body 71; asks for code 67; asks for a shell command 66; tagged file-upload 62; tagged deserialization 55; tagged injection 46; tagged jndi 44; tagged cloud 42; a request with attack 29; tagged fuzz 26; hands the target an address of others 26; a request with unsafe 21; tagged backdoor 20; a request that writes 15; tagged network 13; a request with a login, another host or another method 12; a raw request with a login 12; a request to another host 11; tagged file 11; asks for an action 9; asks for a write 9; asks for an expression 8; tagged ssti 6; tagged time-based 6; tagged ognl 5; a raw request to another host 5; tagged javascript 5; tagged dos 4.
+A hundred of the kept requests, drawn at random from those with a query or a header of their own, were read by eye. Three
+kinds seen there were then taken out as well: an address of others handed to the target, a known default secret, and a GET
+that creates, deletes or sends something. The rest were XSS markers, reads of known files, UNION reads and plain pages.
+
+Nikto's `db_tests`: kept 4309, left out {'asks for a shell command': 267, 'asks for code': 11, 'unreadable': 5, 'names another address': 2361, 'writes': 36, 'asks for an action': 7, 'asks for a write': 1}. The five "unreadable" rows are cut short in the original.
 
 ## Not tested
 - No Docker daemon was there: no image was built, no container started, the write paths in the sandbox profiles are assumed.

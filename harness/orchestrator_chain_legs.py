@@ -281,7 +281,7 @@ class ChainLegsMixin:
                 else:
                     await bound.decide_lead(finding, exchange)
                 if finding["confirmed"]:
-                    finding["severity"] = stage.confirmed_severity(lead)
+                    finding["severity"] = stage.confirmed_severity(finding)
                     report.confirmed += 1
                 found.append(finding)
             legs.outside_tools = {"report": {"tools": [r.to_dict() for r in reports]}, "findings": found}

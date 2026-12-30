@@ -362,17 +362,19 @@ run other people's scanners in containers and give what they report to the harne
 
 | Tool | What it is run for | What it may not do |
 |---|---|---|
-| `nuclei` | About 6300 templates that read, picked by `tools/nuclei_templates.py` | Write, log in, try values, call a service of others |
-| `nikto` | Known files, default files, software | Write, try passwords, ask for remote files |
+| `nuclei` | Some 5800 templates that read, picked by `tools/nuclei_templates.py` | Write, log in, try values, call a service of others, send a command, code or a delay |
+| `nikto` | Known files, default files, software | Write, try passwords, ask for remote files, send a command, code or a delay |
 | `wapiti` | Its modules that read, with GET only | Submit forms, upload, wait, call its own service |
 | `testssl` | The TLS settings of an https target | Contact anybody but the target |
 | `dalfox` | Reflected XSS, on up to 10 captured GET addresses with a parameter | Its own blind callback, a browser |
-| `commix` | Command injection, on the same addresses | Run anything but `echo` of a random marker: each request is read, and its attempts to read a file or ask the system are not sent |
+| `commix` | Command injection, on the same addresses | Run anything but `echo` of a random marker, and on Windows `set /a` of a sum: each request is compared with the captured one, and its attempts to read a file, ask the system or run code are not sent |
 | `openvas` | Reads the XML report of a scan by your own installation (`report_file`) | The harness does not start it |
 | `metasploit` | Reads the output of `check` by your own installation (`report_file`), for the six modules in `harness/outside_tools/operator_reports.py`, whose `check` compares a version | The harness does not start it; a line about another module is not read |
 
+- A scan of this kind is loud: up to 12000 requests of Nuclei and 15000 of Nikto. Most name files and weaknesses the target
+  does not have, so its logs fill with lines that look like an attack, and an alarm may go off. Tell whoever runs it first.
 - A report is a lead. It is a finding of severity `info` with the tool's name (`tool`, `tool_severity`), and only the
-  harness's check of that class can confirm it. A claim about another host is dropped and counted.
+  harness's check of that class can confirm it. Its severity is then the harness's own. A claim about another host is dropped and counted.
 - Each request passes the run: scope, terms, listed logins, marker, budget and pace. `max_requests` and `max_seconds`
   bound a tool; for `testssl` a request is a connection. A tool that asks for another address is stopped and the address named.
 - For Metasploit, write the commands with `python -m harness.outside_tools.operator_reports https://app.example.com/ > checks.rc`
@@ -391,6 +393,8 @@ Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that acc
 `privacy.external_lookups`) looks for keys of GitHub, GitLab, Slack, Stripe and AWS in captured answers. It uses a key only
 when `engagement_terms.key_issuers` names its issuer (`github`, `gitlab`, `slack`, `stripe`, `aws`): one read that says whose
 key it is, and once an issuer the same read with a made-up key. The owner of the key can see that read in the issuer's log.
+A GitLab or GitHub key is not used when the scope or a capture names a server of that kind other than the public one, since it
+may belong to that. "Refused" by the public one does not mean that the key is dead elsewhere.
 Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
 
 **Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and

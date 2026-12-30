@@ -172,6 +172,7 @@ harness.outside_tools
 harness.outside_tools.contract
 harness.outside_tools.entries
 harness.outside_tools.operator_reports
+harness.outside_tools.payload_rules
 harness.outside_tools.readers
 harness.resource_governor
 harness.listed_accounts
