@@ -177,6 +177,9 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
     # ---- egress: public intelligence APIs, NOT the target ----
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="GitHub advisory API; public egress, out of target-executor scope."),
+    TransportSite("outside_lookup.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
+                  owner="recon", note="a leaked key's issuer and the public services about the target's names; "
+                                      "each only when the engagement terms name it; never the target."),
     TransportSite("kev_check.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="CISA KEV feed; public egress."),
     TransportSite("package_registry_checks.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
@@ -388,6 +391,8 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
           "one masked question to the search service the operator named (web_search.url)"),
     _site("github_advisories.py", "GitHubAdvisoryClient._lookup_network", RAW_EGRESS,
           "GitHub advisory API lookup; public egress."),
+    _site("outside_lookup.py", "read", RAW_EGRESS,
+          "one read of a service the engagement terms name (leaked_key, outside_names); public egress."),
     _site("kev_check.py", "KevClient._ensure_loaded", RAW_EGRESS,
           "CISA KEV feed download; public egress."),
     _site("package_registry_checks.py", "PackageRegistryClient._check_npm", RAW_EGRESS,

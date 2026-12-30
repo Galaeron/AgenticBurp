@@ -173,10 +173,10 @@ PROFILES: dict[str, Profile] = {
     # the operator's end state (or counter) read back. One object's state, so I:L by
     # default proof; I:H only as the "if confirmed" default (money or approval flows).
     "workflow_circumvention": _p("L", "H", "N", _NLN, pr="L"),
-    # service_exposure: a service that does what it is asked without a login (reads proven; the
-    # same port takes writes). leaked_key: whoever reads the page holds a working key.
-    "service_exposure": _p("L", "N", "N", _HHH, pr="N"),
-    "leaked_key": _p("L", "N", "N", ("H", "N", "N"), pr="N"),
+    # service_exposure: one read without a login is proven; what the service holds, and that the same
+    # port takes writes, is the "if confirmed" default. leaked_key: the key works; its data was not read.
+    "service_exposure": _p("H", "H", "H", _LNN, pr="N"),
+    "leaked_key": _p("H", "N", "N", _LNN, pr="N"),
     # platform_packs: a debug page, console or description read as a visitor.
     "platform_exposure": _p("L", "N", "N", _LNN, pr="N"),
     # public_backends: a visitor reads one test identity's private row or file (C:L proven);

@@ -78,7 +78,8 @@ def reads_only(asked: ToolRequest) -> str:
 _COMMIX_PIECE = re.compile(r"\s*(?:echo(?:\s+[A-Z0-9$]*)?|set /a|[A-Z]{6}\$?|[\d\s+*-]*|\$|:)\s*\Z")
 _SHELL_MARKS = re.compile(r"[;&|`\n\r()]+")
 _ENCODED = re.compile(r"%[0-9a-fA-F]{2}")
-_COMMIX_HEADERS = {"accept": "*/*", "accept-encoding": "gzip,deflate,br", "content-type": "application/x-www-form-urlencoded"}
+_COMMIX_HEADERS = {"accept": "*/*", "content-type": "application/x-www-form-urlencoded"}
+_CODINGS = re.compile(r"(?:gzip|deflate|br|zstd|identity)(?:, ?(?:gzip|deflate|br|zstd|identity))*\Z")
 _COMMIX_AGENT = re.compile(r"commix/v4\.2[\w.]* \(https://commixproject\.com\)\Z")
 NOT_A_MARKER = "command_not_a_marker"
 
@@ -87,6 +88,8 @@ def _headers_of_commix(headers: tuple[tuple[str, str], ...]) -> bool:
     for name, value in headers:
         low = name.lower()
         if low in ("connection", "proxy-connection", "host"):
+            continue
+        if low == "accept-encoding" and _CODINGS.match(value):     # what its Python can unpack
             continue
         if low == "user-agent" and _COMMIX_AGENT.match(value) or _COMMIX_HEADERS.get(low) == value:
             continue

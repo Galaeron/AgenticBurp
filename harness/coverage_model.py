@@ -44,6 +44,7 @@ from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F4
 from harness.coverage_model_catalog_storage import STORAGE_ROWS  # noqa: F401
 from harness.coverage_model_catalog_desync import DESYNC_ROWS, _is_read  # noqa: F401
 from harness.coverage_model_catalog_crypto import CRYPTO_ROWS  # noqa: F401
+from harness.coverage_model_catalog_host import HOST_ROWS  # noqa: F401
 from harness.coverage_model_catalog_messages import MESSAGE_ROWS, _takes_soap, _takes_text  # noqa: F401
 from harness.coverage_model_catalog_reach import _SSRF, REACH_ROWS  # noqa: F401
 from harness.coverage_model_catalog_uploads import UPLOAD_ROWS  # noqa: F401
@@ -63,7 +64,7 @@ from harness.coverage_model_cells import (  # noqa: F401
 from harness.coverage_model_checks import (  # noqa: F401
     ApplicabilityPredicate, Check, ExternalRef, _CLIENT_VALUE_FIELD, _CLIENT_VALUE_PATH,
     _LOOKUP_IDENTIFIERS, _OAUTH_PARAMS, _accepts_body, _accepts_create, _accepts_input,
-    _accepts_xml, _NOT_A_PAGE, _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create, _is_oauth_flow, _is_reset_flow, _is_table_export, _is_webmail, _platform_only, _public_backend_only, _sends_a_mail,
+    _accepts_xml, _NOT_A_PAGE, _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create, _is_oauth_flow, _is_reset_flow, _is_table_export, _is_webmail, _outside_application_only, _platform_only, _public_backend_only, _sends_a_mail,
     _is_refresh_grant, _is_second_factor_submit,
     _has_auth_endpoint_or_lookup, _has_client_value_field, _has_cookie_or_session,
     _seen_statuses, _has_denied_role, _has_file_path_segment, _has_oauth_params, _has_params, _has_url_param,

@@ -149,6 +149,12 @@ async def run_tool(entry: ToolEntry, run, base_url: str, *, image: str = "", max
     return report
 
 
+def _nothing_sent(refused: dict[str, int], code: int | None) -> str:
+    if not refused:
+        return f"it sent nothing (exit code {code})"
+    return f"it sent nothing: {sum(refused.values())} requests refused ({', '.join(sorted(refused))})"
+
+
 async def _one_target(entry, pinned, way, shown, run, report, *, origin, seconds, tunnel, max_leads) -> bool:
     """One launch; whether the tool may go on with its next address."""
     receipt: dict = {}
@@ -182,5 +188,5 @@ async def _one_target(entry, pinned, way, shown, run, report, *, origin, seconds
         if not ended:
             report.status, report.reason = "unreadable", str(exc)
     if not ended and not way.forwarded:
-        report.status, report.reason = "not_run", f"it sent nothing (exit code {code})"
+        report.status, report.reason = "not_run", _nothing_sent(way.refused, code)
     return not way.stop_requested and not report.out_of_scope

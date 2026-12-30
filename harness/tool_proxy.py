@@ -235,17 +235,8 @@ class ToolProxy:
         if p.path == _OFF_ORIGIN_PATH:
             self._refuse("off_origin_redirect")
             return 403, {}, b"harness tool proxy: redirect target is outside the tool's origin"
-        if self.judge is not None and p.netloc and not self._own_address(p.netloc):
-            if p.scheme.lower() not in ("http", "https") or not _ADDRESS.match(p.netloc):
-                self._refuse("bad_request")     # "//path", or a scanner's malformed target
-                return 400, {}, b"harness tool proxy: not a request target"
-            if len(self.foreign) < 10:
-                self.foreign.append(p.netloc.rpartition("@")[2][:260])
-            self._refuse("out_of_scope")
-            self.stop_reason = self.stop_reason or "out_of_scope"
-            return 403, {}, b"harness tool proxy: not the tool's target"
         url = self.target_origin + (p.path or "/") + (f"?{p.query}" if p.query else "")
-        unsent = self._not_sent(url) or self._judged(method, url, headers, body)
+        unsent = self._held(p, method, url, headers, body)
         if unsent is not None:
             return unsent
         if self.case_ref and self._ceiling_spent(method):
@@ -285,6 +276,23 @@ class ToolProxy:
         """Whether a tool that names `netloc` means this proxy."""
         host, _, port = netloc.lower().rpartition(":")
         return port == str(self.port) and host in ("127.0.0.1", "localhost", "host.docker.internal")
+
+    def _held(self, asked, method: str, url: str, headers: dict, body: str | None) -> "tuple[int, dict, bytes] | None":
+        """The answer to a request that is not sent at all; None when it may go out."""
+        return self._elsewhere(asked) or self._not_sent(url) or self._judged(method, url, headers, body)
+
+    def _elsewhere(self, asked) -> "tuple[int, dict, bytes] | None":
+        """The answer to an outside tool that names another address, or None."""
+        if self.judge is None or not asked.netloc or self._own_address(asked.netloc):
+            return None
+        if asked.scheme.lower() not in ("http", "https") or not _ADDRESS.match(asked.netloc):
+            self._refuse("bad_request")     # "//path", or a scanner's malformed target
+            return 400, {}, b"harness tool proxy: not a request target"
+        if len(self.foreign) < 10:
+            self.foreign.append(asked.netloc.rpartition("@")[2][:260])
+        self._refuse("out_of_scope")
+        self.stop_reason = self.stop_reason or "out_of_scope"
+        return 403, {}, b"harness tool proxy: not the tool's target"
 
     def _judged(self, method: str, url: str, headers: dict, body: str | None) -> "tuple[int, dict, bytes] | None":
         reason = self.judge(method.upper(), url, headers, body) if self.judge is not None else ""

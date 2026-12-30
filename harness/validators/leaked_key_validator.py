@@ -323,7 +323,7 @@ class LeakedKeyValidator(Validator):
     name = LEG
     finding_classes = {FINDING_CLASS}
     active = True
-    effects = frozenset({fx.USES_CREDENTIALS})
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts=None, max_keys: int = 10, pause_seconds: float = 1.0, run_context=None):

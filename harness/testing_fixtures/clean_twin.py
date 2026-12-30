@@ -41,6 +41,10 @@ NO_PAGE: dict[str, str] = {
     "workflow_misuse": _OFF, "optimistic_lock": _OFF,
     "platform_packs": "runs once a run on known addresses of a platform, and " + _OFF
                       + "; its safe look-alikes are in testing_fixtures/platform_pages.py",
+    "service_exposure": "asks ports beside the application, once a run, and " + _OFF
+                        + "; its safe look-alikes are in test_service_exposure.py",
+    "leaked_key": "asks the issuers of keys, once a run, and " + _OFF
+                  + "; its safe look-alikes are in test_service_exposure.py",
     "public_backends": "asks other hosts than the application's, once a run, and " + _OFF
                        + "; its safe look-alikes are in testing_fixtures/public_backends.py",
     "prompt_canary": "never confirms, and " + _OFF,
