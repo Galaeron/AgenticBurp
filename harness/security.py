@@ -720,7 +720,11 @@ class PrivacyLogFilter(logging.Filter):
     """Sanitize formatted diagnostics before handlers can persist them."""
     def filter(self, record):
         from harness import private_sends   # that module knows what its own sends hide
-        record.msg = private_sends.shown_text(sanitize_text(record.getMessage()))
+        try:
+            text = record.getMessage()
+        except Exception:  # boundary: a log line that does not format must not end the caller's work
+            text = f"{record.msg} [arguments withheld: they do not fit the message]"
+        record.msg = private_sends.shown_text(sanitize_text(text))
         record.args = ()
         return True
 

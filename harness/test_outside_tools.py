@@ -20,9 +20,12 @@ from harness.outside_tools import contract, launch, operator_reports, payload_ru
 from harness.outside_tools.entries import ENTRIES, NOT_A_MARKER, only_markers
 from harness.testing_fixtures import outside_tool
 from harness.testing_fixtures.fake_run import make_run
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.outside_tool import ask
 
 ROOT = Path(__file__).resolve().parent.parent
+# An engagement run keeps findings, proofs and cached answers: in a temporary folder.
+setUpModule, tearDownModule = module_temp_store()
 
 
 class Shop:
@@ -465,6 +468,7 @@ class TheContainer(unittest.TestCase):
         self.addCleanup(tool_runner_sandbox._PINNED_TOOL.clear)
         receipt: dict = {}
         with mock.patch.object(tool_runner, "run_process", process), \
+                mock.patch.object(tool_runner_sandbox, "_SETTINGS", tool_runner_sandbox.EgressSettings()), \
                 mock.patch.object(tool_runner_sandbox.subprocess, "run", docker), \
                 mock.patch.object(launch, "way_target", lambda w: "https://shop.test/"):
             asyncio.run(launch._launch(ENTRIES["testssl"], outside_tool.PINNED, way, "https://shop.test/",
