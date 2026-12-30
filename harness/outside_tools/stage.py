@@ -23,7 +23,7 @@ from harness.run_context_destination import DestinationBlocked
 BASIS = "tool_report"
 LEAD_CAPABILITY = "outside_tool_lead"
 MAX_INPUTS = 10
-AUDIT_TOOLS = ("prowler",)
+AUDIT_TOOLS = ("prowler", "trivy")
 
 
 def as_exchanges(captured: Iterable[Any]) -> list[HttpExchange]:

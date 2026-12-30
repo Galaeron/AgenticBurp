@@ -56,6 +56,7 @@ CHANNELS = {
     # The harness's own stage, never the agent's: the tool runs behind the egress proxy, its sends are the run's.
     ("outside_tools/launch.py", "_one_target"): BEHIND,
     ("setting_audits/prowler.py", "run_tool"): BEHIND,
+    ("setting_audits/run.py", "_Audit.trivy"): BEHIND,
     # Takes the socket admitted_socket.open_socket gave it.
     ("tool_tunnel.py", "ToolTunnel._handle"): ADMITTED,
     **{(module, name): NO_TARGET for module, names in {

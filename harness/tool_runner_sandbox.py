@@ -122,11 +122,12 @@ _OUTSIDE_TOOLS = {"nuclei": ("-proxy", False), "nikto": ("-useproxy", False),
                   "dalfox": ("--proxy", False), "commix": ("--proxy", False)}
 PROFILES.update({name: SandboxProfile(name, "1000:1000", (_HOME_TMPFS, _TMP_TMPFS), _ASSUMED, flag, bare)
                  for name, (flag, bare) in _OUTSIDE_TOOLS.items()})
-# The setting audits' tool: its account reaches it on standard input and is kept in memory alone.
-# It reads its proxy from the environment.
-PROFILES["prowler"] = SandboxProfile(
-    "prowler", "1000:1000", (_HOME_TMPFS, "/tmp:rw,nosuid,nodev,noexec,size=256m",
+# The setting audits' tools: their account reaches them on standard input and is kept in memory alone.
+# They read their proxy from the environment.
+PROFILES.update({name: SandboxProfile(
+    name, "1000:1000", (_HOME_TMPFS, "/tmp:rw,nosuid,nodev,noexec,size=256m",
                              "/run/account:rw,nosuid,nodev,noexec,size=1m,uid=1000,gid=1000,mode=0700"), _ASSUMED)
+                 for name in ("prowler", "trivy")})
 # Image IDs an outside tool was pinned to in this process, and the tool each one is.
 _PINNED_TOOL: dict[str, str] = {}
 

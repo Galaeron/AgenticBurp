@@ -487,11 +487,19 @@ class OutsideToolsSettings(BaseModel):
     dalfox: OutsideToolsDalfoxSettings
     commix: OutsideToolsCommixSettings
     prowler: OutsideToolsProwlerSettings
+    trivy: OutsideToolsTrivySettings
     openvas: OutsideToolsOpenvasSettings
     metasploit: OutsideToolsMetasploitSettings
 
 
 class OutsideToolsTestsslSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsTrivySettings(BaseModel):
     enabled: bool
     image: str
     max_requests: int
@@ -1120,6 +1128,11 @@ class ValidatorsSettingAuditAzureSettings(BaseModel):
     allow_writing_account: bool
 
 
+class ValidatorsSettingAuditDockerSettings(BaseModel):
+    enabled: bool
+    allow_writing_account: bool
+
+
 class ValidatorsSettingAuditEntraSettings(BaseModel):
     enabled: bool
     account_file: str
@@ -1134,6 +1147,13 @@ class ValidatorsSettingAuditGcpSettings(BaseModel):
     allow_writing_account: bool
 
 
+class ValidatorsSettingAuditKubernetesSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
 class ValidatorsSettingAuditSettings(BaseModel):
     enabled: bool
     max_requests: int
@@ -1142,6 +1162,8 @@ class ValidatorsSettingAuditSettings(BaseModel):
     azure: ValidatorsSettingAuditAzureSettings
     entra: ValidatorsSettingAuditEntraSettings
     gcp: ValidatorsSettingAuditGcpSettings
+    kubernetes: ValidatorsSettingAuditKubernetesSettings
+    docker: ValidatorsSettingAuditDockerSettings
 
 
 class ValidatorsSettings(BaseModel):

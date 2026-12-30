@@ -4,17 +4,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from harness import tool_runner
 from harness.engagement_terms import EngagementTerms
 from harness.models import HttpExchange
-from harness.setting_audits import aws, azure, gcp, prowler
+from harness.setting_audits import aws, azure, docker_engine, gcp, kubernetes, prowler, trivy
 from harness.setting_audits.calls import Caller
 from harness.setting_audits.contract import (FINDING_CLASS, MAX_READINGS, AccountUnusable, AuditReport, Confirmed, NotRead,
                                              Provider, Stopped, account_text, plain)
-from harness.setting_audits.ways import AwsRelay
+from harness.setting_audits.ways import AwsRelay, KubernetesRelay
 
-KINDS = ("aws", "azure", "gcp", "entra")
+KINDS = ("aws", "azure", "gcp", "entra", "kubernetes", "docker")
 
 
 @dataclass
@@ -27,8 +28,8 @@ class _Audit:
     case: str
     text: str                       # the account; never kept past the audit
 
-    def caller(self, serves, reads) -> Caller:
-        return Caller(self.ctx, self.case, serves, reads, self.section.max_requests, self.section.pause_seconds)
+    def caller(self, serves, reads, **more) -> Caller:
+        return Caller(self.ctx, self.case, serves, reads, self.section.max_requests, self.section.pause_seconds, **more)
 
     def provider(self) -> Provider:
         if self.kind == "aws":
@@ -37,6 +38,15 @@ class _Audit:
             return aws.Aws(self.caller(aws.serves(self.name), aws.reads), keys, self.name, regions).provider()
         if self.kind == "gcp":
             return gcp.Gcp(self.caller(lambda h: h in gcp.HOSTS, gcp.reads), gcp.key_of(self.text), self.name).provider()
+        if self.kind == "docker":
+            return docker_engine.Docker(self.caller(lambda h: h == "docker.invalid", docker_engine.reads, socket_path=self.name),
+                                        self.name).provider()
+        if self.kind == "kubernetes":
+            cluster = kubernetes.cluster_of(self.text)
+            if cluster.server != self.name:
+                raise AccountUnusable(f"the login belongs to {cluster.server}, not to {self.name}; nothing was read")
+            calls = self.caller(lambda h: h == urlsplit(self.name).netloc, kubernetes.reads, verify=cluster.context())
+            return kubernetes.Kubernetes(calls, cluster).provider(urlsplit(self.name).netloc)
         calls = self.caller(lambda h: h in azure.HOSTS, azure.reads)
         account = azure.secret_of(self.text)
         if self.kind == "azure":
@@ -44,6 +54,9 @@ class _Audit:
         return azure.Entra(calls, account, azure.GRAPH, tenant=self.name).provider()
 
     async def tool(self, provider: Provider, report: AuditReport) -> None:
+        if self.kind == "kubernetes":
+            await self.trivy(provider, report)
+            return
         own = self.tools.prowler
         if not (self.tools.enabled and own.enabled and self.kind in prowler.CHECKS):
             return
@@ -60,6 +73,18 @@ class _Audit:
             else (lambda: prowler.gcp_launch(self.text, self.name))
         await prowler.run_tool(self.kind, self.name, report, self.ctx, own, way=way, hosts=hosts, limit=self.tools.max_leads,
                                launch=launch)
+
+
+    async def trivy(self, provider: Provider, report: AuditReport) -> None:
+        own = self.tools.trivy
+        if not (self.tools.enabled and own.enabled):
+            return
+        held: kubernetes.Kubernetes = provider.identity.__self__     # type: ignore[attr-defined]
+        calls = Caller(self.ctx, self.case, held.calls.serves, kubernetes.reads, own.max_requests, 0.0, verify=held.calls.verify)
+        relay = KubernetesRelay(calls, held.cluster)
+        await prowler.run_tool("kubernetes", self.name, report, self.ctx, own, way=relay, hosts=(), limit=self.tools.max_leads,
+                               launch=lambda: trivy.launch(f"http://{tool_runner._HOST_ALIAS}:{relay.port}"), tool=trivy.NAME,
+                               read=trivy.leads)
 
 
 async def audit(provider: Provider, report: AuditReport, *, allow_writing: bool) -> bool:
@@ -80,7 +105,7 @@ async def audit(provider: Provider, report: AuditReport, *, allow_writing: bool)
     if not await provider.control():
         report.reason = "the interface did not refuse a made-up login; nothing is concluded"
         return False
-    refused = calls.keep(shown, "who am I, with a made-up login", "refused")
+    refused = calls.keep(shown, provider.asked_wrong, "refused")
     report.status = "read"
     for rule, read in provider.reads:
         try:
@@ -111,7 +136,7 @@ async def _one(work: _Audit, report: AuditReport, allow_writing: bool) -> None:
     provider = None
     try:
         provider = work.provider()
-        report.host = provider.host
+        report.host, report.asked_wrong = provider.host, provider.asked_wrong
         if await audit(provider, report, allow_writing=allow_writing):
             report.not_read.update(provider.skipped)
             await work.tool(provider, report)
@@ -136,7 +161,7 @@ async def run(ctx: Any, section: Any, tools: Any, case_for: Callable[[str, HttpE
         if not names:
             reports.append(AuditReport(kind, "", reason=f"engagement_terms.audit_targets names no {kind}"))
         try:
-            text = account_text(own.account_file, own.account_env) if names else ""
+            text = account_text(own.account_file, own.account_env) if names and kind != "docker" else ""
         except AccountUnusable as exc:
             reports += [AuditReport(kind, name, reason=str(exc)) for name in names]
             continue

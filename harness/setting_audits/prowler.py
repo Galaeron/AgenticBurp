@@ -118,14 +118,14 @@ def leads(text: str, kind: str, name: str, report: AuditReport, *, limit: int) -
     del report.leads[limit:]
 
 
-def pinned_image(image: str) -> tuple[str | None, str]:
+def pinned_image(image: str, tool: str = NAME) -> tuple[str | None, str]:
     from harness import ffuf_runner
     usable, reason = tool_runner.available()
     if not usable:
         return None, reason
     pinned, reason = ffuf_runner.pin_image(image)
     if pinned is not None:
-        tool_runner_sandbox.remember_image(pinned, NAME)
+        tool_runner_sandbox.remember_image(pinned, tool)
     return pinned, reason
 
 
@@ -146,11 +146,12 @@ async def _launch(image: str, way: Relay | ToolTunnel, launch: Launch, hosts: tu
 
 
 async def run_tool(kind: str, name: str, report: AuditReport, run: Any, section: Any, *, way: Relay | ToolTunnel,
-                   launch: Callable[[], Launch], hosts: tuple[str, ...], limit: int) -> None:
-    """One run of Prowler over the account of `report`; what came of it stands in `report.tool`."""
+                   launch: Callable[[], Launch], hosts: tuple[str, ...], limit: int, tool: str = NAME,
+                   read: Callable[..., None] = leads) -> None:
+    """One run of a tool over the account of `report`; what came of it stands in `report.tool`."""
     said = report.tool
-    said.update(name=NAME, image=section.image, status="not_run", reason="")
-    pinned, said["reason"] = pinned_image(section.image)
+    said.update(name=tool, image=section.image, status="not_run", reason="")
+    pinned, said["reason"] = pinned_image(section.image, tool)
     if pinned is None:
         return
     said["reason"] = ""
@@ -175,7 +176,7 @@ async def run_tool(kind: str, name: str, report: AuditReport, run: Any, section:
         said.update(status="stopped", reason=ended or ("its report is over the size limit" if text.strip() else "it wrote no report"))
         return
     try:
-        leads(text, kind, name, report, limit=limit)
+        read(text, kind, name, report, limit=limit)
         said["status"] = "ran"
     except tools.ReportUnreadable as exc:
         said.update(status="unreadable", reason=str(exc))

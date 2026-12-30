@@ -37,8 +37,8 @@ HOST_ROWS: tuple[Check, ...] = (
                           "Review Webpage Content for Information Leakage"),
           ),
           specific_classes=("leaked_key", "leaked key")),
-    # settings of a cloud account (P41), read with a login of the client's.
-    Check("AV-SETTING-01", "Setting of a cloud account that breaks a rule",
+    # settings of a cloud account, a cluster or a container engine (P41, P42), read with a login of the client's.
+    Check("AV-SETTING-01", "Setting of a cloud account or cluster that breaks a rule",
           Phase.ENDPOINT, "insecure_setting", _outside_application_only, "setting_audit",
           "With an account that can only read, compare who it belongs to with the engagement terms, then read "
           "the provider's settings; confirm when a setting breaks its rule in two reads and the provider "

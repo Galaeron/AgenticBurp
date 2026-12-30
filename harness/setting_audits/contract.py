@@ -88,6 +88,7 @@ class Provider:
     control: Callable[[], Awaitable[bool]]
     reads: list[tuple[Rule, Callable[[], Awaitable[list[Reading]]]]]
     skipped: dict[str, str] = field(default_factory=dict)     # "rule resource": why it was not read
+    asked_wrong: str = "the same question with a made-up login"
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,7 @@ class AuditReport:
     kind: str
     name: str
     host: str = ""
+    asked_wrong: str = ""
     status: str = "not_run"
     reason: str = ""
     warnings: list[str] = field(default_factory=list)
@@ -190,8 +192,8 @@ def finding_records(reports: list[AuditReport]) -> Iterator[tuple[dict, Validati
             r, first, second, refused = item.reading, *item.artifacts
             tool = also.get((r.rule.name, r.resource))
             summary = f"{r.resource}: {r.setting} ({account})"
-            evidence = (f"Rule: {r.rule.sentence} Read twice from the provider itself, both times \"{r.setting}\"; the same "
-                        "question with a made-up login was refused." + (f" {tool.tool} reported it too ({tool.check})." if tool else ""))
+            evidence = (f"Rule: {r.rule.sentence} Read twice from the provider itself, both times \"{r.setting}\"; "
+                        f"{report.asked_wrong} was refused." + (f" {tool.tool} reported it too ({tool.check})." if tool else ""))
             done = finding(r.rule.name, r.resource, r.rule.severity, 0.95, summary, evidence, r.rule.fix)
             yield done, ValidationResult(
                 LEG, "confirmed", FINDING_CLASS, confidence=0.95, severity=r.rule.severity, summary=summary, evidence=evidence,

@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import parse_qsl
 
 from harness import admitted_socket
-from harness.setting_audits import aws
+from harness.setting_audits import aws, kubernetes
 from harness.setting_audits.calls import Caller, turn
 from harness.setting_audits.contract import LEG, NotRead, Stopped
 from harness.tool_tunnel import ToolTunnel
@@ -152,6 +152,23 @@ class AwsRelay(Relay):
         url = f"https://{self.host(service, region)}{target}"
         kept = {n: headers[n] for n in _KEPT_HEADERS if n in headers}
         return await self.pass_on(method, url, aws.signed(method, url, body, kept, self.keys, service=service, region=region), body)
+
+
+class KubernetesRelay(Relay):
+    """The address a tool is given for a cluster. It holds no login; the client's token is added
+    here, and what is no read, or a Secret, is refused."""
+
+    def __init__(self, calls: Caller, cluster: kubernetes.Cluster):
+        super().__init__(calls)
+        self.cluster = cluster
+
+    async def answer(self, method: str, target: str, headers: Mapping[str, str], body: bytes) -> tuple[int, str, bytes]:
+        if not target.startswith("/") or not kubernetes.reads(method, self.cluster.server + target):
+            return self.refuse("not_a_read")
+        # JSON alone: the binary form some clients ask for would not pass as text.
+        return await self.pass_on(method, self.cluster.server + target, {
+            "Authorization": f"Bearer {self.cluster.token}", "Accept": "application/json",
+            **({"Content-Type": "application/json"} if body else {})}, body)
 
 
 class ProviderTunnel(ToolTunnel):

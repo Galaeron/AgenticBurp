@@ -419,7 +419,21 @@ Kept are the issuer, the kind, live or not, and the names of the rights. A live 
   over the same account. What it alone says is a lead. For AWS it gets made-up keys, and the harness signs only its reads.
   For Azure and Google Cloud its traffic cannot be read: the account goes into its container in memory, connections are
   counted instead of requests, and the account's rights are what keeps it to reading.
-- The report is under `crawl_loop.setting_audit`. `forbidden_tool_categories` knows Prowler as `setting_audit`.
+- The report is under `crawl_loop.setting_audit`. `forbidden_tool_categories` knows Prowler and Trivy as `setting_audit`.
+
+**Settings of Kubernetes and Docker.** Two more kinds of the same audit, with the same rules for accounts and findings.
+
+- `kubernetes`: name the cluster as `kubernetes:https://<host>:<port>`. The account is a kubeconfig whose user has a token
+  (`kubectl create token`); a client certificate, a login program and a switched-off certificate check are refused. The cluster's
+  own access question says what the account may do, in each namespace; one right beyond reading makes it a writing account. Give it `get` and `list` on
+  pods, namespaces, network policies and the roles with their bindings. The built-in `view` role lacks the last.
+- Read are: programs that may do everything, privileged containers, folders of the machine in a container, namespaces without
+  a network rule, and a dashboard whose login can be skipped. System programs of the cluster are observations. No command is run
+  in a pod, no pod is made, and no Secret is read: whether the account could list them is asked and reported.
+- `outside_tools.trivy` (image: `tools/trivy.Dockerfile`) adds Trivy's opinion as leads. It gets a kubeconfig without a token; the harness lets
+  only reads through and adds the token itself.
+- `docker`: name the socket as `docker:/run/docker.sock`. Whoever opens it may do everything, so it always needs
+  `allow_writing_account: true`; the harness sends GET alone, for the version, the list of containers and their settings.
 
 **Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and
 `privacy.external_lookups`) asks public services what they show about the target. They learn who is tested, so each needs its

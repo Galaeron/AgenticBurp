@@ -1,4 +1,4 @@
-"""Entry point of the setting-audit images. Reads the account from standard input, never from an
+"""Entry point of the setting-audit images (Prowler, Trivy). Reads the account from standard input, never from an
 argument, keeps it in memory (/run/account is a tmpfs), runs the tool and prints its report."""
 import json
 import os
@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 given = json.loads(sys.stdin.buffer.read() or b"{}")
+os.makedirs("/tmp/out", exist_ok=True)
 env = {**os.environ, **{str(k): str(v) for k, v in (given.get("environment") or {}).items()}}
 if given.get("account"):
     os.umask(0o077)

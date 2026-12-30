@@ -1689,9 +1689,9 @@ validators:
     enabled: false
     max_keys: 10
     pause_seconds: 1
-  # P41. OFF. Reads of a cloud account's own settings with an account the client supplies; it asks
+  # P41, P42. OFF. Reads of a cloud account's or cluster's own settings with an account the client supplies; it asks
   # only what engagement_terms.audit_targets names (aws:<number>, azure:<subscription>,
-  # entra:<tenant>, gcp:<project>). The account: a file or an environment variable, never both.
+  # entra:<tenant>, gcp:<project>, kubernetes:https://<host>:<port>, docker:<path of a socket>). The account: a file or an environment variable, never both.
   # One that can write is not used unless allow_writing_account is true. docs/USER_MANUAL.md.
   setting_audit:
     enabled: false
@@ -1717,6 +1717,14 @@ validators:
       enabled: false
       account_file: ""
       account_env: ""
+      allow_writing_account: false
+    kubernetes:                    # a kubeconfig whose user has a token
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    docker:                        # the socket is the account, and it may always write
+      enabled: false
       allow_writing_account: false
   platform_packs:
     enabled: false
@@ -2342,6 +2350,11 @@ outside_tools:
     image: "harness/prowler:5.55.0"
     max_requests: 6000           # AWS: requests; Azure and Google Cloud: connections
     max_seconds: 3600
+  trivy:                         # for the same audit's Kubernetes part: its opinion of the cluster's settings
+    enabled: false
+    image: "harness/trivy:0.77.0"
+    max_requests: 3000
+    max_seconds: 1800
   openvas:                       # not run by the harness: the XML report of the operator's own scan
     enabled: false
     report_file: ""

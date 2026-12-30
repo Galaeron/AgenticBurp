@@ -342,7 +342,7 @@ class Tool(unittest.TestCase):
         async def launch(image, way, given, hosts, ctx, *, seconds, receipt):
             started.append((way, given, hosts))
             return 0, await tool(way, given), ""
-        with mock.patch.object(prowler, "_launch", launch), mock.patch.object(prowler, "pinned_image", lambda i: ("sha256:" + "a" * 64, "")):
+        with mock.patch.object(prowler, "_launch", launch), mock.patch.object(prowler, "pinned_image", lambda i, t: ("sha256:" + "a" * 64, "")):
             return *aws_audit(tool=True, **own), started
 
     def test_the_relay_signs_reads_and_refuses_the_rest(self):
