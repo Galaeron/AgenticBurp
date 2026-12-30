@@ -41,6 +41,15 @@ def hides_plan(conn, plan_id: str) -> bool:
         conn, "SELECT host FROM test_plans WHERE plan_id = :ref", plan_id)
 
 
+def fingerprint_hosts(fingerprint: str) -> list[str]:
+    """The hosts that have a finding with this fingerprint."""
+    conn = store_schema._connect()
+    try:
+        return [row[0] for row in conn.execute("SELECT DISTINCT host FROM findings WHERE fingerprint = ? ORDER BY host", (fingerprint,))]
+    finally:
+        conn.close()
+
+
 def host_is_known(key: str) -> bool:
     """Whether anything is stored for the host `key` (team_access.host_key), on any port."""
     conn = store_schema._connect()

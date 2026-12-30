@@ -33,7 +33,7 @@ _BY_ID = {
 _LISTS = ("/ui/api/overview", "/ui/api/agents", "/activity", "/ui/api/runs", "/findings/suppressions",
           "/automation/runs", "/automation/profiles")
 _OF_HOST = ("/engagement/{host}", "/engagement/{host}/leads", "/engagement/{host}/handoff", "/engagement/{host}/map",
-            "/automation/hosts/{host}/issues", "/automation/hosts/{host}/coverage",
+            "/team/issues/{host}", "/automation/hosts/{host}/issues", "/automation/hosts/{host}/coverage",
             "/engagement/{host}/writeups", "/engagement/{host}/access-matrix", "/engagement/{host}/investigate",
             "/hosts/{host}/sessions", "/issues/{host}/merges", "/report?url=https://{host}/",
             "/report/sarif?url=https://{host}/")
@@ -310,6 +310,17 @@ class TokenTests(_World):
         self.assertEqual(self.client.get("/ui/api/runs", cookies={"token": token}).status_code, 401)
         self.assertEqual(self.client.get("/ui/api/runs", headers={"X-Token": token}).status_code, 401)
 
+    def test_a_token_in_an_address_is_not_in_the_servers_own_log(self):
+        import logging
+        token = self.reader["Authorization"].split()[1]
+        with self.assertLogs("uvicorn.access", "INFO") as seen:
+            for address in (f"/ui/api/runs?token={token}", f"/engagement/{token}"):
+                logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:1", "GET", address, "1.1", 401)
+        self.assertEqual(len(seen.output), 2)
+        self.assertNotIn(token, "".join(seen.output))
+        self.assertIn("/ui/api/runs?token=", seen.output[0])
+        self.assertEqual(len(seen.records[0].args), 5)      # uvicorn's formatter takes these five
+
     def test_an_account_file_that_cannot_be_trusted_lets_no_account_in(self):
         path = team_accounts.db_path()
         path.write_bytes(b"not a database, not a database, not a database")
@@ -320,7 +331,10 @@ class TokenTests(_World):
         overview = self.get("/ui/api/overview", self.tester).json()
         self.assertEqual(overview["team"], {"name": "tom", "role": "tester", "clients": ["acme-2027"], "tool": False})
         self.assertEqual(overview["allowed_hosts"], [ACME])
-        self.assertNotIn("team", self.get("/ui/api/overview", self.owner).json())
+        self.assertEqual(self.get("/ui/api/overview", self.owner).json()["team"]["role"], "owner")
+        self.server.settings.team.enabled = False
+        self.assertFalse("team" in self.get("/ui/api/overview", self.owner).json())
+        self.server.settings.team.enabled = True
         self.assertEqual(self.get("/pairing/check", self.reader).json(), {"status": "authenticated"})
         routes = {(r["method"], r["path"]) for r in self.get("/ui/api/catalog", self.reader).json()["routes"]}
         self.assertIn(("GET", "/report"), routes)

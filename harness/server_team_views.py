@@ -38,6 +38,14 @@ def may_use(method: str, path: str) -> bool:
     return access is None or (rule is not None and (rule.role not in team_access.ROLES or access.at_least(rule.role)))
 
 
+def owner_of_team(srv: HarnessServer) -> dict:
+    """The overview's `team` for an owner; nothing while the switch is off."""
+    access = team_access.current()
+    if access is None or not srv.settings.team.enabled:
+        return {}
+    return {"team": {"name": access.name, "role": access.role, "clients": [], "tool": False}}
+
+
 def overview(srv: HarnessServer) -> dict:
     """The overview's keys for an account: its own hosts in scope and whether runs can start."""
     access = team_access.limited()

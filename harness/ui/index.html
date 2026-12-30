@@ -16,6 +16,7 @@
 <script src="/ui/tools.js" defer></script>
 <script src="/ui/unsafe_limits.js" defer></script>
 <script src="/ui/unsafe_agent.js" defer></script>
+<script src="/ui/team.js" defer></script>
 <script src="/ui/boot.js" defer></script>
 </head>
 <body>
@@ -28,6 +29,7 @@
     <button type="button" data-tab="settings" class="tab">Settings</button>
     <button type="button" data-tab="tools" class="tab">Tools</button>
     <button type="button" data-tab="unsafe" class="tab">Unsafe agent</button>
+    <button type="button" data-tab="team" class="tab" hidden>Team</button>
     <button type="button" data-tab="connection" class="tab">Connection</button>
   </nav>
   <div id="status" class="status" role="status" aria-live="polite"></div>
@@ -41,6 +43,7 @@
   <section id="view-settings" class="view" hidden></section>
   <section id="view-tools" class="view" hidden></section>
   <section id="view-unsafe" class="view" hidden></section>
+  <section id="view-team" class="view" hidden></section>
   <section id="view-connection" class="view" hidden></section>
 </main>
 <noscript>This page needs JavaScript.</noscript>

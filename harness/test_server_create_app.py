@@ -139,6 +139,7 @@ WEB_UI_ROUTES = [
     ('GET', '/ui/tools.js', 'server_routes_ui', 'ui_tools_js'),
     ('GET', '/ui/unsafe_limits.js', 'server_routes_ui', 'ui_unsafe_limits_js'),
     ('GET', '/ui/unsafe_agent.js', 'server_routes_ui', 'ui_unsafe_agent_js'),
+    ('GET', '/ui/team.js', 'server_routes_ui', 'ui_team_js'),
     ('GET', '/ui/boot.js', 'server_routes_ui', 'ui_boot_js'),
     ('GET', '/ui/api/agents', 'server_routes_ui', 'ui_agents'),
     ('GET', '/ui/api/catalog', 'server_routes_ui', 'ui_catalog'),
@@ -151,6 +152,23 @@ WEB_UI_ROUTES = [
     ('GET', '/ui/api/runs/{job_id}/reports', 'server_routes_ui', 'ui_run_reports'),
     ('POST', '/ui/api/engagement/{host}/investigate', 'server_routes_ui', 'ui_profile_investigate'),
     ('POST', '/ui/api/session-import', 'server_routes_import', 'session_import_preview'),
+]
+
+# P52 and P53: what a program may ask, and shared work.
+WEB_UI_ROUTES += [
+    ('GET', '/automation/hosts/{host}/coverage', 'server_routes_automation', 'automation_coverage'),
+    ('GET', '/automation/hosts/{host}/issues', 'server_routes_automation', 'automation_issues'),
+    ('GET', '/automation/hosts/{host}/issues/{issue_id}', 'server_routes_automation', 'automation_issue'),
+    ('GET', '/automation/profiles', 'server_routes_automation', 'automation_profiles'),
+    ('GET', '/automation/runs', 'server_routes_automation', 'automation_runs'),
+    ('GET', '/automation/runs/{job_id}', 'server_routes_automation', 'automation_run'),
+    ('POST', '/automation/profiles/{name}/start', 'server_routes_automation', 'automation_start'),
+    ('POST', '/automation/runs/{job_id}/stop', 'server_routes_automation', 'automation_stop'),
+    ('GET', '/team/audit', 'server_routes_team', 'team_audit_page'),
+    ('GET', '/team/audit/export', 'server_routes_team', 'team_audit_export'),
+    ('GET', '/team/issues/{host}', 'server_routes_team', 'team_issues'),
+    ('GET', '/team/issues/{host}/{issue_id}', 'server_routes_team', 'team_issue'),
+    ('POST', '/team/issues/{host}/{issue_id}', 'server_routes_team', 'team_issue_change'),
 ]
 
 

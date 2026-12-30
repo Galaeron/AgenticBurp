@@ -110,7 +110,8 @@ from harness.store_proofs import (
     BLOB_RESOLVED, BLOB_MISSING, BLOB_HASH_MISMATCH, read_evidence_blob,
 )
 from harness.store_team import (
-    _HOST_TABLES, _REFERENCE_HOSTS, _all_hidden, hides_fingerprint, hides_plan, hides_reference, host_is_known,
+    _HOST_TABLES, _REFERENCE_HOSTS, _all_hidden, fingerprint_hosts, hides_fingerprint, hides_plan, hides_reference,
+    host_is_known,
 )
 from harness.store_ledger import (
     _CHAIN_HEAD, persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK,

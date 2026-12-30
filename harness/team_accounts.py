@@ -29,7 +29,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
-from harness import client_name, team_access
+from harness import client_name, team_access, team_audit
 from harness.team_db import connect, db_path
 
 TOKEN_PREFIX = "avt_"
@@ -138,6 +138,18 @@ def _expiry(day: str) -> float:
     return end
 
 
+def _log(action: str, **about: object) -> None:
+    """The change in the audit log, before it is committed: one that cannot be written is not made."""
+    by = team_access.current()
+    team_audit.change(name=by.name if by else "operator", account=by.account_id if by else "", role=by.role if by else team_access.OWNER,
+                      action=f"accounts {action}", about=about, outcome="done")
+
+
+def _logged(account: Account, action: str) -> Account:
+    _log(action, name=account.name, account=account.account_id, role=account.role, client="_".join(sorted(account.clients)))
+    return account
+
+
 def _live(conn: sqlite3.Connection, name: str) -> Account:
     row = conn.execute(f"SELECT {_COLUMNS} FROM accounts WHERE name = ? AND revoked_at IS NULL",
                        (_clean_name(name),)).fetchone()
@@ -159,7 +171,7 @@ def add(name: str, role: str, clients: list[str], expires: str, *, tool: bool = 
                          (secrets.token_hex(8), _clean_name(name), role, listed, _digest(token), _now(), end, int(tool)))
         except sqlite3.IntegrityError:
             raise TeamError(f"{name} has an account; revoke it first, or renew it") from None
-        return _live(conn, name), token
+        return _logged(_live(conn, name), "add"), token
 
 
 def renew(name: str, expires: str) -> tuple[Account, str]:
@@ -169,14 +181,14 @@ def renew(name: str, expires: str) -> tuple[Account, str]:
         account = _live(conn, name)
         conn.execute("UPDATE accounts SET token_sha256 = ?, expires_at = ? WHERE account_id = ?",
                      (_digest(token), end, account.account_id))
-        return _live(conn, name), token
+        return _logged(_live(conn, name), "renew"), token
 
 
 def revoke(name: str) -> Account:
     with closing(connect()) as conn, conn:
         account = _live(conn, name)
         conn.execute("UPDATE accounts SET revoked_at = ? WHERE account_id = ?", (_now(), account.account_id))
-    return account
+        return _logged(account, "revoke")
 
 
 def accounts() -> list[Account]:
@@ -200,14 +212,18 @@ def assign(host: str, client: str, *, only_new: bool = False) -> str:
         raise TeamError("name the client the host belongs to")
     verb = "INSERT OR IGNORE" if only_new else "INSERT OR REPLACE"
     with closing(connect()) as conn, conn:
-        conn.execute(f"{verb} INTO host_clients VALUES (?,?,?)", (key, cleaned, _now()))
+        changed = conn.execute(f"{verb} INTO host_clients VALUES (?,?,?)", (key, cleaned, _now())).rowcount
+        if changed > 0:
+            _log("assign", host=key, client=cleaned)
         return conn.execute("SELECT client FROM host_clients WHERE host = ?", (key,)).fetchone()[0]
 
 
 def unassign(host: str) -> bool:
     with closing(connect()) as conn, conn:
-        return conn.execute("DELETE FROM host_clients WHERE host = ?",
-                            (team_access.host_key(host),)).rowcount > 0
+        gone = conn.execute("DELETE FROM host_clients WHERE host = ?", (team_access.host_key(host),)).rowcount > 0
+        if gone:
+            _log("unassign", host=team_access.host_key(host))
+        return gone
 
 
 def hosts() -> list[tuple[str, str]]:

@@ -42,7 +42,7 @@ ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_ro
                        "server_routes_engagement", "server_routes_reports",
                        "server_routes_investigate", "server_routes_steering", "server_routes_data", "server_routes_ui",
                        "server_routes_unsafe_agent", "server_routes_import",
-                       "server_routes_automation")
+                       "server_routes_automation", "server_routes_team")
 
 
 def router_modules() -> tuple:
@@ -64,7 +64,7 @@ _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-r
                            "/ui", "/ui/app.css", "/ui/app.js", "/ui/refresh.js", "/ui/runs.js",
                            "/ui/run_reports.js", "/ui/start_import.js", "/ui/start.js",
                            "/ui/agents.js", "/ui/settings.js", "/ui/tools.js", "/ui/unsafe_limits.js",
-                           "/ui/unsafe_agent.js", "/ui/boot.js"})
+                           "/ui/unsafe_agent.js", "/ui/team.js", "/ui/boot.js"})
 
 # The HTTP status and wording of each Burp-plane refusal code
 # (store.PLANE_REFUSAL_REASONS). 404 is an unknown plan and nothing else; a

@@ -27,13 +27,14 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from starlette.routing import Match
 
-from harness import team_access, team_accounts
+from harness import team_access, team_accounts, team_audit
 from harness.server_team_table import HOST, PUBLIC, ROUTES, TOOL_ROUTES, TOOL_STARTS, URL, Rule
 
 log = logging.getLogger("harness.server")
 
 NOT_FOUND = "not found"
 _OPERATOR = "operator"
+_CHANGES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def route_of(app: Any, scope: Any) -> tuple[str | None, dict]:
@@ -119,35 +120,86 @@ def _decide(access: team_access.Access, rule: Rule, values: dict, request: Any) 
     return None
 
 
+def _about(path: str | None, values: dict) -> dict:
+    """The parts of the path that name an object."""
+    return {k: v for k, v in values.items() if path is not None}
+
+
+async def _refused(request: Any, path: str | None, values: dict, access: team_access.Access | None, status: int) -> None:
+    """Write a refused try. The refusal stands when it cannot be written; the server's log says so."""
+    try:
+        await asyncio.to_thread(
+            team_audit.REFUSED.add, name=access.name if access else "unknown", account=access.account_id if access else "",
+            role=access.role if access else "", action=f"{request.method} {path or '(no route)'}",
+            about={**_about(path, values), **(access.about if access else {})}, status=status)
+    except OSError as e:
+        log.error("%s", e)
+
+
+async def _recorded(request: Any, call_next: Any, path: str, values: dict, access: team_access.Access) -> Any:
+    """Run a change between its two entries; 503 without running it when the first cannot be written."""
+    entry: dict = {"name": access.name, "account": access.account_id, "role": access.role,
+                   "action": f"{request.method} {path}", "request": secrets.token_hex(6)}
+    try:
+        await asyncio.to_thread(team_audit.change, **entry, about=_about(path, values), outcome="begun")
+    except OSError as e:
+        log.error("%s", e)
+        return _refuse(503, "the audit log cannot be written, so nothing was changed")
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+    finally:
+        outcome = "done" if status < 400 else "refused" if status < 500 else "failed"
+        try:
+            await asyncio.to_thread(team_audit.change, **entry, about={**_about(path, values), **access.about}, outcome=outcome, status=status)
+        except OSError as e:
+            log.error("the end of request %s is not in the audit log: %s", entry["request"], e)
+    return response
+
+
 async def guard(srv: Any, request: Any, call_next: Any) -> Any:
     """The whole token check of a request while team.enabled is on."""
     path, values = route_of(request.app, request.scope)
     request.scope["harness_route"] = path
     rule = ROUTES.get((request.method, path)) if path is not None else None
-    if path is not None and rule is None:
-        return _refuse(403, "this route has no entry in the access table (harness/server_team_table.py)")
     if rule is not None and rule.role == PUBLIC:
         return await call_next(request)
     token = _bearer(request)
     access = await _access(srv, token)
-    if access is None:
-        return _refuse(401, "missing or invalid bearer token")
-    if rule is not None:
-        refused = _decide(access, rule, values, request)
-        if refused is not None:
-            return refused
-    elif access.role != team_access.OWNER:
-        return _refuse(404, NOT_FOUND)
+    refused = _admission(access, path, rule, values, request)
+    if refused is not None:
+        await _refused(request, path, values, access, refused.status_code)
+        return refused
+    assert access is not None
     bound = team_access.bind(access)
     try:
-        response = await call_next(request)
+        if request.method in _CHANGES and path is not None:
+            response = await _recorded(request, call_next, path, values, access)
+        else:
+            response = await call_next(request)
     finally:
         team_access.unbind(bound)
     if access.account_id:
+        if response.status_code in (403, 404) and request.method not in _CHANGES:
+            await _refused(request, path, values, access, response.status_code)     # another client's, or nothing
         if await _access(srv, token) is None:   # revoked or expired while the handler worked
             return _refuse(401, "missing or invalid bearer token")
-        response.body_iterator = _while_valid(srv, token, response.body_iterator)
+        if hasattr(response, "body_iterator"):      # the handler's; an answer of the guard itself is whole
+            response.body_iterator = _while_valid(srv, token, response.body_iterator)
     return response
+
+
+def _admission(access: team_access.Access | None, path: str | None, rule: Rule | None, values: dict,
+               request: Any) -> JSONResponse | None:
+    """The guard's refusal, None when the request may go to its handler."""
+    if path is not None and rule is None:
+        return _refuse(403, "this route has no entry in the access table (harness/server_team_table.py)")
+    if access is None:
+        return _refuse(401, "missing or invalid bearer token")
+    if rule is not None:
+        return _decide(access, rule, values, request)
+    return None if access.role == team_access.OWNER else _refuse(404, NOT_FOUND)
 
 
 async def _while_valid(srv: Any, token: str, body: Any) -> Any:
@@ -164,6 +216,7 @@ async def _while_valid(srv: Any, token: str, body: Any) -> Any:
 
 def require_target(url: object) -> None:
     """404 when the account in progress may not see the host a request body names."""
+    team_access.note(host=team_access.host_key(url))
     if team_access.hidden(url):
         raise HTTPException(status_code=404, detail=NOT_FOUND)
 

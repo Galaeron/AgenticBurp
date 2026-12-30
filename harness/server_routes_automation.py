@@ -55,7 +55,7 @@ def _cut(value: Any, most: int = 400) -> Any:
     return value
 
 
-def _issues(srv: Any, host: str) -> list[dict]:
+def issues_of(srv: Any, host: str) -> list[dict]:
     """The host's issues with the fields a program gets. Blocking."""
     from harness import report_generator
     rows = report_generator.export_issues_for_host(f"http://{host}/", config=srv.config)
@@ -138,6 +138,7 @@ def _add_profile_routes(srv: Any, router: APIRouter) -> None:
         except ValueError:
             raise HTTPException(status_code=409, detail="the saved profile is not valid; the owner saves it again") from None
         # The run is the owner's as saved: the server starts it in its own name, after the checks above.
+        team_access.note(host=team_access.host_key(wanted.base_url))
         started_by = access.account_id if (access := team_access.current()) is not None else ""
         with team_access.as_harness():
             reply = await _start_handler(srv)(
@@ -179,13 +180,13 @@ def _add_result_routes(srv: Any, router: APIRouter) -> None:
     async def automation_issues(host: str, authorization: str | None = Header(default=None)):
         """The host's issues, a few facts each, without evidence."""
         srv._require_read_auth(authorization)
-        rows = await asyncio.to_thread(_issues, srv, host)
+        rows = await asyncio.to_thread(issues_of, srv, host)
         return {"host": host, "count": len(rows), "issues": rows[:MOST_ISSUES]}
 
     @router.get("/automation/hosts/{host}/issues/{issue_id}")
     async def automation_issue(host: str, issue_id: str, authorization: str | None = Header(default=None)):
         srv._require_read_auth(authorization)
-        rows = await asyncio.to_thread(_issues, srv, host)
+        rows = await asyncio.to_thread(issues_of, srv, host)
         found = next((row for row in rows if row.get("issue_id") == issue_id), None)
         if found is None:
             raise HTTPException(status_code=404, detail="no such issue")

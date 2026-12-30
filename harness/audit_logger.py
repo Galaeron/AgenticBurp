@@ -94,6 +94,10 @@ class AuditEventType(Enum):
     CIRCUIT_BREAKER_TRIPPED = "circuit_breaker.tripped"
     RATE_LIMIT_EXCEEDED = "rate_limit.exceeded"
     
+    # Shared work (team_audit.py): a change, and a try that was refused
+    TEAM_CHANGE = "team.change"
+    TEAM_REFUSED = "team.refused"
+
     # System events
     STARTUP = "system.startup"
     SHUTDOWN = "system.shutdown"

@@ -194,10 +194,9 @@
 
   async function overview(force) {
     if (!S.overview || force) S.overview = await api("GET", "/ui/api/overview");
-    const role = (S.overview.team || {}).role;   // an account below owner: the tabs it has nothing in
-    for (const b of document.querySelectorAll("#tabs .tab")) {
-      b.hidden = !!role && (b.dataset.tab === "settings" || b.dataset.tab === "unsafe" || (role === "reader" && b.dataset.tab === "start"));
-    }
+    const role = (S.overview.team || {}).role;   // an account below owner: not the tabs it has nothing in
+    const without = role === "reader" ? ["settings", "unsafe", "start"] : role === "tester" ? ["settings", "unsafe"] : role ? [] : ["team"];
+    for (const b of document.querySelectorAll("#tabs .tab")) b.hidden = without.includes(b.dataset.tab);
     return S.overview;
   }
 

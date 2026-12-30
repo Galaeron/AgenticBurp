@@ -42,6 +42,29 @@ bearer token of the Burp extension. A name used again after `revoke` is a new ac
   but no client is left alone; assign it yourself. Work for one client on another client's host is refused.
 - `assign` moves everything stored for the host, old data too. Look before you assign a host you tested for someone else.
 
+## Shared work
+
+The **Team** tab of the page lists the issues of a host. A tester or the owner judges an issue (agreed, false positive,
+accepted risk, fixed, open), comments on it and gives it to somebody; everybody who sees the host reads who did what and
+when. When two people change the same issue at the same time, the second is told what the first one did, and nothing is
+overwritten. The same holds for dismissing a finding and for merging issues: a second change of the same one needs
+`expected_version`, the version its author saw. A judgement is a person's word beside the proof. It changes no evidence
+state, no severity and no report, and it never goes into a prompt.
+
+## The audit log
+
+With `team.enabled`, every change by the API or the accounts command and every refused try is written to
+`harness/team-audit/audit.log`: name, account, role, action, object, time and how it ended. It holds no body, no token
+and no text of the target. A change that cannot be written is not made. The owner sees it on the Team tab and can export
+it; no route changes it, and wiping a host leaves it. The lines are chained by hashes, so an edited or missing line shows:
+
+```sh
+python -m harness.events_audit_chain harness/team-audit/audit.log
+```
+
+Whoever can write to the operator's files can still replace the whole log. Keep an export elsewhere if that matters.
+More than 60 refused tries of one name in a minute are counted, not written one by one.
+
 ## How the team reaches the server
 
 The server stays on 127.0.0.1; with `team.enabled` it refuses to start on any other address. There is no login page

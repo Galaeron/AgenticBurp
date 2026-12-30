@@ -57,6 +57,7 @@ class Access:
     clients: frozenset[str] = frozenset()
     hosts: Mapping[str, str] = field(default_factory=dict)
     tool: bool = False      # a program's account (server_team_table.TOOL_ROUTES)
+    about: dict[str, object] = field(default_factory=dict, compare=False)   # what the request is about, for the audit log
 
     def sees(self, host: object) -> bool:
         if self.role == OWNER:
@@ -85,6 +86,13 @@ def hidden(host: object) -> bool:
     """Whether data of `host` must read as absent for whoever is asking."""
     access = _CURRENT.get()
     return access is not None and not access.sees(host)
+
+
+def note(**about: object) -> None:
+    """Name what the request in progress is about, for the audit log (ids and hosts only)."""
+    access = _CURRENT.get()
+    if access is not None:
+        access.about.update(about)
 
 
 def bind(access: Access) -> Token:
