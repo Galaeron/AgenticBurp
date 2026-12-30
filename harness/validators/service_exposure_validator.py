@@ -318,7 +318,7 @@ def finding_records(reports: list[HostReport]):
             at = address(report.host, hit["port"])
             yield ({**base, "url": at, "severity": "info", "confidence": 0.3,
                     "summary": f"Observation: {hit['service']} on port {hit['port']} of {report.host} needs no login",
-                    "evidence": f"{hit['asked']} was answered twice without a login. Such a service is often open on purpose.",
+                    "evidence": f"{hit['asked']} was answered twice without a login. It may be open on purpose, or a login may not cover this read.",
                     "suggested_test": "Ask the owner whether it is meant for everybody."}, None, HttpExchange(url=at, method="GET"))
         if report.open_ports:
             listed = ", ".join(f"{port} ({name or 'not named'})" for port, name in sorted(report.open_ports.items()))

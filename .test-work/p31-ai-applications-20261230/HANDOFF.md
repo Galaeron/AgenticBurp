@@ -38,8 +38,8 @@ MCP list is no model's answer: three a side, all alike.
   questions of the two probes were recorded from it; the set in our code is equal to them.
 - **Jupyter, MLflow, Gradio, Chroma** from PyPI, started on 127.0.0.1: found when open. Jupyter with a token and Gradio with a login were
   not found. MLflow with `basic-auth` answered the question with 401 (asked by hand, not by the check).
-- Read in their source, not started: Ray, vLLM, Open WebUI. From their client packages: Ollama, Qdrant. From memory of the
-  documentation: LM Studio and Weaviate.
+- Read in their source, not started: Ray, vLLM, Open WebUI, Weaviate 1.41.3. From their client packages: Ollama, Qdrant. From memory:
+  LM Studio. Qdrant and LM Studio are observations, since no source at hand says that a login refuses the question.
 
 ## Broken on purpose (each made a test fail)
 The control, the early stop at a control, the needed number, the direct refusal, the declared login, the unknown method, the answer

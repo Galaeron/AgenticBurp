@@ -390,9 +390,10 @@ run other people's scanners in containers and give what they report to the harne
 **Ports and services.** `validators.service_exposure.enabled: true` (off as shipped; needs `active_enabled`) connects to
 `ports` of the target's host and of captured hosts in scope, one at a time with `pause_seconds` between. An open port has to
 accept twice and is an observation. A finding is a service that carried out a read without a login twice and refused a
-command that does not exist. `ai_services: true` adds Ollama, vLLM, LM Studio, Open WebUI, Jupyter, MLflow, Ray, Qdrant,
-Weaviate and Chroma on their usual ports, with one question each that a login would refuse; Gradio, often a public demo, is an
-observation. No model is run, no notebook opened. The others: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
+command that does not exist. `ai_services: true` adds Ollama, vLLM, Open WebUI, Jupyter, MLflow, Ray, Weaviate and
+Chroma on their usual ports, with one question each whose answer shows that no login is asked for. Gradio, often a public demo, and
+LM Studio and Qdrant, where it was not confirmed that a login covers the question, are observations. No model is run, no
+notebook opened. The others: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
 Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
 
 **Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and

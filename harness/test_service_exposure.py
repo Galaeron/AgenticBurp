@@ -220,11 +220,16 @@ class AiServices(unittest.TestCase):
                 self.assertNotIn("secret", said)
                 self.assertEqual(got[:2], [f"GET {known.path} HTTP/1.1"] * 2)
                 self.assertEqual(3, len(got))
-                if name == "Gradio":        # a demo that is open to everybody is no finding
-                    self.assertEqual(([], ["Gradio"], [None, None]), (report.unprotected, [u["service"] for u in report.by_design], [r for _, r, _ in records]))
+                if name in ("Gradio", "LM Studio", "Qdrant"):     # open on purpose, or no source says that a login covers the read
+                    self.assertEqual(([], [name], [None, None]), (report.unprotected, [u["service"] for u in report.by_design], [r for _, r, _ in records]))
                     continue
                 self.assertEqual([name], [u["service"] for u in report.unprotected])
                 self.assertTrue(records[0][1].confirmed and records[0][1].control_artifact_ids)
+
+    def test_which_are_findings(self):
+        """A finding says that no login is needed, so its question must be one that a login refuses (ai_services says how that is known)."""
+        self.assertEqual({"Ollama", "vLLM", "Open WebUI", "Jupyter", "MLflow", "Ray", "Weaviate", "Chroma"},
+                         {s.name for s in ai_services.AI_SERVICES if not s.by_design})
 
     def test_not_found(self):
         cases = {"wants a login": lambda path, body, status: (401, '{"detail": "Unauthorized"}'),
