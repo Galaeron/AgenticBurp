@@ -1,7 +1,8 @@
 # P24 and P25: handoff
 
-**P24 is complete, with two repairs. P25: SOAP values, event streams and WebSocket messages are built. gRPC-web, the three
-checks left out of SOAP and streams, and the clean-twin pages are not begun** (context limit of the third session).
+**P24 is complete, with two repairs. P25: SOAP values, event streams and WebSocket messages are built, the last also run through a whole
+engagement. Every send has an end in time and size. gRPC-web, the three checks and the clean-twin pages are not begun** (context limit of the
+fourth session).
 
 ## Exact next step (a fresh session, same branch), each pushed before the next
 1. **gRPC-web.** Only the text form (base64, `application/grpc-web-text`) can come from a capture; a binary body arrives as `binary_unsupported`.
@@ -15,7 +16,8 @@ checks left out of SOAP and streams, and the clean-twin pages are not begun** (c
    `soap_body.mutate` escapes always, so the second needs a raw way in. Operations from a WSDL for the coverage list only if small.
 3. **Look-alike pages** in the clean twin for messages: SOAP, streams, and a socket that repeats what it gets, one with bound values, one everybody
    may read. For now they are in `test_message_fields.py` and `test_socket_messages.py`.
-4. **WebSocket, what is open**: see "Not covered" below; first a run through the engagement (seed captures, coverage drive) with a socket server.
+   `test_socket_engagement.py` has the harness for whole runs (`engagement`) and for answers by chance (`Unsteady`): a check of messages
+   that is new belongs in both.
 
 **What the Burp extension would have to deliver** (nothing changed there): the messages of a socket with direction, time, type and the handshake
 they belong to; the bytes of a binary body, as base64 with a mark, for gRPC and gRPC-web; the start of an event stream that has not ended.
@@ -41,12 +43,54 @@ they belong to; the bytes of a binary body, as base64 with a mark, for gRPC and 
   - **Not covered**: messages in Burp's XML or Postman files; binary messages; opening messages past three; a login that travelled by long polling;
     proofs by delay and bursts over a socket; the check of other accounts compares reads with an id in a field, not writes. The logout check chooses
     its own page and never a message: only the transport was tested with a session that has ended (401). The handshake itself is still not
-    imported. No run through the whole engagement, and no servers that answer by chance or by turns, yet. With more than one input a write reaches
-    the 20 writes of one finding and says so.
+    imported. With more than one input a write reaches the 20 writes of one finding
+    and says so.
 - `harness/message_settings.py`: the switches; `bound()` for a test.
 - Requests of SOAP and streams: none of their own. A field is one more input for a check, within the check's own limits.
 - Tried against real software: SOAP with `spyne` (Python) and `soap` (npm): the injectable operation was confirmed on both, the one with bound values
   on spyne was not. Streams with `better-sse` (npm).
+
+## Fourth session: an end for every send, and messages in a whole run
+**`transport.max_seconds_per_answer` (60.0) and `transport.max_answer_bytes` (33554432)**, `harness/answer_limits.py`. The time holds for the
+whole send, from its start to the last byte; the size for the body after its Content-Encoding is undone, counted while it is read, by a
+decoder of our own that unpacks in small pieces (gzip, deflate, br, zstd, several in a row). Zero or less gives the default.
+| Way of sending | How it is held |
+|---|---|
+| the run's clients (default, sessions, proof by delay, the browser's requests) | below httpx, in `_CancelSafeTransport` (`answer_limits.forward`); a proof by delay gets its own wait on top |
+| `GatedAsyncClient` without a run | the same, by `limit_client` |
+| the synchronised burst, both ways | each copy its own size; the time is the smaller of the run's timeout and the limit |
+| `wire_raw`, HTTP/1.1 and HTTP/2 | writing and reading under one deadline; the old cut at 1 MB is gone |
+| event streams | as before a while; the outcome now says that the stream had not ended |
+| `socket_client` | the whole exchange, writing to a server that does not read included; a message past `max_stream_bytes` is an error |
+
+What a cut answer means: outcome `error`, "the answer was cut ...", no status, no body, artifact `error:AnswerTooSlow` or `error:AnswerTooLarge`.
+`CaseRun` keeps the cut answers of a dispatch, and `bind_case` turns a `not_confirmed` of that dispatch into `inconclusive`
+(`answer_limits.judged`), for every check. A stream or socket read for a while has `ExecutionOutcome.cut`; there a control that held stands.
+
+Left out, and why: `websocket_validator` and `crypto_validator` (one read of at most 4 KB, or a TLS handshake, under the socket's own total
+timeout); `egress_proxy` (passes a tool's bytes on, keeps none, ends with the tool's own timeout); `mail_sink` (the operator's own catcher, has
+a size limit); `collaborator` and the greeters of the reach checks (they are called, and have deadlines); model and advisory clients (no target).
+
+**Messages in a whole run** (`test_socket_engagement.py`): from the capture through discovery and the coverage drive to the finding. The
+injectable message is confirmed; bound values, the echo, and an order refused to the other account are not; off, no socket is opened.
+Answers by chance, by turns, with noise, always an error, an echo now and then: 500 cases over five checks, none confirmed.
+That led to four changes of behaviour:
+- `inband_injection` on a write: the parser's error is repeated in a secret random order, and both proofs take five of each side. On a server
+  with two answers by chance it confirmed 0 of 350 writes afterwards (with three of each side 1 of 350, with four 2 of 500; by calculation five gives about 3 in 10,000).
+- One verdict of it on a write needs 18 writes, not 12: **an operator with `mutating_ceiling_by_check: {inband_injection: 12}` must raise it**,
+  or the check skips and says so. It asks every input for the parser's error before it compares conditions.
+- The name of a socket message (`type`, `action`, ...) is tried after its other fields.
+- The discovery's GET of a message that is not certain to read is refused.
+
+## Checks of the fourth session (Python 3.13.18, Linux, the packages of the lock, Playwright 1.63.0)
+| Command | Result |
+|---|---|
+| `test_answer_limits` (dripping, endless, packed, never reading, slow but whole; every way of sending), also six at once | OK |
+| about 155 neighbouring modules, each alone; four failed and were repaired (inventory, census, declared test imports, the new test server) | OK |
+| `ruff check`, `mypy`, `tools/import_rules.py`, the settings stub, the size and complexity ratchets | clean |
+| `python -m harness.suite full --strict-skips` on the commit of part 2 | running when this was written |
+
+Not run: real servers that never end (only servers written for the test), Windows, Python 3.14, the smoke tier alone.
 
 ## Repairs of P24
 - The sender reads every spelling also where a text holds tabs or line breaks, which go before each undoing of escapes.
@@ -135,5 +179,12 @@ Not run: Windows, Python 3.14, any live target.
 - New, off: the values of SOAP messages as inputs (`validators.messages.soap`), and event streams read for a while (`event_streams`).
 - New, off: captured WebSocket messages sent again on our own connections (`validators.messages.websocket`, `read_messages`, `max_messages`).
 
+- New: every send has an end in time and size (`transport.max_seconds_per_answer`, `transport.max_answer_bytes`); a check that got a cut answer
+  reports `inconclusive`.
+- Changed: `inband_injection` needs 18 writes for a verdict on a write (was 12) and repeats its proofs five times a side.
+
 ## Questions for the owner
-None open. Answered: the refusal of metadata addresses holds for every check, also with the switches off; the two made-up control addresses stay.
+1. Is 18 writes for one verdict of `inband_injection` acceptable? Recommended: yes; with 12 the check confirms on chance more often than 1 in 1,000.
+2. `second_order_plant` writes a body of its own field names to a socket message's address, which no socket server can read. Recommended: leave
+   such addresses out of it, in the session that builds gRPC-web.
+Answered before: the refusal of metadata addresses holds for every check, also with the switches off; the two made-up control addresses stay.
