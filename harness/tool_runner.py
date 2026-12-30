@@ -560,13 +560,14 @@ class _ProcessRun:
     readers: list = field(default_factory=list)
     start: float = 0.0
     outcome: str = "exit"   # exit | timeout | cancelled
+    stdin: bytes = field(default=b"", repr=False)
     stopped: bool = False
     proved: bool = True
 
 
 def run_process(argv, *, timeout: float, cancel=None, env=None,
                 max_output: int = DEFAULT_MAX_OUTPUT, category: str = "",
-                phase: str = "scanning", target_url: str = "") -> ProcessResult:
+                phase: str = "scanning", target_url: str = "", stdin: bytes = b"") -> ProcessResult:
     """Run one external tool as an owned process tree.
 
     Returns a ProcessResult (returncode/stdout/stderr like CompletedProcess) after a
@@ -585,7 +586,7 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
     When unsafe mode forces the egress proxy (tool_runner_sandbox.unsafe_mode_forced), a
     host program or a `docker run` not on an egress-proxy network is refused before
     anything starts (HostToolRefused)."""
-    call = _ProcessRun(argv=[str(a) for a in argv], timeout=timeout, cancel=cancel)
+    call = _ProcessRun(argv=[str(a) for a in argv], timeout=timeout, cancel=cancel, stdin=stdin)
     _admit_process(call, category=category, phase=phase, target_url=target_url)
     left = engagement_terms.current().seconds_left()
     if left is not None:        # it does not outlive the engagement window
@@ -623,7 +624,7 @@ def _spawn(call: _ProcessRun, env, max_output: int) -> None:
     tree = call.tree = OwnedTree()
     call.start = time.monotonic()
     proc = call.proc = subprocess.Popen(
-        call.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        call.argv, stdin=subprocess.PIPE if call.stdin else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         env=child_env(env, run_tag=call.run_tag, tool_tag=call.tool_tag), **tree.popen_kwargs())
     try:
         tree.attach(proc)
@@ -644,6 +645,22 @@ def _spawn(call: _ProcessRun, env, max_output: int) -> None:
                     for stream, sink in ((proc.stdout, call.sinks[0]), (proc.stderr, call.sinks[1]))]
     for reader in call.readers:
         reader.start()
+    if call.stdin:
+        threading.Thread(target=_feed, args=(proc.stdin, call.stdin), daemon=True).start()
+
+
+def _given(stdin: bytes) -> dict:
+    """The `stdin` argument of a call that has one."""
+    return {"stdin": stdin} if stdin else {}
+
+
+def _feed(stream, data: bytes) -> None:
+    """Hand the tool its input and close it. A tool that ended already takes nothing."""
+    try:
+        with stream:
+            stream.write(data)
+    except (OSError, ValueError):
+        pass
 
 
 def _watch(call: _ProcessRun) -> str:
@@ -804,6 +821,7 @@ class _ToolRun:
     category: str
     phase: str
     target_url: str
+    stdin: bytes = field(default=b"", repr=False)
     image_ref: "ImageRef | None" = None
     name: str = ""
     sandbox: object = None
@@ -821,7 +839,8 @@ class _ToolRun:
         return _launch(self.image, self.image_ref, args, self.name, timeout=self.timeout,
                        add_host=add_host, extra=self.extra, egress=egress, cancel=self.cancel,
                        receipt=self.receipt, max_output=self.max_output,
-                       category=self.category, phase=self.phase, target_url=self.target_url)
+                       category=self.category, phase=self.phase, target_url=self.target_url,
+                       **_given(self.stdin))
 
 
 def run(image: str, args: list[str], *, timeout: float = 120.0,
@@ -830,7 +849,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
         cancel=None, receipt: dict | None = None,
         max_output: int = DEFAULT_MAX_OUTPUT,
         require_digest: bool = False, category: str = "", phase: str = "scanning",
-        target_url: str = "") -> tuple[int, str, str]:
+        target_url: str = "", stdin: bytes = b"") -> tuple[int, str, str]:
     """Run `image` with `args` in a throwaway container. Returns
     (returncode, stdout, stderr). Raises subprocess.TimeoutExpired on timeout so
     the caller can treat a hung tool distinctly from a clean non-zero exit.
@@ -855,6 +874,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     runs exactly that content, and the receipt records it.
 
     `category`, `phase`, `target_url`: the engagement-terms check (ToolRefusedByTerms before docker).
+    `stdin` is given to the tool and appears in no argument, environment, receipt or log.
 
     With `security.tool_egress_proxy` on (tool_runner_sandbox.configure), a run with
     an egress policy goes through an egress-proxy network: set up before launch
@@ -865,7 +885,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     refused, and the receipt's egress_proxy summary says `forced_by_unsafe_mode`."""
     call = _ToolRun(image=image, args=args, timeout=timeout, add_host=add_host, extra=extra,
                     egress=egress, cancel=cancel, receipt=receipt, max_output=max_output,
-                    category=category, phase=phase, target_url=target_url)
+                    category=category, phase=phase, target_url=target_url, stdin=stdin)
     _admit_run(call, require_digest=require_digest, enforce_egress=enforce_egress)
     if not _goes_through_proxy(call):
         return call.launch(call.args, add_host=call.add_host, egress=call.egress)
@@ -949,11 +969,11 @@ def _run_proxied(call: _ToolRun) -> tuple[int, str, str]:
 
 def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, timeout: float,
             add_host: bool, extra, egress: "EgressPolicy | None", cancel, receipt: dict | None,
-            max_output: int, category: str, phase: str, target_url: str) -> tuple[int, str, str]:
+            max_output: int, category: str, phase: str, target_url: str, stdin: bytes = b"") -> tuple[int, str, str]:
     """Launch one checked container run (see `run`) and clean it up."""
     started_wall, started = time.time(), time.monotonic()
     cmd = docker_cmd(image, args, add_host=add_host,
-                     extra=["--name", name] + list(extra or []), egress=egress,
+                     extra=["--name", name, *(["-i"] if stdin else [])] + list(extra or []), egress=egress,
                      category=category)
     if receipt is not None:
         receipt.update({
@@ -975,7 +995,8 @@ def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, ti
         raise ToolRunCancelled(f"tool run cancelled before launch: {image!r}")
     try:
         result = run_process(cmd, timeout=timeout, cancel=cancel, max_output=max_output,
-                             category=category, phase=phase, target_url=target_url)
+                             category=category, phase=phase, target_url=target_url,
+                             **_given(stdin))
     except Exception as exc:
         outcome = ("timeout" if isinstance(exc, subprocess.TimeoutExpired)
                    else "cancelled" if isinstance(exc, ToolRunCancelled)
@@ -1109,7 +1130,7 @@ class ToolBroker:
                 "category": self.category or None, "phase": self.phase}
 
     def run(self, args, *, cancel=None, receipt: dict | None = None,
-            target_url: str = "") -> tuple[int, str, str]:
+            target_url: str = "", stdin: bytes = b"") -> tuple[int, str, str]:
         receipt = {} if receipt is None else receipt
         receipt["broker"] = self.describe()
         try:
@@ -1117,7 +1138,8 @@ class ToolBroker:
                       extra=list(self.extra), egress=self.egress,
                       enforce_egress=self.enforce_egress, cancel=cancel, receipt=receipt,
                       max_output=self.max_output, require_digest=self.require_digest,
-                      category=self.category, phase=self.phase, target_url=target_url)
+                      category=self.category, phase=self.phase, target_url=target_url,
+                      **_given(stdin))
         except BaseException as exc:
             self._stamp_owned(receipt)
             try:

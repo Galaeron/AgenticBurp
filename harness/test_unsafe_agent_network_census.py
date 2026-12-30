@@ -55,6 +55,7 @@ CHANNELS = {
     ("validators/sqlmap.py", "SqlmapValidator._request_step_run"): SHELL,
     # The harness's own stage, never the agent's: the tool runs behind the egress proxy, its sends are the run's.
     ("outside_tools/launch.py", "_one_target"): BEHIND,
+    ("setting_audits/prowler.py", "run_tool"): BEHIND,
     # Takes the socket admitted_socket.open_socket gave it.
     ("tool_tunnel.py", "ToolTunnel._handle"): ADMITTED,
     **{(module, name): NO_TARGET for module, names in {
@@ -63,6 +64,8 @@ CHANNELS = {
         "ollama_client.py": ["OllamaClient._probe_context_windows", "OllamaClient._probe_openai_window",
                              "OllamaClient._probe_show_window", "OllamaClient._send_once",
                              "OllamaClient.list_models", "OllamaClient.health_check"],
+        "setting_audits/calls.py": ["Caller._send"],         # a cloud provider; its account is named in the terms
+        "setting_audits/ways.py": ["ProviderTunnel.connect"],
         "outside_lookup.py": ["read"],              # a key's issuer, a public index; named in the terms
         "github_advisories.py": ["GitHubAdvisoryClient._lookup_network"],
         "mail_sink.py": ["Catcher.open"],           # the operator's mail catcher, read only

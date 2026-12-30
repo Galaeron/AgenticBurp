@@ -80,7 +80,7 @@ or no-leg classes) or return a passive "held" audit:
 - `header_injection`, `http_request_smuggling`, `oauth`, `password_change`, `race_condition`
 - `rate_limit`, `recon`, `reset_token`, `security_headers`, `subdomain_takeover`
 - `toctou`, `verb_tamper`, `verbose_error`, `web_cache_poisoning`, `websocket`
-- `service_exposure`, `leaked_key` (no control outcome: each confirms, or says in its report why it did not)
+- `service_exposure`, `leaked_key`, `setting_audit` (no control outcome: each confirms, or says in its report why it did not)
 - `platform_packs` (no control outcome: it confirms, or names in its report what was not seen or did not hold)
 - `public_backends` (no control outcome: it reports a confirmation or an observation, never a
   held control; a second identity's read is `cross_identity`'s own result)

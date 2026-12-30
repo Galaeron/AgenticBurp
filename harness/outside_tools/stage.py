@@ -23,6 +23,7 @@ from harness.run_context_destination import DestinationBlocked
 BASIS = "tool_report"
 LEAD_CAPABILITY = "outside_tool_lead"
 MAX_INPUTS = 10
+AUDIT_TOOLS = ("prowler",)
 
 
 def as_exchanges(captured: Iterable[Any]) -> list[HttpExchange]:
@@ -88,6 +89,8 @@ async def run_enabled(args, captured, section) -> list[ToolReport] | None:
     chosen = [entry for name, entry in ENTRIES.items() if getattr(section, name).enabled]
     written = [name for name in REPORTS if getattr(section, name).enabled]
     if not chosen and not written:
+        if any(getattr(section, name).enabled for name in AUDIT_TOOLS):       # setting_audits runs those
+            return None
         return [ToolReport("", reason="no tool is switched on (outside_tools.<name>.enabled)")]
     if not run.gate.config.active_enabled:
         return [ToolReport(name, reason="validators.active_enabled is off; nothing was sent")

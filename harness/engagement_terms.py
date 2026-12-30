@@ -34,6 +34,10 @@ none, and every key defaults to "no constraint") holds:
                         (KEY_ISSUERS); empty: none is asked.
   outside_services      the services outside_names may ask about the target's names
                         (OUTSIDE_SERVICES), which then know who is tested; empty: none.
+  audit_targets         what validators.setting_audit may ask with an account of the client's, each
+                        as kind:name: aws:<account number>, azure:<subscription>, entra:<tenant>,
+                        gcp:<project>, kubernetes:https://<host>:<port>, docker:<path of a socket>,
+                        network:<range>; empty: nothing is asked.
   target / operator     who agreed to what; recorded, not enforced here.
 
 The terms are parsed strictly (`from_section` raises TermsError naming each problem;
@@ -54,6 +58,7 @@ from __future__ import annotations
 import collections
 import contextvars
 import datetime as _dt
+import ipaddress
 import logging
 import re
 import threading
@@ -71,10 +76,15 @@ PHASES: tuple[str, ...] = ("recon", "scanning", "exploitation")
 # External tool categories tool_runner launches (ffuf_runner, validators/sqlmap, outside_tools).
 TOOL_CATEGORIES: frozenset[str] = frozenset({"content_discovery", "sql_injection",
                                              "vulnerability_scan", "tls_scan", "xss_scan",
-                                             "command_injection_scan"})
+                                             "command_injection_scan", "setting_audit"})
 
 KEY_ISSUERS: frozenset[str] = frozenset({"github", "gitlab", "slack", "stripe", "aws"})
 OUTSIDE_SERVICES: frozenset[str] = frozenset({"certificate_logs", "dns", "web_archive", "github_search", "breaches"})
+
+_GUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_AUDIT_TARGETS = {"aws": re.compile(r"\d{12}\Z"), "azure": re.compile(_GUID + r"\Z"), "entra": re.compile(_GUID + r"\Z"),
+                  "gcp": re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]\Z"), "docker": re.compile(r"/[\w./-]{1,200}\Z")}
+MAX_NETWORK_ADDRESSES = 65536
 
 _OFFSET = re.compile(r"([+-])(\d{2}):(\d{2})\Z")
 _HOURS = re.compile(r"(\d{2}):(\d{2})-(\d{2}):(\d{2})\Z")
@@ -149,6 +159,28 @@ def _str_list(name: str, value: Any, problems: list[str]) -> tuple[str, ...]:
         problems.append(f"engagement_terms.{name} must be a list of strings, got {value!r}")
         return ()
     return tuple(value)
+
+
+def audit_target(entry: str) -> tuple[str, str] | None:
+    """(kind, name) of one audit_targets entry, or None when it names nothing that can be asked."""
+    kind, _, name = entry.partition(":")
+    if kind in _AUDIT_TARGETS:
+        name = name if kind == "docker" else name.lower()
+        return (kind, name) if _AUDIT_TARGETS[kind].match(name) else None
+    if kind == "kubernetes":
+        parsed = scope_lock.parse_scope_url(name)
+        if parsed is None or parsed.scheme != "https" or urlsplit(name).path.strip("/") or "?" in name or "#" in name \
+                or scope_lock.is_protected_host(parsed.host):
+            return None
+        return kind, f"https://{f'[{parsed.host}]' if ':' in parsed.host else parsed.host}:{parsed.port}"
+    if kind == "network":
+        try:
+            network = ipaddress.ip_network(name)
+        except ValueError:
+            return None
+        usable = network.num_addresses <= MAX_NETWORK_ADDRESSES and not (network.is_multicast or network.is_link_local)
+        return (kind, str(network)) if usable else None
+    return None
 
 
 def _optional_str(name: str, value: Any, problems: list[str]) -> str:
@@ -252,6 +284,8 @@ class EngagementTerms:
     # Outsiders that may be asked: about a found key, about the target's names. They constrain no send.
     key_issuers: tuple[str, ...] = ()
     outside_services: tuple[str, ...] = ()
+    # What the setting audits may ask with an account of the client's: (kind, name). It constrains no send.
+    audit_targets: tuple[tuple[str, str], ...] = ()
 
     @property
     def active(self) -> bool:
@@ -269,7 +303,7 @@ class EngagementTerms:
         known = {"start", "end", "daily_hours", "timezone", "excluded_hosts",
                  "forbidden_tool_categories", "max_phase", "target", "operator",
                  "one_session_per_account", "password_accounts", "listed_logins", "internal_addresses",
-                 "key_issuers", "outside_services"}
+                 "key_issuers", "outside_services", "audit_targets"}
         for key in sorted(set(values) - known):
             problems.append(f"engagement_terms.{key}: unknown key")
         tz = _timezone(values.get("timezone"), problems)
@@ -293,6 +327,13 @@ class EngagementTerms:
             outsiders[name] = _str_list(name, values.get(name), problems)
             problems.extend(f"engagement_terms.{name} entry {entry!r} is not one of {sorted(known_names)}"
                             for entry in outsiders[name] if entry not in known_names)
+        audits = []
+        for entry in _str_list("audit_targets", values.get("audit_targets"), problems):
+            if (named := audit_target(entry)) is None:
+                problems.append(f"engagement_terms.audit_targets entry {entry!r} is not kind:name (aws, azure, entra, gcp, "
+                                "kubernetes, docker or network; a network of at most 65536 addresses)")
+            else:
+                audits.append(named)
         forbidden = _str_list("forbidden_tool_categories",
                               values.get("forbidden_tool_categories"), problems)
         for category in forbidden:
@@ -317,7 +358,7 @@ class EngagementTerms:
                    excluded_hosts=excluded, forbidden_tool_categories=frozenset(forbidden),
                    max_phase=max_phase, target=target, operator=operator,
                    one_session_per_account=one_session, password_accounts=accounts, listed_logins=logins,
-                   internal_addresses=internal, **outsiders)
+                   internal_addresses=internal, audit_targets=tuple(dict.fromkeys(audits)), **outsiders)
 
     @classmethod
     def from_section(cls, section: Any) -> "EngagementTerms":

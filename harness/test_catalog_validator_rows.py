@@ -74,7 +74,7 @@ def _registered_names() -> set[str]:
                                                 "public_backends": {"enabled": True},
                                                 "platform_packs": {"enabled": True},
                                                 "service_exposure": {"enabled": True},
-                                                "leaked_key": {"enabled": True},
+                                                "leaked_key": {"enabled": True}, "setting_audit": {"enabled": True},
                                                 "code_eval": {"enabled": True},
                                                 "argument_option": {"enabled": True},
                                                 "page_directives": {"enabled": True}}})
@@ -150,7 +150,7 @@ class DriveLegTableTests(unittest.TestCase):
         self.assertEqual(set(UNDRIVEN_ROW_CONFIRMATIONS),
                          {"crypto", "recon", "web_cache_poisoning", "subdomain_takeover",
                           "workflow_misuse", "public_backends", "platform_packs",
-                          "service_exposure", "leaked_key"})
+                          "service_exposure", "leaked_key", "setting_audit"})
         for name, why in UNDRIVEN_ROW_CONFIRMATIONS.items():
             self.assertNotIn(name, _LEG_CONFIRMATIONS)
             self.assertTrue(why.strip(), name)

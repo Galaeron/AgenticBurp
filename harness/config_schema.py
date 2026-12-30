@@ -360,6 +360,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "mail_sink.enabled",
     # Ports beside the application; a key found in a capture, used at its issuer.
     "validators.service_exposure.enabled", "validators.leaked_key.enabled",
+    # A login of the client's, used at a provider.
+    "validators.setting_audit.enabled",
     # Outside tools send their own requests to the target.
     "outside_tools.enabled",
     # Outside services learn who is tested.

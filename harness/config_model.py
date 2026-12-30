@@ -98,7 +98,7 @@ class _AgentSection(_Strict):
     temperature: Optional[_Number] = None
 
 
-_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl", "dalfox", "commix")
+_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl", "dalfox", "commix", "prowler")
 
 # Keys config.yaml ships as null, or as an empty list/map, typed here.
 _SHIPPED_TYPES: dict[str, Any] = {
@@ -161,6 +161,9 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.service_exposure.wait_seconds": Annotated[StrictInt | StrictFloat, Field(gt=0, le=30)],
     "validators.service_exposure.max_hosts": _PositiveInt,
     "validators.service_exposure.max_requests": _PositiveInt,
+    "validators.setting_audit.max_requests": _PositiveInt,
+    "validators.setting_audit.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
+    "validators.setting_audit.aws.regions": list[Annotated[StrictStr, Field(pattern=r"^[a-z]{2}(-[a-z]+)+-[0-9]$")]],
     "validators.leaked_key.max_keys": _PositiveInt,
     "validators.leaked_key.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
     "validators.write_integrity.restore_routes": list[StrictStr],
@@ -282,6 +285,7 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement_terms.internal_addresses": (list[StrictStr], []),
     "engagement_terms.key_issuers": (list[StrictStr], []),
     "engagement_terms.outside_services": (list[StrictStr], []),
+    "engagement_terms.audit_targets": (list[StrictStr], []),
     "engagement_terms.one_session_per_account": (StrictBool, False),
     "engagement_terms.password_accounts": (list[dict[str, StrictStr]], []),
     # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and

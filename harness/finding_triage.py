@@ -217,7 +217,7 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # public_backend_validator: a hosted database or file store read as a visitor
     "public_backend_exposure", "public backend exposure",
     "platform_exposure", "platform exposure",
-    "service_exposure", "service exposure", "leaked_key", "leaked key",
+    "service_exposure", "service exposure", "leaked_key", "leaked key", "insecure_setting", "insecure setting",
     "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",
     "oauth_redirect_address", "oauth redirect address", "oauth_pkce_bypass", "oauth pkce bypass",
     "oauth_code_replay", "oauth code replay", "oauth_code_binding", "oauth code binding",
@@ -367,7 +367,7 @@ PROVISIONAL_MARKERS = frozenset({
     "workflow_circumvention", "workflow circumvention",
     "public_backend_exposure", "public backend exposure",
     "platform_exposure", "platform exposure",
-    "service_exposure", "service exposure", "leaked_key", "leaked key",
+    "service_exposure", "service exposure", "leaked_key", "leaked key", "insecure_setting", "insecure setting",
     "code_eval", "code evaluation", "eval injection", "argument_injection", "argument injection",
     "page_directive_injection", "page directive injection", "ssi injection", "esi injection",
     "type_confusion", "type confusion", "repeated_parameter", "repeated parameter",

@@ -397,6 +397,30 @@ A GitLab or GitHub key is not used when the scope or a capture names a server of
 may belong to that. "Refused" by the public one does not mean that the key is dead elsewhere.
 Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
 
+**Settings of a cloud account.** `validators.setting_audit.enabled: true` and one switch a provider (`aws`, `azure`, `entra`,
+`gcp`; all off as shipped; needs `active_enabled`) read the settings of an account with a login the client supplies for the test.
+
+- `engagement_terms.audit_targets` names what may be asked: `aws:<account number>`, `azure:<subscription>`, `entra:<tenant>`,
+  `gcp:<project>`. What is not named is not asked. The harness reads back who the login belongs to and stops when that is not the named account.
+- The account is in a file (`account_file`) or an environment variable (`account_env`): for AWS a credentials file with one section
+  or a `[default]` one, for Azure and Entra ID JSON with `tenant_id`, `client_id` and `client_secret`, for Google Cloud the key file
+  of a service account. It is not kept, logged, recorded or shown to a model.
+- Give it reading rights only: `SecurityAudit` (AWS), `Reader` (Azure), `Directory.Read.All`, `Policy.Read.All` and
+  `AuditLog.Read.All` (Entra ID), `Viewer` with `Security Reviewer` (Google Cloud). An account that can write, or whose rights cannot be read, gets a
+  warning and is not used unless its `allow_writing_account` is true. For AWS its own policies are read; a right that another
+  account's or a bucket's policy gives it is not seen there. For Google Cloud some twenty writing rights are asked about, and the token carries the read-only scope.
+- Read are: storage open to everybody, copies of disks and databases shared with everybody, administration ports open to the
+  world, administrators without a second factor, keys older than a year, the audit log, roles anybody may take, users who can raise
+  their own rights, the metadata service of version 1, and guests' rights. Not every provider has each; the report lists those read.
+- A finding (class `insecure_setting`) is a setting that broke its rule in two reads, while the provider refused the same question
+  with a made-up login. A public website's storage, a port of a machine that is off and a grant with a condition are
+  observations. A setting the account may not read is listed as "could not test", never as fine.
+- With `outside_tools.enabled` and `outside_tools.prowler.enabled` (image: `tools/prowler.Dockerfile`), Prowler then runs a pinned list of checks
+  over the same account. What it alone says is a lead. For AWS it gets made-up keys, and the harness signs only its reads.
+  For Azure and Google Cloud its traffic cannot be read: the account goes into its container in memory, connections are
+  counted instead of requests, and the account's rights are what keeps it to reading.
+- The report is under `crawl_loop.setting_audit`. `forbidden_tool_categories` knows Prowler as `setting_audit`.
+
 **Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and
 `privacy.external_lookups`) asks public services what they show about the target. They learn who is tested, so each needs its
 switch and its name in `engagement_terms.outside_services`: `certificate_logs` (crt.sh), `web_archive`, `github_search`

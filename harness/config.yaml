@@ -1689,6 +1689,35 @@ validators:
     enabled: false
     max_keys: 10
     pause_seconds: 1
+  # P41. OFF. Reads of a cloud account's own settings with an account the client supplies; it asks
+  # only what engagement_terms.audit_targets names (aws:<number>, azure:<subscription>,
+  # entra:<tenant>, gcp:<project>). The account: a file or an environment variable, never both.
+  # One that can write is not used unless allow_writing_account is true. docs/USER_MANUAL.md.
+  setting_audit:
+    enabled: false
+    max_requests: 3000             # an account
+    pause_seconds: 0.1             # between two requests
+    aws:                           # a credentials file with one section or a [default] one
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+      regions: []                  # empty: all the account uses
+    azure:                         # JSON with tenant_id, client_id, client_secret
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    entra:                         # the same form
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    gcp:                           # the key file of a service account
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
   platform_packs:
     enabled: false
     max_requests_per_pack: 160       # also the most; an item that is there takes 17
@@ -2308,6 +2337,11 @@ outside_tools:
     image: "harness/commix:4.2"
     max_requests: 1500
     max_seconds: 1200
+  prowler:                       # for validators.setting_audit: its opinion of a cloud account; needs that audit on
+    enabled: false
+    image: "harness/prowler:5.55.0"
+    max_requests: 6000           # AWS: requests; Azure and Google Cloud: connections
+    max_seconds: 3600
   openvas:                       # not run by the harness: the XML report of the operator's own scan
     enabled: false
     report_file: ""

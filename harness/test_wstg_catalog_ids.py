@@ -238,6 +238,7 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # P37: no WSTG row asks a service of the host for a login, or a key's issuer.
     "AV-SERVICE-OPEN-01": ("service_exposure", "service_exposure"),
     "AV-KEY-LIVE-01": ("leaked_key", "leaked_key"),
+    "AV-SETTING-01": ("insecure_setting", "setting_audit"),
     "AV-PLATFORM-01": ("platform_exposure", "platform_packs"),
     "AV-BACKEND-PUBLIC-01": ("public_backend_exposure", "public_backends"),
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
@@ -500,7 +501,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 157)
+        self.assertEqual(rep["totals"]["requirements"], 158)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

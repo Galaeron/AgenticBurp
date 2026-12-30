@@ -441,6 +441,9 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "limits": _service_limits(s)}),
     "leaked_key": (".leaked_key_validator:LeakedKeyValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "max_keys": s.max_keys, "pause_seconds": s.pause_seconds}),
+    # Settings of a cloud account, read with a login of the client's; once, from the same stage. Default off.
+    "setting_audit": (".setting_audit_validator:SettingAuditValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts}),
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
@@ -518,7 +521,7 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "service_exposure", "leaked_key",
+    "service_exposure", "leaked_key", "setting_audit",
     "prompt_canary", "public_backends", "platform_packs", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",

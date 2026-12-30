@@ -262,6 +262,7 @@ class EngagementTermsSettings(BaseModel):
     internal_addresses: list[str]
     key_issuers: list[str]
     outside_services: list[str]
+    audit_targets: list[str]
     one_session_per_account: bool
     password_accounts: list[dict[str, str]]
 
@@ -469,6 +470,13 @@ class OutsideToolsOpenvasSettings(BaseModel):
     report_file: str
 
 
+class OutsideToolsProwlerSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
 class OutsideToolsSettings(BaseModel):
     enabled: bool
     max_leads: int
@@ -478,6 +486,7 @@ class OutsideToolsSettings(BaseModel):
     testssl: OutsideToolsTestsslSettings
     dalfox: OutsideToolsDalfoxSettings
     commix: OutsideToolsCommixSettings
+    prowler: OutsideToolsProwlerSettings
     openvas: OutsideToolsOpenvasSettings
     metasploit: OutsideToolsMetasploitSettings
 
@@ -1096,6 +1105,45 @@ class ValidatorsSessionIdentitySettings(BaseModel):
     enabled: bool | None
 
 
+class ValidatorsSettingAuditAwsSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+    regions: list[str]
+
+
+class ValidatorsSettingAuditAzureSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditEntraSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditGcpSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditSettings(BaseModel):
+    enabled: bool
+    max_requests: int
+    pause_seconds: int | float
+    aws: ValidatorsSettingAuditAwsSettings
+    azure: ValidatorsSettingAuditAzureSettings
+    entra: ValidatorsSettingAuditEntraSettings
+    gcp: ValidatorsSettingAuditGcpSettings
+
+
 class ValidatorsSettings(BaseModel):
     enabled: bool
     active_enabled: bool
@@ -1141,6 +1189,7 @@ class ValidatorsSettings(BaseModel):
     public_backends: ValidatorsPublicBackendsSettings
     service_exposure: ValidatorsServiceExposureSettings
     leaked_key: ValidatorsLeakedKeySettings
+    setting_audit: ValidatorsSettingAuditSettings
     platform_packs: ValidatorsPlatformPacksSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
@@ -1775,6 +1824,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['public_back
 def validator_section(validators: ValidatorsSettings, name: Literal['service_exposure']) -> ValidatorsServiceExposureSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['leaked_key']) -> ValidatorsLeakedKeySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['setting_audit']) -> ValidatorsSettingAuditSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['platform_packs']) -> ValidatorsPlatformPacksSettings: ...
 @overload

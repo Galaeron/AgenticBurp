@@ -139,6 +139,7 @@ NOT_MEASURED = {
     "request_capture_validator": "it is so or it is not; there is no set to count",
     "oauth_flow_validator": "a flow is finished or it is not; there is no set to count",
     "service_exposure_validator": "a service answers without a login or it does not; there is no set to count",
+    "setting_audit_validator": "a setting is read or it is not; there is no set to count",
     "leaked_key_validator": "one key is judged, so there is no set to count",
     "platform_packs_validator": "one page or setting an item is judged, so there is no set to count",
     "public_backend_cross": "cross_identity counts for it",
