@@ -1,5 +1,6 @@
-"""Setting audits (`validators.setting_audit`, off as shipped): reads of a cloud, cluster or
-network's own settings with an account the client supplies for the engagement.
+"""Setting audits (`validators.setting_audit`, off as shipped): reads of the own settings
+of a cloud account, a cluster or a container engine, with an account the client supplies for
+the engagement.
 
 `contract` holds what an audit is, `calls` the one way to a provider's interface, `aws`,
 `azure` and `gcp` the reads of each provider, `ways` what stands between an outside tool and

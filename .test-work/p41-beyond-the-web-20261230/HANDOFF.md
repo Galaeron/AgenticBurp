@@ -1,4 +1,4 @@
-# Handoff: P41, P42 and P44 (branch `claude/r10c-beyond-the-web`); P43 is not built
+# Handoff: P41, P42 and P44 (branch `claude/r10c-beyond-the-web`); P43 dropped by the owner
 
 Three of the four parts are built and off as shipped. The result of the full suite is in the report to the verifier, not here.
 
@@ -6,10 +6,9 @@ Three of the four parts are built and off as shipped. The result of the full sui
 P41 `05cc0d6`, P42 `d3bcc6b`, P44 `1c9ce74`, `b2e6895` (no `network:` in the terms), `1742a14` (repairs after the check of the
 three), `d2c9ee7` (merge of `claude/tender-darwin-8xspa9` at `977b1c1`).
 
-## P43: stopped
-A safety check of the session refused the one call that held the reader of directories and file servers, its image and the
-start of a Samba domain controller for the test. By the brief nothing was tried another way. The owner decides; until then it stays stopped. No code of it is in the branch.
-The other three parts do not depend on it.
+## P43: dropped by the owner
+A safety check of the session had refused its first call; it was not tried another way. The owner then took it out of the
+plan (2026-12-30). Nothing of it is in the code, the settings or the manual. The other three parts do not depend on it.
 
 ## What was built
 - **P41** `harness/setting_audits/` (contract, rules, calls, aws, azure, gcp, ways, prowler, run), `validators.setting_audit`, class
@@ -78,6 +77,5 @@ Each is caught by a test, but for two that another condition stands behind and o
 - `validators.service_exposure.infrastructure` (off): mail, name, file, directory and management services that serve a stranger, and
   login pages of administration surfaces.
 
-## Questions for the owner
-1. P43: build it in a session where that is allowed, or leave it out? It needs a look at what the safety check refused.
-2. A first run on an account of your own at each cloud, before a client's? Recommended: yes; the forms of the answers of three are from memory.
+## Question for the owner
+1. A first run on an account of your own at each cloud, before a client's? Recommended: yes; the forms of the answers of three are from memory.
