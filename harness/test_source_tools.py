@@ -76,7 +76,7 @@ def docker(reports=REPORTS, *, code=0, dropped=False, seen=None):
     remember = tool_runner_sandbox.remember_image
 
     def note(image, tool):
-        started[0] = tool
+        started[0] = next(s.name for s in launch.SCANNERS.values() if s.profile == tool)
         remember(image, tool)
     with mock.patch.object(tool_runner, "available", lambda *a, **k: (True, "")), mock.patch.object(ffuf_runner, "pin_image", lambda image: (PINNED, "")), \
             mock.patch.object(tool_runner, "run_process", process), mock.patch.object(tool_runner_sandbox, "remember_image", note):
@@ -261,10 +261,10 @@ class TheContainer(unittest.TestCase):
 
     def test_the_images(self):
         for name, scanner in launch.SCANNERS.items():
-            text = (ROOT / "tools" / f"{name}.Dockerfile").read_text(encoding="utf-8")
+            text = (ROOT / "tools" / f"{scanner.profile}.Dockerfile").read_text(encoding="utf-8")
             self.assertIn(f"docker build -t {scanner.image} ", text)
             self.assertIn("USER runner", text)
-            self.assertIn(name, tool_runner_sandbox.PROFILES)
+            self.assertIn(scanner.profile, tool_runner_sandbox.PROFILES)
             self.assertEqual(getattr(config_model.build_config({}).typed.source.scanners, name).image, scanner.image)
 
 

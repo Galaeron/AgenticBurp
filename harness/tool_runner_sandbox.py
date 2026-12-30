@@ -125,7 +125,7 @@ PROFILES.update({name: SandboxProfile(name, "1000:1000", (_HOME_TMPFS, _TMP_TMPF
                  for name, (flag, bare) in _OUTSIDE_TOOLS.items()})
 # The scanners of the application's source (harness/source_tools): no network, so no proxy option. Not measured either.
 PROFILES.update({name: SandboxProfile(name, "1000:1000", (_HOME_TMPFS, _TMP_TMPFS), _ASSUMED)
-                 for name in ("opengrep", "bandit", "gitleaks", "trufflehog", "trivy")})
+                 for name in ("opengrep", "bandit", "gitleaks", "trufflehog", "trivy-source")})
 # Image IDs an outside tool was pinned to in this process, and the tool each one is.
 _PINNED_TOOL: dict[str, str] = {}
 

@@ -44,7 +44,7 @@ DEFAULT_DOCKERFILES = ("tools/sqlmap.Dockerfile", "harness/tools/sqlmap.Dockerfi
                        "tools/nuclei.Dockerfile", "tools/nikto.Dockerfile", "tools/wapiti.Dockerfile",
                        "tools/testssl.Dockerfile", "tools/dalfox.Dockerfile", "tools/commix.Dockerfile",
                        "tools/opengrep.Dockerfile", "tools/bandit.Dockerfile", "tools/gitleaks.Dockerfile",
-                       "tools/trufflehog.Dockerfile", "tools/trivy.Dockerfile")
+                       "tools/trufflehog.Dockerfile", "tools/trivy-source.Dockerfile")
 DEFAULT_WORDLIST_LOCK = "tools/ffuf-seclists.lock.json"
 _SHA1_HEX = re.compile(r"[0-9a-f]{40}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")

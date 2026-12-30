@@ -2083,7 +2083,7 @@ source:
     gitleaks: {enabled: false, image: "harness/gitleaks:8.28.0"}
     trufflehog: {enabled: false, image: "harness/trufflehog:3.90.8"}     # its own check of keys at their issuer is off
     # database: a folder with the database you fetched before (docs/USER_MANUAL.md); the container cannot fetch it.
-    trivy: {enabled: false, image: "harness/trivy:0.66.0", database: ""}
+    trivy: {enabled: false, image: "harness/trivy-source:0.66.0", database: ""}
   # Names in lock files: one letter off a known package, and names the public registry does not know. Asking tells the registry
   # these names: it needs ask_registries, privacy.external_lookups and the registry in engagement_terms.outside_services
   # (npm_registry, pypi_registry, rubygems_registry, packagist_registry). A name held by a private registry is never asked for.

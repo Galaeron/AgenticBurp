@@ -30,6 +30,11 @@ class Scanner:
     reader: Callable[[str], Iterable[Claim]]
     needs_database: bool = False
     empty_is_clean: bool = False        # it writes nothing when it found nothing
+    image_name: str = ""                # of its Dockerfile and sandbox profile, when another tool of the harness has its own name there
+
+    @property
+    def profile(self) -> str:
+        return self.image_name or self.name
 
 
 def _opengrep(seconds: int) -> list[str]:
@@ -62,7 +67,7 @@ SCANNERS: dict[str, Scanner] = {one.name: one for one in (
     Scanner("bandit", "harness/bandit:1.9.4", _bandit, readers.bandit),
     Scanner("gitleaks", "harness/gitleaks:8.28.0", _gitleaks, readers.gitleaks),
     Scanner("trufflehog", "harness/trufflehog:3.90.8", _trufflehog, readers.trufflehog, empty_is_clean=True),
-    Scanner("trivy", "harness/trivy:0.66.0", _trivy, readers.trivy, needs_database=True),
+    Scanner("trivy", "harness/trivy-source:0.66.0", _trivy, readers.trivy, needs_database=True, image_name="trivy-source"),
 )}
 
 
@@ -100,7 +105,7 @@ def scan(scanner: Scanner, folder: Path, *, image: str = "", database: str = "",
     if pinned is None:
         report.reason = reason
         return report
-    tool_runner_sandbox.remember_image(pinned, scanner.name)
+    tool_runner_sandbox.remember_image(pinned, scanner.profile)
     receipt: dict = {}
     try:
         code, text, _err = _start(scanner, pinned, mounts, seconds, cancel, receipt)

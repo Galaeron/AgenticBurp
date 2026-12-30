@@ -1,8 +1,8 @@
-# Trivy 0.66.0.
+# Trivy 0.66.0 for the folder of the source: no network, a database that is only read.
 # Built locally, never pulled; the tool lives only in a throwaway container. The harness runs it by image ID, without any
 # network and with the source mounted read-only (harness/source_tools); it is off as shipped.
 #
-#   docker build -t harness/trivy:0.66.0 -f tools/trivy.Dockerfile tools
+#   docker build -t harness/trivy-source:0.66.0 -f tools/trivy-source.Dockerfile tools
 #
 # Its database is not in the image: the operator fetches it into a folder (docs/USER_MANUAL.md), which is mounted read-only.
 FROM golang:1.22-bookworm@sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae5d55a253 AS build
