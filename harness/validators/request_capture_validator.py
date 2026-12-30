@@ -164,6 +164,8 @@ class RequestCaptureValidator(DesyncLeg):
         marked = WireRequest("GET", f"{sends.url}{'&' if parts.query else '?'}m={marks.marker}")
         async with sends.open(marks.screen) as other:
             base = await self._ordinary(sends, marks, other, marked, False)
+            # A page that shows the request before it would show the marker now.
+            base = await self._ordinary(sends, marks, other, marked, False)
             async with sends.open(status_only) as ours:
                 await sends.send(ours, (way.cut if real else way.whole)(sends.url, hidden), hidden=(WireRequest("GET", sends.url),))
                 got = await sends.send(other, marked) if other.usable else base
@@ -178,9 +180,13 @@ class RequestCaptureValidator(DesyncLeg):
         name, marks.marker = random_name(), random_name()
         reader.names |= {name, marks.marker}
         marked = WireRequest("GET", address(sends.url, marks.marker))
+        touched = False
         try:
-            async with sends.open(marks.screen) as other, sends.open(status_only) as ours:
+            async with sends.open(marks.screen) as other, sends.open(marks.screen) as ours:
                 base = await self._ordinary(sends, marks, other, marked, True)
+                # Another client's address on the page itself would look like its answer.
+                await self._ordinary(sends, marks, ours, WireRequest("GET", sends.url), False)
+                touched, ours.screen = True, status_only
                 carrier = (way.cut if real else way.whole)(sends.url, hidden_get(sends.url, name, whole=True))
                 await sends.send(ours, carrier, hidden=(WireRequest("GET", address(sends.url, name)),))
                 ours.screen = marks.screen
@@ -189,7 +195,7 @@ class RequestCaptureValidator(DesyncLeg):
                 got = await sends.read(ours) if ours.usable else None
             self._stop_if_strange(marks)
         finally:
-            if real:
+            if real and touched:
                 await self._repair(sends, marks, way)
         return got is not None and self._seen(got), base, got
 
