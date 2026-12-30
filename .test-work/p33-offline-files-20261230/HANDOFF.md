@@ -53,3 +53,11 @@ Branch `claude/r9c-offline-files`, from `f634a3a`. Two repairs, P33 and P45 are 
 
 ## Verification (Python 3.14.6, requirements.lock, requirements-lint.txt, playwright 1.63.0)
 - Touched and neighbouring modules, ruff, mypy, import rules, settings stub, error policy, history references: green.
+- Full suite, `python -m harness.suite full --strict-skips`, once, on `fc1984f`: **exit 1**: 809 modules, 12,321 tests, 10 skipped (none beyond the
+  allowlist), 1 module failed; `testing/` 445, `evaluation_integrity/` 60 and pytest-native 38 passed. The failure: `test_coverage_split`, because
+  `coverage_model` did not name the new helper `_seen_statuses`. Repaired in `c0d414a` (one name in an import); then that module and all
+  94 that use the coverage model or tracker are green, with ruff, mypy and the import rules. The full suite has not run again since.
+- Not run: Windows, a live target.
+
+## Exact next step
+Merge into the round's branch; then the full suite there and one Windows run.
