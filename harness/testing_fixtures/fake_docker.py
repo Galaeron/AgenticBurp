@@ -45,7 +45,11 @@ def main() -> int:
     if what == "rm":
         folder = root / args[-1]
         if (folder / "pid").exists():
-            os.killpg(int((folder / "pid").read_text(encoding="utf-8")), signal.SIGKILL)
+            pid = int((folder / "pid").read_text(encoding="utf-8"))
+            if sys.platform == "win32":
+                os.kill(pid, signal.SIGTERM)     # there it ends the process at once
+            else:
+                os.killpg(pid, signal.SIGKILL)
         shutil.rmtree(folder, ignore_errors=True)
         return 0
     if what == "container":     # container inspect --format ... NAME
