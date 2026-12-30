@@ -144,5 +144,5 @@ def confirmed_severity(finding: dict) -> str:
     """The severity of a lead a check confirmed: the harness's own for its class and proof. The
     tool's word stays beside it (`tool_severity`)."""
     from harness.cvss_profiles import derive
-    band = (derive(finding, confirmed=True).band or "").lower()
+    band = (derive(finding, confirmed=bool(finding["confirmed"])).band or "").lower()
     return band if band in contract.SEVERITIES else "medium"

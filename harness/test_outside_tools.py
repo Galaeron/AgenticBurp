@@ -332,6 +332,10 @@ class DalfoxAndCommix(unittest.TestCase):
         for more in ({"method": "POST"}, {"body": "a=1"}, {"headers": [("Cookie", "a=1")]}, {"headers": [("Referer", "x")]},
                      {"headers": [("User-Agent", "x;id")]}, {"headers": [("X-Forwarded-For", "1")]}, {"headers": [("Accept", ";id")]}):
             self.assertEqual(self.marker(good, **more), NOT_A_MARKER, more)
+        for codings in ("gzip,deflate,br", "gzip,deflate,br,zstd", "identity", "gzip, deflate"):
+            self.assertEqual(self.marker(good, headers=[("Accept-Encoding", codings)]), "", codings)
+        for codings in ("gzip;id", "gzip,$(id)", "x", "", "gzip,"):
+            self.assertEqual(self.marker(good, headers=[("Accept-Encoding", codings)]), NOT_A_MARKER, codings)
         self.assertEqual(self.marker(good, headers=[("Accept", "*/*"), ("Connection", "close"), ("Host", "x")]), "")
 
     def test_each_captured_address_and_its_lead(self):
@@ -354,6 +358,16 @@ class DalfoxAndCommix(unittest.TestCase):
             self.assertEqual((lead.vulnerability_class, lead.url, lead.parameter),
                              ("command_injection", shop.base + "/ping?host=1", "host"))
         self.assertIn("no captured address", run_one(tool, "http://127.0.0.1:1", name="dalfox")[0].reason)
+
+    def test_the_reason_names_the_rule_that_refused_everything(self):
+        def tool(args, port):
+            for _ in range(3):
+                ask(port, args[args.index("-u") + 1] + "%3Bid", headers=dict([self.AGENT]))
+            return ""
+        with Shop() as shop:
+            report, _ = run_one(tool, shop.base, name="commix", addresses=(shop.base + "/ping?host=a",))
+            self.assertEqual((report.status, report.reason), ("not_run", "it sent nothing: 3 requests refused (command_not_a_marker)"))
+            self.assertIn("exit code 0", run_one(lambda a, p: "", shop.base)[0].reason)
 
     def test_dalfox_report(self):
         rows = [{"type": kind, "inject_type": "inHTML-URL", "data": "http://127.0.0.1:5/s?q=%3Csvg%3E", "param": "q",
