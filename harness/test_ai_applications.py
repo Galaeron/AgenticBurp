@@ -6,6 +6,7 @@ import json
 import re
 import unittest
 from unittest import mock
+from urllib.parse import unquote_plus
 
 from harness import ai_applications_run, config_model, config_schema, global_throttle, message_settings
 from harness.collaborator import Collaborator
@@ -420,6 +421,13 @@ class Limits(unittest.TestCase):
         self.assertEqual([], ai_applications_run.on(ValidatorFactory({})))
 
 
+def shape(sent) -> list[tuple[str, str, str]]:
+    """Every request, with one sign for what a check draws anew each time: runs of four digits or more, and words with a digit in them."""
+    def plain(text: str) -> str:
+        return re.sub(r"\d{4,}|(?=[A-Za-z]*\d)[A-Za-z0-9]{6,}", "#", unquote_plus(text))
+    return sorted((method, plain(path), plain(body)) for method, path, body in sent)
+
+
 class InsideAnEngagement(unittest.TestCase):
     def investigate(self, mode):
         import contextlib
@@ -431,6 +439,9 @@ class InsideAnEngagement(unittest.TestCase):
         from harness.test_smoke_investigate import _test_config
         cfg, wanted = _test_config(), settings(documents=True, checks={"instructions_leak": True, "tools": True, "mcp_servers": True})
         cfg["server"]["allowed_hosts"] = ["127.0.0.1"]
+        cfg["ollama"]["transient_retries"] = 0      # no model answers here; waiting for one tests nothing
+        for browser in ("browser_xss", "dom_xss"):                  # their page loads stay, without the long look at each
+            cfg["validators"].setdefault(browser, {})["wait_ms"] = 50
         world = World("calculates", "leaks", "documents", "obeys", mcp="open")
         with world.app() as app:
             if mode in ("on", "passive"):
@@ -446,7 +457,7 @@ class InsideAnEngagement(unittest.TestCase):
                         seed_exchanges=[talks(app.base), *notes(app.base)], run_context=ctx)
             with mock.patch.object(engagement_extras, "run", AsyncMock(return_value={})) if mode == "gone" else contextlib.nullcontext():
                 result = asyncio.run(go())
-            return result, sorted((m, p, b) for m, p, b in app.sent), world
+            return result, shape(app.sent), world
 
     def test_on(self):
         result, _, world = self.investigate("on")
@@ -455,6 +466,12 @@ class InsideAnEngagement(unittest.TestCase):
         self.assertTrue(found["system_prompt_leak"]["proof_id"] and found["document_instruction"]["proof_id"])
         self.assertNotIn(CANARY, json.dumps(result, default=str))
         self.assertFalse([note for note in world.notes.values() if "parcel" in note])       # other checks place texts there too
+
+    def test_the_shape_keeps_every_request(self):
+        one, two = ("GET", "/a?q=ab12cd34", "x=838848"), ("GET", "/a?q=ef56ab78", "x=771259")
+        self.assertEqual(shape([one]), shape([two]))
+        self.assertNotEqual(shape([one]), shape([one, two]))
+        self.assertNotEqual(shape([one]), shape([("GET", "/b?q=ab12cd34", "x=838848")]))
 
     def test_off_and_passive(self):
         result, sent, _ = self.investigate("off")
