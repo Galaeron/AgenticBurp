@@ -11,9 +11,18 @@
     if (format !== "json") return text;
     try { return json(JSON.parse(text)); } catch (e) { return text; }
   }
+  // A PDF is bytes, which fetchRaw would read as text.
+  async function fetchPdf(path) {
+    const res = await fetch(path, { headers: S.token ? { Authorization: "Bearer " + S.token } : {}, credentials: "omit", cache: "no-store" });
+    if (res.ok) return res.blob();
+    let why = "HTTP " + res.status;
+    try { why = (await res.json()).detail || why; } catch (e) { /* no JSON */ }
+    throw new Error(String(why));
+  }
   async function downloadReport(r) {
-    const text = await act("Downloading " + r.filename, () => fetchRaw(r.path));
-    const url = URL.createObjectURL(new Blob([prettyReport(text, r.format)], { type: (MIME[r.format] || "text/plain") + ";charset=utf-8" }));
+    const data = await act("Downloading " + r.filename, async () => r.format === "pdf" ? fetchPdf(r.path)
+      : new Blob([prettyReport(await fetchRaw(r.path), r.format)], { type: (MIME[r.format] || "text/plain") + ";charset=utf-8" }));
+    const url = URL.createObjectURL(data);
     const a = h("a", { href: url, download: r.filename });
     document.body.append(a);
     a.click();
@@ -45,7 +54,7 @@
     const rows = S.reports.reports || [];
     return h("div", {}, kids(
       h("p", { class: "note", text: "Each report is served by the harness's existing route and fetched with your token. "
-        + "The harness has no HTML report: the assessment report is Markdown and is shown here as text. "
+        + "The harness has no HTML report: the assessment report is Markdown, shown here as text, or a PDF to download. "
         + "Reports marked 'all runs on host' cover every stored finding on " + (S.reports.host || run.host) + ", not only this run." }),
       run.unsafe_mode === true ? h("div", { class: "alert unsafe", text: "This run ran in UNSAFE MODE: the assessment report "
         + "for its host opens with the UNSAFE MODE banner naming its target, dates and operator." }) : null,
@@ -57,7 +66,7 @@
           h("td", { text: r.format }),
           h("td", { class: "mono", text: "GET " + r.path }),
           h("td", {}, h("div", { class: "row" },
-            h("button", { class: "btn", type: "button", text: "View", onclick: () => viewReport(run, r).catch(() => {}) }),
+            r.format === "pdf" ? null : h("button", { class: "btn", type: "button", text: "View", onclick: () => viewReport(run, r).catch(() => {}) }),
             h("button", { class: "btn", type: "button", text: "Download", onclick: () => downloadReport(r).catch(() => {}) }))))))),
       reportViewer(run)));
   }

@@ -136,7 +136,8 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "exhausted budget stops the tool."),
     TransportSite("browser_driver.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools",
-                  note="Playwright/Chromium adapter for browser_xss/dom_xss/stored_xss. "
+                  note="Playwright/Chromium adapter for browser_xss/dom_xss/stored_xss. Its print_html makes "
+                       "a PDF of the harness's own page: offline, every request aborted. "
                        "Executor browser adapter is T08 follow-on."),
     TransportSite("browser_driver_router.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools",

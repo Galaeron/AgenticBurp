@@ -46,6 +46,7 @@ CHANNELS = {
     ("browser_driver.py", "PlaywrightDriver._open_browser"): BEHIND,    # every request is routed
     ("browser_driver.py", "PlaywrightDriver.cross_site_submit"): BEHIND,    # its own route handler
     ("browser_driver.py", "PlaywrightDriver.storage_probe"): BEHIND,    # its one way out is the router's port
+    ("browser_driver.py", "PlaywrightDriver.print_html"): NO_TARGET,    # prints a page of ours, offline
     ("safety_gate.py", "GatedAsyncClient.__init__"): BEHIND,        # with a run it sends through it
     ("tool_runner.py", "_spawn"): SHELL,
     ("tool_runner.py", "_ToolRun.launch"): SHELL,

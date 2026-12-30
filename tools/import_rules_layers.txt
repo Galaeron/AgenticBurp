@@ -333,6 +333,7 @@ harness.outside_names
 harness.public_backend_run
 harness.pivot_memory
 harness.plan_dispatch
+harness.report_formats*
 harness.report_generator
 harness.report_negatives
 harness.report_sections

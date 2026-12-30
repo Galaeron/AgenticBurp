@@ -69,7 +69,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
-from harness import server_admission
+from harness import server_admission, server_routes_exports
 from harness.scope_lock import scope_problems
 from harness.telemetry import record_error
 from harness.server_admission import _ACTIVE_TRAFFIC, _admit_active_traffic
@@ -672,6 +672,7 @@ def _reports(srv: Any, run: dict, is_job: bool) -> list[dict]:
         {"key": "writeups", "title": "Write-ups", "format": "json", "scope": "host",
          "path": on_host + "/writeups", "filename": f"writeups-{safe_host}.json",
          "note": "One write-up per proof-bound issue; empty unless writeups.export_markdown is on."},
+        *server_routes_exports.report_rows(base_url, host, host_note),
     ]
     if is_job:
         out.append({"key": "result", "title": "Run result", "format": "json", "scope": "run",

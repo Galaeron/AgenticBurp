@@ -51,6 +51,7 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `POST /observations/{observation_id}/attribution` | Append a new attribution revision (`expected_revision` required) |
 | `GET /report` | Markdown report for a host's findings |
 | `GET /report/sarif` | The same findings as SARIF 2.1.0 |
+| `GET /report/export` | The same findings as another format (`format`): `junit`, `defectdojo`, `hackerone`, `bugcrowd`, `compliance`, `pdf` or `compliance-pdf`; a file, nothing is uploaded (USER_MANUAL, "Reports in other formats") |
 | `POST /findings/suppress` / `DELETE /findings/suppress/{fingerprint}` / `GET /findings/suppressions` | Suppress a finding fingerprint, reverse it, list suppressions |
 | `POST /issues/{host}/merge` / `DELETE /issues/{host}/merge/{source_id}` / `GET /issues/{host}/merges` | Operator override that two issues are one; reverse it; list merges |
 | `GET /findings/{ref}/evidence` | Evidence ledger reconstruction + reproduction recipe |

@@ -1461,6 +1461,7 @@ tab only), and use:
   write-ups, the run's findings and result JSON, and the run's own manifest,
   handoff and target change log. The report, SARIF, leads and write-ups cover
   every stored finding on the host, not only that run. There is no HTML report.
+  The other formats of the next section are listed there too.
 - **New run**: an entry of `server.allowed_hosts` (a host, `host:port`, or IPv6, in
   brackets when it has a port) and the base URL it fills in, budget (nodes, steps,
   chain rounds, discovery caps), roles with their credential headers (sent with
@@ -1519,6 +1520,35 @@ A run sends live traffic, so it is refused (403) until the master switch is on
 and the target is in scope. The page holds no data and loads without a token;
 every `/ui/api/*` read and every change needs the token and passes the same
 cross-site and Origin checks as any other client.
+
+### Reports in other formats
+
+`GET /report/export?url=...&format=...` serves the host's report as a file, with the token and
+the scope parameters of `GET /report/sarif`. The same from the command line, for a pipeline:
+
+```sh
+python -m harness.report_formats --target https://app.example.test/ --format junit --out report.xml --fail-on high
+```
+
+| Format | What it is |
+|---|---|
+| `junit` | JUnit XML: a proven issue fails, a check that ran and held passes, one that could not be made is skipped with its reason. A host where nothing was tested is an error |
+| `defectdojo` | JSON for DefectDojo's "Generic Findings Import". Import it yourself; nothing is uploaded |
+| `hackerone`, `bugcrowd` | A text for each open proven issue, with the platform's fields. Read, complete and paste it. With `--out` a folder with one Markdown file per issue |
+| `compliance` | Proven issues and tested controls by OWASP Top 10 (2021, 2025), OWASP ASVS 5.0.0, PCI DSS 4.0.1, ISO 27001 Annex A and SOC 2. **No audit**: it lists what was not tested first and calls no control passed |
+| `pdf`, `compliance-pdf` | The Markdown report and the compliance view, printed. Needs Chromium (`python -m playwright install chromium`); without it you get a message and the other formats still work |
+
+- Only what the harness proved is shown as proven. JUnit and the submission texts leave other
+  issues out and say how many; DefectDojo gets them as not active, not verified, severity Info.
+- An issue counts as closed when a retest (`python -m harness.issue_retest`) held for every
+  proven place of it and nothing proved it again since. The Markdown and SARIF reports still list it.
+- `--fail-on SEVERITY` sets the exit code: 1 when an open proven issue has that severity or a
+  higher one, 3 when nothing was tested or the newest run did not finish, else 0. Without it: 0.
+  2 is a wrong argument, 4 a PDF without Chromium.
+- The stored checks do not say for which engagement they ran. With `engagement_id`, a clean
+  result on an address outside that engagement's findings is therefore only counted, not shown.
+- In a second DefectDojo import an issue keeps its number, title and description. An issue that
+  was not proven at first gets a new entry once it is proven.
 
 ### Starting a run from a recorded session
 

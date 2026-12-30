@@ -9237,6 +9237,93 @@
         "summary": "Report"
       }
     },
+    "/report/export": {
+      "get": {
+        "description": "The host's report as junit, defectdojo, hackerone, bugcrowd, compliance, pdf or\ncompliance-pdf: a file to download. Nothing is uploaded or submitted.\n\nMade from the issue export /report/sarif uses. 400 for another format, 503 with what\nto install when a PDF is asked for and there is no Chromium.",
+        "operationId": "report_export_report_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "url",
+            "required": true,
+            "schema": {
+              "title": "Url",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "engagement_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 128,
+              "title": "Engagement Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "captured_principal_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Captured Principal Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Export"
+      }
+    },
     "/report/sarif": {
       "get": {
         "description": "The SAME findings /report renders as Markdown, as a SARIF 2.1.0\nJSON document (sarif_adapter.py) instead -- so findings are portable\ninto SARIF-consuming triage/CI tools (a dashboard, a ticketing\npipeline, another scanner's aggregator). sarif_adapter.py\n(export_issues_to_sarif/validate_sarif_shape) was fully built and\ntested (test_sarif_adapter.py) but had no caller anywhere, same\ndead-code pattern as /report's own docstring above. A separate route\n(not a `?format=` switch on /report) so /report's existing Markdown\ncontract stays byte-for-byte untouched. Takes the same `url` query\nparam as /report; a host with no stored findings still gets a\nschema-valid SARIF document with zero results, not an error.\n\nOriginally built directly on group_findings_into_issues +\nexport_issue -- the raw, un-enriched chain -- which silently dropped the\npersisted proof-attempt history (a retest) and any operator merge\noverride (P1.8) that the canonical report_generator.export_issues_for_host\n(and therefore the Markdown /report and the MCP issues resource) already\napply, and ignored the reporting.* surfacing gates /report honors.\nNow built from export_issues_for_host itself (proofs_by_case + merges,\nconfig-gated) so a SARIF consumer sees the SAME view as the Markdown\nreport, not a second, less-complete one. Passing the effective config\napplies an operator's reporting.* gates the same way /report does; SARIF\nhas no \"leads\" section, so a finding the gates would demote is OMITTED\nfrom `results` instead -- never a confirmed/oracle-verified or\nother concrete finding, per each gate predicate's own recall guard. Every\ngate ships OFF, so the default SARIF is byte-identical to the pre-R07\noutput.",

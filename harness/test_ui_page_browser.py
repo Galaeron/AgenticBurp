@@ -145,6 +145,19 @@ class PageTests(unittest.TestCase):
         self.assertGreater(page.locator("#run-body tr.click").count(), before)
         self.assertEqual(self.errors, [])
 
+    def test_a_pdf_is_downloaded_as_the_bytes_the_server_sent(self):
+        page = self.page
+        self.open_run(self.server.run("never"), "Reports")
+        row = page.locator("#run-body tr", has_text="Assessment report as PDF")
+        row.wait_for()
+        self.assertEqual(row.locator("button").all_inner_texts(), ["Download"])     # a PDF is not shown as text
+        with page.expect_download(timeout=60000) as download:
+            row.locator("button").click()
+        self.assertEqual(download.value.suggested_filename, f"{HOST}-report.pdf")
+        content = Path(download.value.path()).read_bytes()
+        self.assertTrue(content.startswith(b"%PDF-") and content.rstrip().endswith(b"%%EOF"))
+        self.assertEqual(self.errors, [])
+
     def test_an_item_that_changes_place_keeps_what_was_opened_and_typed_in_it(self):
         """The agent cards are sorted by their last activity: a redraw moves the element itself."""
         self.page.reload()
