@@ -373,7 +373,7 @@ class TunnelContext:
     async def _visit(self, obs: StorageObservation, seat: TunnelSeat, steps) -> None:
         page = await self.context.new_page()
         page.on("dialog", lambda d: asyncio.ensure_future(_quietly(d.accept())))
-        response = await page.goto(obs.url, timeout=self.probe.page_seconds * 1000, wait_until="load")
+        response = await self.tunnel.goto(page, obs.url, timeout=self.probe.page_seconds * 1000, wait_until="load")
         obs.navigation_status, obs.final_url = (response.status if response else None), page.url
         if response is not None:
             obs.policy = (await response.all_headers()).get("content-security-policy", "")
@@ -412,7 +412,7 @@ class TunnelContext:
     async def empty_page(self) -> Any:
         """A page of the target's origin that nobody was asked for."""
         page = await self.context.new_page()
-        await page.goto(self.probe.empty_url, timeout=self.probe.page_seconds * 1000, wait_until="load")
+        await self.tunnel.goto(page, self.probe.empty_url, timeout=self.probe.page_seconds * 1000, wait_until="load")
         return page
 
     async def workers_say(self, page) -> list[dict]:
@@ -459,7 +459,7 @@ class TunnelContext:
         """To our empty page. The page a logout leads to may only now arrive and take our step's place: then once more."""
         for left in (2, 1, 0):
             try:
-                await page.goto(self.probe.empty_url, timeout=self.probe.page_seconds * 1000)
+                await self.tunnel.goto(page, self.probe.empty_url, timeout=self.probe.page_seconds * 1000)
                 return
             except Exception as e:  # boundary: any other error goes on to the visit's own handler
                 if not left or "interrupted by another navigation" not in str(e):
@@ -504,7 +504,7 @@ class TunnelContext:
                 break
         obs.asked.clear()
         tab = await self.context.new_page()
-        await tab.goto(url, timeout=self.probe.page_seconds * 1000, wait_until="load")
+        await self.tunnel.goto(tab, url, timeout=self.probe.page_seconds * 1000, wait_until="load")
         await tried("new tab", tab)
 
 
