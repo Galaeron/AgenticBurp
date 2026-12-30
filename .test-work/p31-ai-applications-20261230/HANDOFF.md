@@ -3,7 +3,7 @@
 Both parts are built and off as shipped. The result of the full suite is in the report to the verifier, not here.
 
 ## Commits
-P31 `39fa383`, P32 `0601d32`, and what the full suite asked for after them.
+P31 `39fa383`, P32 `0601d32`; after them the test repair `0c059ad`, the search for the assistant `765cb10`, and the merge of round 9's repairs.
 
 ## What was built
 - **P31** `ai_applications_run.py` (once a run, from `engagement_extras`), `validators/assistant_talk.py` (finding, asking,
