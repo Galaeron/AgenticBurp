@@ -1,6 +1,7 @@
 """The team's accounts and which client each host belongs to; the operator's command.
 
     python -m harness.team_accounts add NAME --role reader --client acme-2027 --expires 2027-03-31
+    python -m harness.team_accounts add helper --tool --client acme-2027 --expires 2027-03-31    for a program
     python -m harness.team_accounts list
     python -m harness.team_accounts renew NAME --expires 2027-06-30     a new token; the old one stops
     python -m harness.team_accounts revoke NAME
@@ -20,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
 import re
 import secrets
 import sqlite3
@@ -28,32 +28,13 @@ import sys
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from pathlib import Path
 
-from harness import client_name, store, team_access
+from harness import client_name, team_access
+from harness.team_db import connect, db_path
 
-DB_NAME = "harness_team.db"
 TOKEN_PREFIX = "avt_"
 MAX_DAYS = 366
 _NAME = re.compile(r"[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?")
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS accounts (
-    account_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    role TEXT NOT NULL,
-    clients TEXT NOT NULL,
-    token_sha256 TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    expires_at REAL NOT NULL,
-    revoked_at REAL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_live_name ON accounts(name) WHERE revoked_at IS NULL;
-CREATE TABLE IF NOT EXISTS host_clients (
-    host TEXT PRIMARY KEY,
-    client TEXT NOT NULL,
-    assigned_at REAL NOT NULL
-);
-"""
 
 
 class TeamError(ValueError):
@@ -69,6 +50,7 @@ class Account:
     created_at: float
     expires_at: float
     revoked_at: float | None
+    tool: bool = False       # for a program (harness.mcp_server, harness.change_check), not a person
 
     def state(self, now: float | None = None) -> str:
         if self.revoked_at is not None:
@@ -80,40 +62,11 @@ def _now() -> float:
     return datetime.now(timezone.utc).timestamp()
 
 
-def db_path() -> Path:
-    return Path(store.legacy_store_path()).with_name(DB_NAME)
-
-
-def _check_private(path: Path) -> None:
-    """PermissionError when somebody other than the operator could read or replace the file."""
-    if path.is_symlink():
-        raise PermissionError(f"{path.name} is a link; accounts are not read through it")
-    if os.name != "nt" and path.stat().st_mode & 0o077:
-        raise PermissionError(f"{path.name} is open to other users of this machine; chmod 600 it")
-
-
-def _connect() -> sqlite3.Connection:
-    """The team database, made private before anything is in it."""
-    path = db_path()
-    if not path.exists() and not path.is_symlink():
-        from harness import security
-        path.parent.mkdir(parents=True, exist_ok=True)
-        security.write_private_credential_file(path, "")
-    _check_private(path)
-    conn = sqlite3.connect(path, timeout=10)
-    try:
-        conn.executescript(_SCHEMA)
-    except sqlite3.Error:
-        conn.close()
-        raise
-    return conn
-
-
-_COLUMNS = "account_id, name, role, clients, created_at, expires_at, revoked_at"
+_COLUMNS = "account_id, name, role, clients, created_at, expires_at, revoked_at, tool"
 
 
 def _account(row: tuple) -> Account:
-    return Account(row[0], row[1], row[2], frozenset(c for c in row[3].split(",") if c), *row[4:7])
+    return Account(row[0], row[1], row[2], frozenset(c for c in row[3].split(",") if c), row[4], row[5], row[6], bool(row[7]))
 
 
 def _digest(token: str) -> str:
@@ -130,21 +83,21 @@ def access_for(token: str) -> team_access.Access | None:
         return None
     wanted = _digest(token)
     found = None
-    with closing(_connect()) as conn:
+    with closing(connect()) as conn:
         for row in conn.execute(f"SELECT {_COLUMNS}, token_sha256 FROM accounts"):
-            if secrets.compare_digest(row[7], wanted):
+            if secrets.compare_digest(row[8], wanted):
                 found = _account(row)
         if found is None or found.state() != "active" or found.role not in team_access.ROLES:
             return None
         hosts = dict(conn.execute("SELECT host, client FROM host_clients"))
-    return team_access.Access(found.account_id, found.name, found.role, found.clients, hosts)
+    return team_access.Access(found.account_id, found.name, found.role, found.clients, hosts, found.tool)
 
 
 def client_of(host: object) -> str:
     """The client a host is assigned to, "" for none."""
     if not db_path().exists():
         return ""
-    with closing(_connect()) as conn:
+    with closing(connect()) as conn:
         row = conn.execute("SELECT client FROM host_clients WHERE host = ?",
                            (team_access.host_key(host),)).fetchone()
     return row[0] if row else ""
@@ -193,14 +146,17 @@ def _live(conn: sqlite3.Connection, name: str) -> Account:
     return _account(row)
 
 
-def add(name: str, role: str, clients: list[str], expires: str) -> tuple[Account, str]:
-    """A new account and its token, which is kept nowhere."""
+def add(name: str, role: str, clients: list[str], expires: str, *, tool: bool = False) -> tuple[Account, str]:
+    """A new account and its token, which is kept nowhere. `tool`: for a program, which gets
+    the few routes of server_team_table.TOOL_ROUTES and is never an owner."""
+    if tool and role == team_access.OWNER:
+        raise TeamError("a program is a reader or a tester, never an owner")
     listed, end = _clean_clients(role, clients), _expiry(expires)
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-    with closing(_connect()) as conn, conn:
+    with closing(connect()) as conn, conn:
         try:
-            conn.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?,NULL)",
-                         (secrets.token_hex(8), _clean_name(name), role, listed, _digest(token), _now(), end))
+            conn.execute("INSERT INTO accounts VALUES (?,?,?,?,?,?,?,NULL,?)",
+                         (secrets.token_hex(8), _clean_name(name), role, listed, _digest(token), _now(), end, int(tool)))
         except sqlite3.IntegrityError:
             raise TeamError(f"{name} has an account; revoke it first, or renew it") from None
         return _live(conn, name), token
@@ -209,7 +165,7 @@ def add(name: str, role: str, clients: list[str], expires: str) -> tuple[Account
 def renew(name: str, expires: str) -> tuple[Account, str]:
     """A new token and date for an account; its old token stops."""
     end, token = _expiry(expires), TOKEN_PREFIX + secrets.token_urlsafe(32)
-    with closing(_connect()) as conn, conn:
+    with closing(connect()) as conn, conn:
         account = _live(conn, name)
         conn.execute("UPDATE accounts SET token_sha256 = ?, expires_at = ? WHERE account_id = ?",
                      (_digest(token), end, account.account_id))
@@ -217,7 +173,7 @@ def renew(name: str, expires: str) -> tuple[Account, str]:
 
 
 def revoke(name: str) -> Account:
-    with closing(_connect()) as conn, conn:
+    with closing(connect()) as conn, conn:
         account = _live(conn, name)
         conn.execute("UPDATE accounts SET revoked_at = ? WHERE account_id = ?", (_now(), account.account_id))
     return account
@@ -226,7 +182,7 @@ def revoke(name: str) -> Account:
 def accounts() -> list[Account]:
     if not db_path().exists():
         return []
-    with closing(_connect()) as conn:
+    with closing(connect()) as conn:
         return [_account(r) for r in conn.execute(f"SELECT {_COLUMNS} FROM accounts ORDER BY created_at")]
 
 
@@ -243,13 +199,13 @@ def assign(host: str, client: str, *, only_new: bool = False) -> str:
     if not cleaned:
         raise TeamError("name the client the host belongs to")
     verb = "INSERT OR IGNORE" if only_new else "INSERT OR REPLACE"
-    with closing(_connect()) as conn, conn:
+    with closing(connect()) as conn, conn:
         conn.execute(f"{verb} INTO host_clients VALUES (?,?,?)", (key, cleaned, _now()))
         return conn.execute("SELECT client FROM host_clients WHERE host = ?", (key,)).fetchone()[0]
 
 
 def unassign(host: str) -> bool:
-    with closing(_connect()) as conn, conn:
+    with closing(connect()) as conn, conn:
         return conn.execute("DELETE FROM host_clients WHERE host = ?",
                             (team_access.host_key(host),)).rowcount > 0
 
@@ -257,7 +213,7 @@ def unassign(host: str) -> bool:
 def hosts() -> list[tuple[str, str]]:
     if not db_path().exists():
         return []
-    with closing(_connect()) as conn:
+    with closing(connect()) as conn:
         return [(r[0], r[1]) for r in conn.execute("SELECT host, client FROM host_clients ORDER BY client, host")]
 
 
@@ -269,7 +225,8 @@ def _day(stamp: float) -> str:
 
 def _line(account: Account) -> str:
     sees = ", ".join(sorted(account.clients)) or "every client"
-    return f"{account.name}  {account.role}  {sees}  until {_day(account.expires_at)}  {account.state()}  {account.account_id}"
+    kind = f"{account.role} (tool)" if account.tool else account.role
+    return f"{account.name}  {kind}  {sees}  until {_day(account.expires_at)}  {account.state()}  {account.account_id}"
 
 
 def _print_token(account: Account, token: str) -> None:
@@ -283,7 +240,8 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("add", help="Make an account and print its token once")
     new.add_argument("name")
-    new.add_argument("--role", required=True, choices=team_access.ROLES)
+    new.add_argument("--role", choices=team_access.ROLES, help="needed for a person; a tool is a reader unless you say tester")
+    new.add_argument("--tool", action="store_true", help="for a program: the MCP server or the check of a code change")
     new.add_argument("--client", action="append", default=[], help="a client it may see; repeat for more")
     again = commands.add_parser("renew", help="A new token and date; the old token stops")
     again.add_argument("name")
@@ -301,7 +259,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def _run(args: argparse.Namespace) -> None:
     if args.command == "add":
-        _print_token(*add(args.name, args.role, args.client, args.expires))
+        role = args.role or (team_access.READER if args.tool else "")
+        _print_token(*add(args.name, role, args.client, args.expires, tool=args.tool))
     elif args.command == "renew":
         _print_token(*renew(args.name, args.expires))
     elif args.command == "revoke":

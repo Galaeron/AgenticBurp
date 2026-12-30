@@ -54,7 +54,11 @@ ROUTES: dict[tuple[str, str], Rule] = {
              "GET /engagement/{host}/investigate/{job_id}/result",
              "GET /engagement/{host}/investigate/{job_id}/steer",
              "GET /hosts/{host}/sessions", "GET /issues/{host}/merges"),
+    **_rules(READER, HOST,
+             "GET /automation/hosts/{host}/issues", "GET /automation/hosts/{host}/issues/{issue_id}",
+             "GET /automation/hosts/{host}/coverage"),
     **_rules(READER, READS,
+             "GET /automation/profiles", "GET /automation/runs", "GET /automation/runs/{job_id}",
              "GET /ui/api/overview", "GET /ui/api/agents", "GET /activity",
              "GET /ui/api/runs", "GET /ui/api/runs/{job_id}", "GET /ui/api/runs/{job_id}/findings",
              "GET /ui/api/runs/{job_id}/reports", "GET /ui/api/runs/{job_id}/artifacts/{kind}",
@@ -68,6 +72,7 @@ ROUTES: dict[tuple[str, str], Rule] = {
              "POST /engagement/{host}/investigate/{job_id}/steer",
              "POST /issues/{host}/merge", "DELETE /issues/{host}/merge/{source_id}"),
     **_rules(TESTER, READS,
+             "POST /automation/profiles/{name}/start", "POST /automation/runs/{job_id}/stop",
              "POST /analyze", "POST /analyze/jobs", "POST /analyze/jobs/{job_id}/cancel", "POST /prioritize",
              "POST /findings/suppress", "DELETE /findings/suppress/{fingerprint}",
              "POST /observations/{observation_id}/attribution",
@@ -91,6 +96,11 @@ ROUTES: dict[tuple[str, str], Rule] = {
              "POST /unsafe-agent/runs/{run_id}/pause", "POST /unsafe-agent/runs/{run_id}/cancel",
              "POST /unsafe-agent/runs/{run_id}/resume"),
 }
+
+# A program's account (team_accounts add --tool) gets these of its role's routes and no other.
+TOOL_ROUTES = frozenset({("GET", "/pairing/check"), ("GET", "/ui/api/overview"), ("GET", "/report")}
+                        | {key for key in ROUTES if key[1].startswith("/automation/")})
+TOOL_STARTS = ("POST", "/automation/profiles/{name}/start")
 
 
 def problems(routes) -> list[str]:

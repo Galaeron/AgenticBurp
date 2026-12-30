@@ -56,6 +56,7 @@ class Access:
     role: str
     clients: frozenset[str] = frozenset()
     hosts: Mapping[str, str] = field(default_factory=dict)
+    tool: bool = False      # a program's account (server_team_table.TOOL_ROUTES)
 
     def sees(self, host: object) -> bool:
         if self.role == OWNER:

@@ -310,6 +310,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The unsafe agent's run budgets (unsafe_agent.gates.Limits.from_settings). Any
     # value above zero; the server's POST /settings changes them for the next run
     # and a run's start body may set its own.
+    "team.tool_calls_per_minute": (_PositiveInt, 120),
+    "team.tool_starts_per_hour": (_PositiveInt, 4),
     "unsafe_agent.limits.max_turns": (_PositiveInt, 40),
     "unsafe_agent.limits.max_tokens": (_PositiveInt, 400_000),
     "unsafe_agent.limits.max_sends": (_PositiveInt, 500),

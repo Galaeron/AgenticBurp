@@ -91,6 +91,8 @@ ACTIVE_TRAFFIC_ROUTES = frozenset({
     ("POST", "/active-probe"),
     # The web UI's per-run operating profile start (server_routes_ui): the investigate handler.
     ("POST", "/ui/api/engagement/{host}/investigate"),
+    # A run the operator saved, started by name (server_routes_automation): the investigate handler.
+    ("POST", "/automation/profiles/{name}/start"),
     ("POST", "/unsafe-agent/runs"),
     ("POST", "/unsafe-agent/runs/{run_id}/resume"),
 })

@@ -28,9 +28,12 @@ _BY_ID = {
     "/observations/{observation_id}": ("observation_id",),
     "/test-plans/{plan_id}": ("plan_id",),
     "/analyze/jobs/{job_id}": ("analysis_id",),
+    "/automation/runs/{job_id}": ("job_id",),
 }
-_LISTS = ("/ui/api/overview", "/ui/api/agents", "/activity", "/ui/api/runs", "/findings/suppressions")
+_LISTS = ("/ui/api/overview", "/ui/api/agents", "/activity", "/ui/api/runs", "/findings/suppressions",
+          "/automation/runs", "/automation/profiles")
 _OF_HOST = ("/engagement/{host}", "/engagement/{host}/leads", "/engagement/{host}/handoff", "/engagement/{host}/map",
+            "/automation/hosts/{host}/issues", "/automation/hosts/{host}/coverage",
             "/engagement/{host}/writeups", "/engagement/{host}/access-matrix", "/engagement/{host}/investigate",
             "/hosts/{host}/sessions", "/issues/{host}/merges", "/report?url=https://{host}/",
             "/report/sarif?url=https://{host}/")
@@ -315,7 +318,7 @@ class TokenTests(_World):
 
     def test_what_an_account_is_told_about_itself(self):
         overview = self.get("/ui/api/overview", self.tester).json()
-        self.assertEqual(overview["team"], {"name": "tom", "role": "tester", "clients": ["acme-2027"]})
+        self.assertEqual(overview["team"], {"name": "tom", "role": "tester", "clients": ["acme-2027"], "tool": False})
         self.assertEqual(overview["allowed_hosts"], [ACME])
         self.assertNotIn("team", self.get("/ui/api/overview", self.owner).json())
         self.assertEqual(self.get("/pairing/check", self.reader).json(), {"status": "authenticated"})

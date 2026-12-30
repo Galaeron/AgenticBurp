@@ -698,6 +698,8 @@ class SurfacePrioritizationSettings(BaseModel):
 
 class TeamSettings(BaseModel):
     enabled: bool
+    tool_calls_per_minute: int
+    tool_starts_per_hour: int
 
 
 class ThrottleAdaptiveSettings(BaseModel):

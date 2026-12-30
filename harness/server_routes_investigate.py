@@ -24,7 +24,7 @@ from pydantic import BaseModel as _BaseModel, Field, StrictBool
 
 import harness.arrival_dedupe as _arrival_dedupe
 import harness.run_manifest as _run_manifest
-from harness import review_outcome, security, server_team, store, team_access, tool_runner_tags
+from harness import review_outcome, run_focus, security, server_team, store, team_access, tool_runner_tags
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness import traffic_marker, traffic_marker_check
@@ -579,6 +579,8 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
         job_id = _uuid.uuid4().hex[:12]
         run_context = await _job_run_context(srv, job_id, allowed_hosts, roles, journal_on,
                                              resume.journal_root, journal_key)
+        if routes := getattr(req, "focus_routes", None):   # server_routes_automation.FocusedRequest
+            run_context.focus = run_focus.Focus(routes, req.base_url)
         output_dir = Path(srv.settings.runs.output_dir or srv.harness_dir / 'run-output')
         # The run's handoff + change log, persisted beside the manifest as it runs.
         from harness import run_handoff

@@ -313,6 +313,7 @@ harness.outside_tools.launch
 harness.outside_tools.stage
 harness.source_map*
 harness.source_stage
+harness.run_focus
 harness.source_tools*
 harness.source_fix*
 harness.platform_pack_run
@@ -358,6 +359,9 @@ harness.start_lines
 [tooling]
 # Developer and CI entry points and test support: nothing imports them.
 harness.data_maintenance_cli
+harness.change_check
+harness.harness_client
+harness.mcp_server
 harness.chain_stage_patch
 harness.config_settings_gen
 harness.coverage_evidence_case

@@ -13,6 +13,7 @@ from harness import run_context as _run_context_mod
 from harness import planted_secrets
 from harness import run_journal
 from harness import run_knowledge
+from harness import run_focus
 from harness import run_steering
 from harness import scanner_overlap
 from harness.execution_registry import ExecutionRegistry
@@ -174,7 +175,8 @@ class ChainDiscoveryMixin:
                 **self._discovery_recursion_kw(),
                 **({"per_principal": True} if disc._per_principal else {}),
                 **({"seed_exchanges": args.seed_exchanges} if args.seed_exchanges else {}),
-                **({"source_paths": disc.source.seeds} if disc.source is not None and disc.source.seeds else {}),
+                **({"source_paths": paths} if (paths := [*(disc.source.seeds if disc.source is not None else []),
+                                                         *run_focus.seeds(args.run_context)]) else {}),
                 **({"driver_capture_config": _driver_capture}
                    if _driver_capture.enabled else {}),
                 **({"form_templates_config": _form_templates}
@@ -249,7 +251,7 @@ class ChainDiscoveryMixin:
         if args.run_context is not None:
             args.run_context.surface = disc.state
         planted_secrets.arm(self.settings, args.run_context, args.base_url)
-        if (steer := run_steering.box_of(args.run_context)) is not None:
+        if (steer := run_focus.steer(args.run_context, run_steering.box_of(args.run_context))) is not None:
             disc._worklist_kwargs["steer"] = steer
         if self.settings.concurrency.max_parallel_iterative > 1:
             disc._worklist_kwargs["workers"] = self.settings.concurrency.max_parallel_iterative

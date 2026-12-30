@@ -54,3 +54,67 @@ and no password. Use one of these:
 
 Never send a token over plain HTTP between machines, and never put one in an address: it is not read there.
 Use the port of `server.port` if you changed it.
+
+## Accounts for programs
+
+`--tool` makes an account for a program. It is a `reader` unless you say `--role tester`, and never an owner. It gets
+only the routes below `/automation/`, the report and its own overview, not the page, Burp or the other routes, and it
+is limited to `team.tool_calls_per_minute` and `team.tool_starts_per_hour`.
+
+```sh
+python -m harness.team_accounts add helper --tool --client acme-2027 --expires 2027-03-31
+```
+
+### Saved runs
+
+A tester's program starts only runs you described before. The file is the body of an investigation start as JSON:
+
+```json
+{"base_url": "https://test.acme.example/", "max_nodes": 12, "discovery_max_probes": 800,
+ "roles": [{"role": "user", "headers": {"Cookie": "sid=..."}}]}
+```
+
+```sh
+python -m harness.team_profiles save shop-ci shop-ci.json
+python -m harness.team_profiles list
+python -m harness.team_profiles show shop-ci       # header names, not their values
+python -m harness.team_profiles delete shop-ci
+```
+
+The profile lies in the operator's private file (`harness/harness_team.db`), logins included; delete the JSON file
+afterwards. Saving a run allows nothing by itself: scope, terms, switches and limits are asked at each start.
+
+### An assistant (MCP)
+
+```sh
+HARNESS_ACCOUNT_TOKEN=avt_... python -m harness.mcp_server --server http://127.0.0.1:8787
+```
+
+Enter this command in your assistant's MCP settings; it speaks on standard input and output and opens no port. A reader's
+account offers `list_runs`, `get_run`, `list_issues`, `get_issue`, `get_report` and `get_coverage`; a tester's also
+`list_profiles`, `start_run` and `stop_run` (only runs it started).
+
+Know what you allow: findings go to the assistant's provider when the assistant does not run on your machine, and the
+tested application can write text into them that tries to talk the assistant into something. Every answer is redacted,
+cut and marked as a stranger's data, but a mark is no wall. Use a reader's account, for one client, unless you need more.
+
+### Tests on a code change
+
+```sh
+HARNESS_ACCOUNT_TOKEN=avt_... python -m harness.change_check --source . --since origin/main --profile shop-ci --fail-on medium
+```
+
+It finds the routes the change goes through (the source map; Python, JavaScript, Java, PHP, Ruby, C#), starts the saved
+run for them and waits. The worklist takes these routes only; discovery and the other stages run as the profile says, so give
+that profile small limits. The test application must already run the changed code.
+
+| Code | Meaning |
+|---|---|
+| 0 | every one of these routes was tested, and nothing was proven at or over the threshold |
+| 1 | something was proven at or over the threshold |
+| 2 | it could not test: the change goes through no known route, a route got no conclusive check, no profile, no answer, the run did not finish |
+
+A change of texts alone ends with 2, for nothing was tested. Whether your pipeline accepts 2 is your decision.
+[examples/change-check.yml](examples/change-check.yml) is a workflow to copy. Keep its three locks: no run for pull requests
+from forks, read rights only, and an environment that somebody has to approve. A change is a stranger's text: the check uses
+its route names only when they are plain, and prints nothing a log could read as a command.

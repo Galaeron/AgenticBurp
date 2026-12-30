@@ -41,7 +41,8 @@ ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_ro
                        "server_routes_active",
                        "server_routes_engagement", "server_routes_reports",
                        "server_routes_investigate", "server_routes_steering", "server_routes_data", "server_routes_ui",
-                       "server_routes_unsafe_agent", "server_routes_import")
+                       "server_routes_unsafe_agent", "server_routes_import",
+                       "server_routes_automation")
 
 
 def router_modules() -> tuple:

@@ -107,7 +107,7 @@ class AccountTests(unittest.TestCase):
         with self.assertRaises(team_accounts.TeamError):
             team_accounts.add("alice", "owner", [], SOON)
         with contextlib.closing(sqlite3.connect(team_accounts.db_path())) as conn, self.assertRaises(sqlite3.IntegrityError):
-            conn.execute("INSERT INTO accounts SELECT 'other', name, role, clients, token_sha256, 0, 0, NULL FROM accounts")
+            conn.execute("INSERT INTO accounts SELECT 'other', name, role, clients, token_sha256, 0, 0, NULL, 0 FROM accounts")
 
     def test_a_host_belongs_to_one_client(self):
         self.assertEqual(team_accounts.assign(f"{ACME.upper()}:8443", "acme-2027"), "acme-2027")

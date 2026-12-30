@@ -44,7 +44,8 @@ def overview(srv: HarnessServer) -> dict:
     if access is None:
         return {}
     return {
-        "team": {"name": access.name, "role": access.role, "clients": sorted(access.clients)},
+        "team": {"name": access.name, "role": access.role, "clients": sorted(access.clients),
+                 "tool": access.tool},
         "allowed_hosts": [h for h in srv.orchestrator.allowed_hosts or [] if access.sees(h)],
         "scope_problems": [],
         "active_enabled": bool(srv.orchestrator.validator_registry.active_enabled),

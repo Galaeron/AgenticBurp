@@ -18,6 +18,9 @@ import asyncio
 import logging
 import secrets
 import sqlite3
+import threading
+import time
+from collections import deque
 from typing import Any
 
 from fastapi import HTTPException
@@ -25,7 +28,7 @@ from fastapi.responses import JSONResponse
 from starlette.routing import Match
 
 from harness import team_access, team_accounts
-from harness.server_team_table import HOST, PUBLIC, ROUTES, URL, Rule
+from harness.server_team_table import HOST, PUBLIC, ROUTES, TOOL_ROUTES, TOOL_STARTS, URL, Rule
 
 log = logging.getLogger("harness.server")
 
@@ -40,6 +43,36 @@ def route_of(app: Any, scope: Any) -> tuple[str | None, dict]:
         if match is Match.FULL:
             return getattr(route, "path", ""), child.get("path_params", {})
     return None, {}
+
+
+class ToolPace:
+    """How often each program's account calls and starts runs, in this process."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._times: dict[tuple[str, str], deque[float]] = {}
+
+    def _take(self, key: tuple[str, str], most: int, seconds: float, now: float) -> bool:
+        with self._lock:
+            times = self._times.setdefault(key, deque())
+            while times and now - times[0] >= seconds:
+                times.popleft()
+            if len(times) >= most:
+                return False
+            times.append(now)
+            return True
+
+    def refusal(self, settings: Any, account_id: str, starts: bool, now: float | None = None) -> JSONResponse | None:
+        """The 429 for one call too many, None when it may go on."""
+        now = time.monotonic() if now is None else now
+        if not self._take((account_id, "calls"), settings.tool_calls_per_minute, 60, now):
+            return _refuse(429, "this account's calls of the minute are used up")
+        if starts and not self._take((account_id, "starts"), settings.tool_starts_per_hour, 3600, now):
+            return _refuse(429, "this account's run starts of the hour are used up")
+        return None
+
+
+PACE = ToolPace()
 
 
 def _refuse(status: int, detail: str) -> JSONResponse:
@@ -74,16 +107,22 @@ def _client_refused(access: team_access.Access, rule: Rule, values: dict, reques
 
 
 def _decide(access: team_access.Access, rule: Rule, values: dict, request: Any) -> JSONResponse | None:
+    if access.tool and (request.method, request.scope["harness_route"]) not in TOOL_ROUTES:
+        return _refuse(403, "an account for a program may not do this")
     if not access.at_least(rule.role):
         return _refuse(403, f"the role {access.role} may not do this; it takes {rule.role}")
     if _client_refused(access, rule, values, request):
         return _refuse(404, NOT_FOUND)
+    if access.tool:
+        return PACE.refusal(request.app.state.harness_server.settings.team, access.account_id,
+                            (request.method, request.scope["harness_route"]) == TOOL_STARTS)
     return None
 
 
 async def guard(srv: Any, request: Any, call_next: Any) -> Any:
     """The whole token check of a request while team.enabled is on."""
     path, values = route_of(request.app, request.scope)
+    request.scope["harness_route"] = path
     rule = ROUTES.get((request.method, path)) if path is not None else None
     if path is not None and rule is None:
         return _refuse(403, "this route has no entry in the access table (harness/server_team_table.py)")

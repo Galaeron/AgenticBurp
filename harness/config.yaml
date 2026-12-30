@@ -2477,6 +2477,9 @@ outside_names:
 # The server must stay on 127.0.0.1.
 team:
   enabled: false
+  # Accounts for programs (--tool: harness.mcp_server, harness.change_check; docs/TEAM.md), each account.
+  tool_calls_per_minute: 120
+  tool_starts_per_hour: 4
 
 # Ownership declarations are opt-in and belong in config.local.yaml:
 # authz:
