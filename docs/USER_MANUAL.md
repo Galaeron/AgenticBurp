@@ -1298,3 +1298,26 @@ the body for `POST /engagement/{host}/investigate`. That file holds the credenti
 - Requests are sent again with the identity's latest cookies; one without a login is sent with no cookie at all.
 - Postman: a variable without a value leaves its request out and is named; scripts are never run; bearer, basic and API-key
   authentication are read, any other kind leaves the request out.
+
+### Reading files of the application
+
+Files you hand over yourself (a program for the desktop or the phone, a contract, an archive of such) are read offline:
+
+```sh
+python -m harness.app_files Shop.apk --json report.json --target https://app.example/ --out run.json
+```
+
+- **What it reads.** Electron programs (`app.asar`, alone or inside the program's zip): window settings, what the preload script gives
+  the page, `shell.openExternal`, address schemes, updates over http. Android (APK, AAB): the manifest, network rules, file providers,
+  the texts of the code and the resources. iOS (IPA): `Info.plist`, exceptions of App Transport Security, schemes, entitlements.
+  Solidity sources and ABIs: `tx.origin`, an open `selfdestruct` or change of the owner, the compiler, keys in scripts. In all of them: routes,
+  secrets and the versions of packages, compared with `github_advisories.snapshot_path` if you set one.
+- **What the words mean.** "Shown by the file" needs nothing else; a "lead" needs the server, a device or a person. A value that reads
+  like an example, or stands in a library or a test, is named so. A secret is shown as its kind, place and a masked form, and is
+  never tried.
+- **Nothing is sent, run or unpacked to the disk.** The file counts as hostile: `app_files.*` in `config.yaml` limits its size, what
+  comes out of it, entries, containers inside each other and seconds. What was not read is listed under "Not read".
+- Addresses are compared with `server.allowed_hosts`; those outside are listed only. `--out` writes the body for
+  `POST /engagement/{host}/investigate` with at most 200 GET routes of `--target`: none with a value to fill in or a name that reads like a change.
+- No outside tool is needed. Code that was shrouded, values that a program puts together while it runs, and apps the App Store has encrypted
+  show little: `jadx` or `apktool` help with the first.

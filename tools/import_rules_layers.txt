@@ -284,6 +284,7 @@ harness.orchestrator*
 harness.pattern_memory
 harness.retest_session
 harness.session_import*
+harness.app_files*
 harness.platform_pack_run
 harness.public_backend_run
 harness.pivot_memory
