@@ -150,6 +150,25 @@ def _password_checks(section, factory) -> dict:
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
 
 
+def _platform_packs(switches) -> list:
+    """The packs whose own switch is on, in the order of their names."""
+    from harness.platform_packs import load
+    on = {"aspnet": switches.aspnet, "django": switches.django, "drupal": switches.drupal,
+          "fastapi": switches.fastapi, "flask": switches.flask, "github_enterprise": switches.github_enterprise,
+          "gitlab": switches.gitlab, "go": switches.go, "grafana": switches.grafana, "jenkins": switches.jenkins,
+          "joomla": switches.joomla, "magento": switches.magento, "moodle": switches.moodle,
+          "nestjs": switches.nestjs, "nextjs": switches.nextjs, "php": switches.php,
+          "prestashop": switches.prestashop, "prometheus": switches.prometheus, "rails": switches.rails,
+          "spring_actuator": switches.spring_actuator, "spring_boot": switches.spring_boot, "vault": switches.vault,
+          "wordpress": switches.wordpress}
+    return [pack for name, pack in load().items() if on.get(name) is True]
+
+
+def _platform_limits(per_pack, per_run):
+    from .platform_packs_validator import Limits
+    return Limits(max(0, min(int(per_pack), 160)), max(0, min(int(per_run), 240)))
+
+
 SPECS: dict[str, _Spec] = {
     "sqlmap": (".sqlmap:SqlmapValidator", lambda s, f: {
         "binary": s.binary, "timeout_seconds": s.timeout_seconds,
@@ -349,6 +368,10 @@ SPECS: dict[str, _Spec] = {
     # a login, on hosted databases and file stores the run's texts name. Default off.
     "public_backends": (".public_backend_validator:PublicBackendValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "shared_projects": s.shared_projects or ()}),
+    # Known platforms; runs once from the engagement's legs stage (platform_pack_run). Default off.
+    "platform_packs": (".platform_packs_validator:PlatformPacksValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts, "packs": _platform_packs(s.packs),
+        "limits": _platform_limits(s.max_requests_per_pack, s.max_requests)}),
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
@@ -424,7 +447,7 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "prompt_canary", "public_backends", "browser_messages",
+    "prompt_canary", "public_backends", "platform_packs", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",
     "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",

@@ -1,0 +1,32 @@
+name: flask
+label: Flask
+signs:
+  - {kind: header, name: server, pattern: '^Werkzeug/'}
+  - {kind: cookie, name: session, pattern: '^\.?[\w-]+\.[\w-]{6}\.[\w-]{27}$'}
+items:
+  - id: flask-console
+    title: The console of the debugger is open (seen, not used)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-489
+    severity: high
+    fix: Never run with debug=True on a server others can reach.
+    source: https://werkzeug.palletsprojects.com/en/stable/debug/
+    paths: [/console]
+    markers: ['<title>Console // Werkzeug Debugger</title>', 'EVALEX\s*=\s*true', 'SECRET\s*=\s*"\w+"']
+  - id: flask-example-key
+    title: Session cookies are signed with a key printed in the documentation
+    proof: signed
+    control: made_up_key
+    class: crypto
+    cwe: CWE-1392
+    severity: high
+    fix: Set a long random SECRET_KEY; every session ends with that.
+    source: https://flask.palletsprojects.com/en/stable/config/#SECRET_KEY
+    paths: [/, /login]
+    scheme: itsdangerous_session
+    cookie: session
+    keys:
+      - {what: the key of the Flask tutorial, key: dev}
+      - {what: the key of the Flask quickstart, key: "_5#y2L\"F4Q8z\n\xec]/"}

@@ -1,0 +1,61 @@
+name: grafana
+label: Grafana
+signs:
+  - {kind: cookie, pattern: '^grafana_session(_expiry)?$'}
+  - {kind: path, pattern: '^/public/(build|img/grafana_)|^/api/(dashboards|datasources|frontend/settings)\b'}
+  - {kind: text, pattern: '<title>Grafana</title>|window\.grafanaBootData'}
+fixed:
+  - path: /api/health
+    markers: ['"database"\s*:\s*"(ok|failing)"', '"commit"\s*:', '"version"\s*:']
+items:
+  - id: grafana-datasources
+    title: The data sources with their addresses and accounts are readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: auth
+    cwe: CWE-306
+    severity: high
+    fix: Set auth.anonymous enabled = false, and never give the anonymous user the role Admin.
+    source: https://grafana.com/docs/grafana/latest/developers/http_api/data_source/
+    paths: [/api/datasources]
+    markers: ['\A\s*\[\s*\{"id":\d+,"uid":', '"typeName"\s*:', '"access"\s*:\s*"(proxy|direct)"']
+    count: /
+  - id: grafana-dashboards
+    title: The dashboards are readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: auth
+    cwe: CWE-306
+    severity: medium
+    fix: Set auth.anonymous enabled = false, unless these dashboards are meant for everyone.
+    source: https://grafana.com/docs/grafana/latest/setup-grafana/configure-security/configure-authentication/anonymous-auth/
+    paths: [/api/search]
+    markers: ['\A\s*\[\s*\{"id":\d+,"uid":', '"type"\s*:\s*"dash-(db|folder)"', '"uri"\s*:']
+    count: /
+  - id: grafana-metrics
+    title: The server's own figures are readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: low
+    fix: Set basic_auth_username and basic_auth_password under [metrics].
+    source: https://grafana.com/docs/grafana/latest/setup-grafana/set-up-grafana-monitoring/
+    paths: [/metrics]
+    markers: ['(?m)^# TYPE grafana_', '(?m)^grafana_build_info\{']
+  - id: grafana-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://grafana.com/docs/grafana/latest/developers/http_api/other/
+    paths: [/api/health]
+    json: [database, version]
+    markers: ['"database"\s*:']
+    setting: '"version"\s*:\s*"(\d+(?:\.\d+)+)'
+    ecosystem: go
+    package: github.com/grafana/grafana

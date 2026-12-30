@@ -822,6 +822,39 @@ class ValidatorsPathTraversalSettings(BaseModel):
     timeout: int | float
 
 
+class ValidatorsPlatformPacksPacksSettings(BaseModel):
+    aspnet: bool
+    django: bool
+    drupal: bool
+    fastapi: bool
+    flask: bool
+    github_enterprise: bool
+    gitlab: bool
+    go: bool
+    grafana: bool
+    jenkins: bool
+    joomla: bool
+    magento: bool
+    moodle: bool
+    nestjs: bool
+    nextjs: bool
+    php: bool
+    prestashop: bool
+    prometheus: bool
+    rails: bool
+    spring_actuator: bool
+    spring_boot: bool
+    vault: bool
+    wordpress: bool
+
+
+class ValidatorsPlatformPacksSettings(BaseModel):
+    enabled: bool
+    max_requests_per_pack: int
+    max_requests: int
+    packs: ValidatorsPlatformPacksPacksSettings
+
+
 class ValidatorsPrototypePollutionSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -925,6 +958,7 @@ class ValidatorsSettings(BaseModel):
     identity_drift: ValidatorsIdentityDriftSettings
     workflow_misuse: ValidatorsWorkflowMisuseSettings
     public_backends: ValidatorsPublicBackendsSettings
+    platform_packs: ValidatorsPlatformPacksSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
@@ -1478,6 +1512,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['identity_dr
 def validator_section(validators: ValidatorsSettings, name: Literal['workflow_misuse']) -> ValidatorsWorkflowMisuseSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['public_backends']) -> ValidatorsPublicBackendsSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['platform_packs']) -> ValidatorsPlatformPacksSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_race']) -> ValidatorsUniquenessRaceSettings: ...
 @overload

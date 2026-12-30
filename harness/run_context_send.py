@@ -423,6 +423,23 @@ async def timed_send(transport, client, hop: SendHop, wait_seconds: float):
     return response, (marks.get("answered", _send_clock()) - marks.get("sent", started)) * 1000.0
 
 
+async def first_bytes_send(client, hop: SendHop, limit: int):
+    """The answer of a bodiless read with at most `limit` bytes of its body; the rest is never read. No packed
+    answer is asked for: a packed one would open into more than was read."""
+    import httpx
+    headers = {**{k: v for k, v in (hop.send_headers or {}).items() if k.lower() != "accept-encoding"},
+               "Accept-Encoding": "identity"}
+    kept = b""
+    async with client.stream(hop.method, hop.url, headers=headers) as resp:
+        async for chunk in resp.aiter_raw():
+            kept += chunk
+            if len(kept) >= limit:
+                break
+        fields = [(k, v) for k, v in resp.headers.multi_items()
+                  if k.lower() not in ("content-encoding", "transfer-encoding", "content-length")]
+        return httpx.Response(resp.status_code, headers=fields, content=kept[:limit], request=resp.request)
+
+
 def send_failed(transport, call: SendCall, url: str, exc: BaseException):
     """The outcome of a hop whose send raised (DestinationBlocked: nothing was sent)."""
     if isinstance(exc, DestinationBlocked):
@@ -456,6 +473,8 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
     observations = getattr(ctx, "observations", None)
     if observations is not None:
         observations.observe_certificate(url, resp)
+        if not call.host_name:
+            observations.note_asked(hop.method, url, resp.status_code)
     if call.host_name:      # the rest describes the URL's own site
         global_throttle.observe_response(ScopePolicy.origin_of(url), resp.status_code, dict(resp.headers))
         return

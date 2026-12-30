@@ -68,6 +68,7 @@ def _registered_names() -> set[str]:
                                                 "jndi_injection": {"enabled": True},
                                                 "prompt_canary": {"enabled": True},
                                                 "public_backends": {"enabled": True},
+                                                "platform_packs": {"enabled": True},
                                                 "code_eval": {"enabled": True},
                                                 "argument_option": {"enabled": True},
                                                 "page_directives": {"enabled": True}}})
@@ -142,7 +143,7 @@ class DriveLegTableTests(unittest.TestCase):
             self.assertIn(name, _LEG_CONFIRMATIONS)
         self.assertEqual(set(UNDRIVEN_ROW_CONFIRMATIONS),
                          {"crypto", "recon", "web_cache_poisoning", "subdomain_takeover",
-                          "workflow_misuse", "public_backends"})
+                          "workflow_misuse", "public_backends", "platform_packs"})
         for name, why in UNDRIVEN_ROW_CONFIRMATIONS.items():
             self.assertNotIn(name, _LEG_CONFIRMATIONS)
             self.assertTrue(why.strip(), name)

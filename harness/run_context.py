@@ -85,7 +85,7 @@ from harness.run_context_send import (  # noqa: E402
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
     _session_expired_message, _take_send, _SEARCH_CAPABILITIES, _headers_to_send, host_name_refusal,  # noqa: F401
     _OWN_HOST_CAPABILITIES,  # noqa: F401
-    timed_send, _CANCEL_POLL_S, _send_clock, WITHHELD, _kept_answer,  # noqa: F401
+    first_bytes_send, timed_send, _CANCEL_POLL_S, _send_clock, WITHHELD, _kept_answer,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -420,7 +420,7 @@ class TargetTransport:
                   allow_framing_headers=allow_framing_headers)
         # A proof by delay judges each answer, and one that may hold other people's data is
         # asked for once: neither is resent.
-        if request.wait_seconds is not None or request.answer_note is not None:
+        if request.wait_seconds is not None or request.answer_note is not None or request.first_bytes is not None:
             outcome = await self._execute(request, **kw)
             self.observe(request, outcome, capability=capability, case_ref=case_ref)
             return outcome
@@ -485,6 +485,9 @@ class TargetTransport:
                     started = time.perf_counter()
                     if request.wait_seconds is not None:
                         resp, elapsed_ms = await timed_send(self, client, hop, request.wait_seconds)
+                    elif request.first_bytes is not None:
+                        resp = await first_bytes_send(client, hop, request.first_bytes)
+                        elapsed_ms = (time.perf_counter() - started) * 1000.0
                     else:
                         resp = await client.request(method, hop.url, headers=hop.send_headers or None,
                                                     content=wire_content(request, hop.body))

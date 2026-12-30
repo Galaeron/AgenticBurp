@@ -34,7 +34,7 @@ def split_set_cookie(value: str) -> list[str]:
 WITHHOLDING_CAPABILITIES = frozenset({
     "public_backends", "oauth_flow", "reset_flow", "session_puzzling", "parallel_sessions", "computable_ids",
     "lookalike_name", "captcha_bypass", "passkey", "password_checks",
-    "browser_storage"})
+    "browser_storage", "platform_packs"})
 
 
 @dataclass
@@ -64,6 +64,9 @@ class TypedRequest:
     # nothing is resent. Everything else of the send is recorded as ever. Only the
     # capabilities in WITHHOLDING_CAPABILITIES may ask for it: for others it is ignored.
     answer_note: "Callable[[int, str], str] | None" = field(default=None, compare=False, repr=False)
+    # Set when only the start of the answer matters (a memory dump is known by its first bytes): the body is
+    # read up to this many bytes and the connection is closed there (run_context_send.first_bytes_send).
+    first_bytes: int | None = None
 
 
 def binary_request(method: str, url: str, headers: dict, data: bytes, **kw) -> "TypedRequest":

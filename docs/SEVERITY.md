@@ -169,6 +169,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | photo_location | H | N | N | U | L/N/N | L/N/N | 3.7 low |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
+| platform_exposure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | public_backend_exposure | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | query_language_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |

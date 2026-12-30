@@ -1,0 +1,72 @@
+name: spring_actuator
+label: Spring Boot Actuator
+signs:
+  - {kind: cookie, name: JSESSIONID}
+  - {kind: header, name: x-application-context}
+  - {kind: header, name: content-type, pattern: 'application/vnd\.spring-boot\.actuator'}
+  - {kind: path, pattern: '^/actuator(/|$)'}
+  - {kind: text, pattern: '<h1>Whitelabel Error Page</h1>|"timestamp":"[^"]+","status":\d{3},"error":"[^"]+","path":"'}
+fixed:
+  - path: /actuator/health
+    markers: ['^\s*\{', '"status"\s*:\s*"(UP|DOWN|OUT_OF_SERVICE|UNKNOWN)"']
+items:
+  - id: actuator-heapdump
+    title: The memory of the application can be downloaded (only its first bytes were read)
+    proof: dump
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-528
+    severity: critical
+    fix: Take heapdump out of management.endpoints.web.exposure.include and require a login for the rest; change every key the application holds.
+    source: https://docs.spring.io/spring-boot/api/rest/actuator/heapdump.html
+    paths: [/actuator/heapdump]
+    markers: ['\AJAVA PROFILE 1\.0\.\d']
+  - id: actuator-env
+    title: The environment and the settings are readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: high
+    fix: Take env out of management.endpoints.web.exposure.include, or require a login.
+    source: https://docs.spring.io/spring-boot/api/rest/actuator/env.html
+    paths: [/actuator/env]
+    json: [activeProfiles, propertySources]
+    markers: ['"name"\s*:\s*"(systemProperties|systemEnvironment|server\.ports)"']
+    count: propertySources
+  - id: actuator-requests
+    title: The last requests of other visitors are readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-200
+    severity: high
+    fix: Take httpexchanges (httptrace before version 3) out of management.endpoints.web.exposure.include.
+    source: https://docs.spring.io/spring-boot/api/rest/actuator/httpexchanges.html
+    paths: [/actuator/httpexchanges, /actuator/httptrace]
+    markers: ['\A\s*\{\s*"(exchanges|traces)"\s*:\s*\[\s*\{', '"request"\s*:\s*\{', '"timestamp"\s*:']
+  - id: actuator-threads
+    title: The state of every thread is readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: medium
+    fix: Take threaddump out of management.endpoints.web.exposure.include.
+    source: https://docs.spring.io/spring-boot/api/rest/actuator/threaddump.html
+    paths: [/actuator/threaddump]
+    json: [threads]
+    markers: ['"threadName"\s*:', '"stackTrace"\s*:']
+    count: threads
+  - id: actuator-mappings
+    title: Every address of the application is listed
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: low
+    fix: Take mappings out of management.endpoints.web.exposure.include.
+    source: https://docs.spring.io/spring-boot/api/rest/actuator/mappings.html
+    paths: [/actuator/mappings]
+    json: [contexts]
+    markers: ['"mappings"\s*:\s*\{', '"predicate"\s*:']

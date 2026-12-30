@@ -46,6 +46,7 @@ MAX_SCANNED_BODY = 512 * 1024
 REFUSED_FILE_STATUSES = frozenset({403, 406, 415, 451})
 MAX_REFUSED_FILES = 500
 MAX_NAMED_HOSTS = 200
+MAX_ASKED = 20_000
 _FILE_NAME = re.compile(r"/[^/]*[^/.][^/]*\.[A-Za-z0-9]{1,8}$")
 
 _PEM_RE = re.compile(
@@ -147,6 +148,7 @@ class RunObservations:
         self._targets: dict[tuple[str, str, str], list[str]] = {}
         self._keys: list[tuple[str, str, str, str]] = []   # (source url, kind, kid, material)
         self._refused: dict[str, None] = {}                # file URLs, in order seen
+        self._asked: dict[str, int] = {}                   # address of a GET -> its last status
         self._hosts: dict[str, str] = {}                   # host name -> where it was named
         self._certificates: set[str] = set()               # origins whose certificate was read
 
@@ -192,6 +194,19 @@ class RunObservations:
         """Host names the target gave, and where: "redirect" or "certificate"."""
         with self._lock:
             return dict(self._hosts)
+
+    def note_asked(self, method: str, url: str, status) -> None:
+        """An address the run asked for, so that no other check asks for one that is known to be absent."""
+        if (method or "").upper() != "GET" or not isinstance(status, int):
+            return
+        with self._lock:
+            if url in self._asked or len(self._asked) < MAX_ASKED:
+                self._asked[url] = status
+
+    def asked_status(self, url: str) -> int | None:
+        """The status of the run's last GET of exactly this address; None when it was not asked."""
+        with self._lock:
+            return self._asked.get(url)
 
     def observe_certificate(self, url: str, response) -> None:
         """The names in the certificate the answer came with, once per origin. Never raises."""

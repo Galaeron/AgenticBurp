@@ -67,6 +67,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A declared workflow's step skipped, repeated or done by another principal and the
     # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
     "workflow_circumvention",
+    # platform packs (P28): a page or setting of a known platform that no visitor should get (CWE-497).
+    "platform_exposure",
     # public-backends (P12): a hosted database or file store the page reads itself hands a
     # test identity's private data to a visitor (CWE-862): public_backend_validator.
     "public_backend_exposure",
@@ -361,6 +363,7 @@ _SYNONYMS: dict[str, str] = {
     "edge-side include injection": "page_directive_injection",
     "edge side include injection": "page_directive_injection",
     "public_backend_exposure": "public_backend_exposure",
+    "platform_exposure": "platform_exposure", "platform exposure": "platform_exposure",
     "public backend exposure": "public_backend_exposure",
     "type_confusion": "type_confusion", "type confusion": "type_confusion",
     "oauth_redirect_address": "oauth_redirect_address", "oauth redirect address": "oauth_redirect_address",

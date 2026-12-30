@@ -1,0 +1,64 @@
+name: moodle
+label: Moodle
+signs:
+  - {kind: cookie, pattern: '^MoodleSession\w*$'}
+  - {kind: path, pattern: '^/(theme/(styles|image|yui_combo|javascript)\.php|lib/javascript\.php)'}
+  - {kind: text, pattern: '<meta name="keywords" content="moodle,|\bM\.cfg = \{|<form id="installform"'}
+fixed:
+  - path: /admin/environment.xml
+    markers: ['<COMPATIBILITY_MATRIX>', '<MOODLE version="']
+items:
+  - id: moodle-settings-backup
+    title: A copy of the settings file is served as text
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-530
+    severity: high
+    fix: Delete the copy, then change the password of the database.
+    source: https://docs.moodle.org/en/Configuration_file
+    paths: [/config.php.bak, /config.php.old, /config.php.save, /config.php~, /config.txt]
+    markers: ['\$CFG->dbpass\s*=', '\$CFG->dataroot\s*=']
+    names: '(?m)^\s*\$CFG->(\w+)\s*='
+  - id: moodle-installer
+    title: The installer is still open (seen, nothing sent)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Finish the installation, or take the site off the network until then.
+    source: https://docs.moodle.org/en/Installing_Moodle
+    paths: [/install.php]
+    password_page: true
+    markers: ['<title>[^<]*Moodle \d[^<]*</title>', '<form id="installform" method="post" action="install\.php">']
+  - id: moodle-installer-version
+    title: The installer tells the version
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://moodledev.io/general/releases
+    paths: [/install.php]
+    markers: ['<title>[^<]*Moodle \d', '<form id="installform"']
+    setting: '<title>[^<]*Moodle (\d+(?:\.\d+)+)'
+    ecosystem: composer
+    package: moodle/moodle
+  - id: moodle-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://moodledev.io/general/releases
+    paths: [/lib/upgrade.txt]
+    markers: ['\A\s*This files? describes API changes in core', '=== \d+\.\d+ ===']
+    setting: '\A[^=]*=== (\d+(?:\.\d+)+) ==='       # since 4.5 the file starts otherwise and tells no version
+    ecosystem: composer
+    package: moodle/moodle

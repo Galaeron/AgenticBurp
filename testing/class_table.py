@@ -28,7 +28,7 @@ _LABEL_NAMES = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
 _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
         "idor", "bfla", "path_traversal", "csrf", "websocket", "client_request_path",
-        "public_backend_exposure", "script_inclusion", "cross_site_leak", "stored_credential", "oauth_redirect_address",
+        "public_backend_exposure", "platform_exposure", "script_inclusion", "cross_site_leak", "stored_credential", "oauth_redirect_address",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade", "reset_account_swap",
         "computable_identifier",
         "photo_location",

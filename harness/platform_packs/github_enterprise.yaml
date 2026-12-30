@@ -1,0 +1,48 @@
+name: github_enterprise
+label: GitHub Enterprise Server
+signs:
+  - {kind: header, name: x-github-enterprise-version, pattern: '^\d'}
+  - {kind: cookie, pattern: '^_gh_ent$'}
+  - {kind: text, pattern: '<title>[^<]*GitHub Enterprise'}
+fixed:
+  - path: /api/v3/meta
+    markers: ['"installed_version"\s*:\s*"\d', '"verifiable_password_authentication"\s*:']
+items:
+  - id: github-enterprise-accounts
+    title: The list of accounts is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: auth
+    cwe: CWE-306
+    severity: medium
+    fix: Switch private mode on in the management console.
+    source: https://docs.github.com/en/enterprise-server@latest/admin/configuring-settings/hardening-security-for-your-enterprise/enabling-private-mode
+    paths: [/api/v3/users]
+    markers: ['\A\s*\[\s*\{\s*"login"\s*:', '"node_id"\s*:', '"site_admin"\s*:']
+    count: /
+  - id: github-enterprise-repositories
+    title: Repositories are readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: auth
+    cwe: CWE-306
+    severity: medium
+    fix: Switch private mode on in the management console.
+    source: https://docs.github.com/en/enterprise-server@latest/rest/repos/repos#list-public-repositories
+    paths: [/api/v3/repositories]
+    markers: ['\A\s*\[\s*\{', '"full_name"\s*:', '"node_id"\s*:', '"private"\s*:']
+    count: /
+  - id: github-enterprise-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; private mode hides the number.
+    source: https://docs.github.com/en/enterprise-server@latest/rest/meta/meta
+    paths: [/api/v3/meta]
+    json: [installed_version, verifiable_password_authentication]
+    markers: ['"installed_version"']
+    setting: '"installed_version"\s*:\s*"(\d+(?:\.\d+)+)"'
