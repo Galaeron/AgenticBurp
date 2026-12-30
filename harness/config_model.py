@@ -311,6 +311,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The unsafe agent's run budgets (unsafe_agent.gates.Limits.from_settings). Any
     # value above zero; the server's POST /settings changes them for the next run
     # and a run's start body may set its own.
+    "team.tool_calls_per_minute": (_PositiveInt, 120),
+    "team.tool_starts_per_hour": (_PositiveInt, 4),
     "unsafe_agent.limits.max_turns": (_PositiveInt, 40),
     "unsafe_agent.limits.max_tokens": (_PositiveInt, 400_000),
     "unsafe_agent.limits.max_sends": (_PositiveInt, 500),
@@ -519,13 +521,14 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
         typed = config_model(config_path).model_validate(_without_deprecated(cfg))
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
-    from harness import backup_settings, client_name, config_schema
+    from harness import backup_settings, client_name, config_schema, team_access
     result = config_schema.validate_config(cfg)
     if result.errors:
         raise ConfigError(result.errors)
     try:
         backup_settings.of_settings(typed)
         client_name.client_id(cast(Any, typed).engagement.client)
+        team_access.check_settings(typed)
     except ValueError as e:
         raise ConfigError([str(e)]) from None
     return typed

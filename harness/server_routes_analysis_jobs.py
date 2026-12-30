@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException
 
-from harness import security, store, tool_runner_tags
+from harness import security, server_team, store, team_access, tool_runner_tags
 from harness.api_models import AnalysisJob, documented
 from harness.models import AnalysisRequest
 from harness.run_context import CANCEL_OPERATOR
@@ -66,7 +66,7 @@ def _finish(srv: HarnessServer, job: dict, task: asyncio.Task) -> None:
 def _known_job(srv: HarnessServer, job_id: str) -> dict:
     srv._evict_analysis_jobs()
     job = srv._ANALYSIS_JOBS.get(job_id)
-    if job is None:
+    if job is None or team_access.hidden(job["host"]):
         raise HTTPException(status_code=404, detail="unknown analysis job")
     return job
 
@@ -76,12 +76,13 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
-    async def run(req: AnalysisRequest, partition: dict, tag: str):
+    async def run(req: AnalysisRequest, partition: dict, tag: str, work: server_team.Work):
         # Every tool this analysis starts carries the job's tag, so the cancel route can
         # stop its process trees.
         tool_runner_tags.bind_run_tag(tag)
-        return await srv.orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,
-                                              **partition)
+        with work.begun():
+            return await work.own(srv.orchestrator.analyze)(
+                req.exchange, req.force_agents, req.attempt_rediscovery, **partition)
 
     @router.post("/analyze/jobs", responses=documented(AnalysisJob))
     async def analysis_job_start(req: AnalysisRequest, authorization: str | None = Header(default=None)):
@@ -94,11 +95,12 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             raise HTTPException(status_code=503, detail="too many analyses are running; retry later",
                                 headers={"Retry-After": "5"})
         partition = admit_analysis(srv, req)
+        work = await asyncio.to_thread(server_team.work_on, srv, req.exchange.url)
         url = security.redact_secrets_in_url(req.exchange.url)
         job: dict = {"job_id": _uuid.uuid4().hex, "host": store.host_of(req.exchange.url), "url": url,
                      "status": "running", "started_at": _time.time(), "finished_at": None,
                      "error": None, "error_status": None, "result": None}
-        task = asyncio.create_task(run(req, partition, _run_tag(job)))
+        task = asyncio.create_task(run(req, partition, _run_tag(job), work))
         job["task"] = task
         srv._ANALYSIS_JOBS[job["job_id"]] = job
         task.add_done_callback(lambda done: _finish(srv, job, done))

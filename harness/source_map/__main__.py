@@ -82,6 +82,13 @@ def change_text(row: dict) -> str:
     return "\n".join(out)
 
 
+def changed(folder: str, since: str, found: SourceMap, limits: Limits) -> dict:
+    """What the change since a commit touches: its files, routes and the checks to run again."""
+    from harness.source_fix import change
+    made = change.since(folder, since, limits)
+    return change.touched(found, made).rows(found, made)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m harness.source_map", description="Read an application's source: routes, dangerous calls and the "
                                      "paths from an input to them. Nothing of it is run, and nothing is sent.")
@@ -95,9 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         found = build(args.folder, limits)
         rows = found.rows()
         if args.since:
-            from harness.source_fix import change
-            made = change.since(args.folder, args.since, limits)
-            rows["change"] = change.touched(found, made).rows(found, made)
+            rows["change"] = changed(args.folder, args.since, found, limits)
             print(change_text(rows["change"]))
         else:
             print(as_text(found, everything=args.all))

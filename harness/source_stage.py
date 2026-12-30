@@ -107,7 +107,7 @@ def shape(path: str) -> re.Pattern[str]:
     return re.compile("[^/]+".join(re.escape(p) for p in parts) + r"/?\Z")
 
 
-def _under(base_url: str, path: str) -> str:
+def under(base_url: str, path: str) -> str:
     """The path below the base address; a source that writes the base itself is not given it twice."""
     own = urlsplit(base_url).path.rstrip("/")
     return path if not own or path == own or path.startswith(own + "/") else own + path
@@ -120,7 +120,7 @@ def compare(run: SourceRun, state: Any, base_url: str, looked: bool) -> None:
     if not looked or len(plain) < _FEW:
         run.known = "not looked at" if not looked else "too few plain routes to say"
         return
-    there = sum(f"GET {normalize_path(_under(base_url, p))}" in state.endpoints for p in plain)
+    there = sum(f"GET {normalize_path(under(base_url, p))}" in state.endpoints for p in plain)
     share = f"{there} of {len(plain)} plain GET routes of the source answer"
     run.known = f"no: only {share}; it may be another version, so its paths may not fit" if there * 3 < len(plain) else f"yes: {share}"
 
@@ -147,14 +147,14 @@ def _has(exchange: HttpExchange, lead: Lead) -> bool:
 
 async def exchange_for(args: Any, state: Any, lead: Lead, exchanges: list[HttpExchange]) -> tuple[HttpExchange | None, str]:
     """(a request that carries the lead's input, or None and why). A GET that no capture shows is asked once."""
-    fits = shape(_under(args.base_url, lead.path))
+    fits = shape(under(args.base_url, lead.path))
     same = [x for x in exchanges if (x.method or "GET").upper() == lead.method and fits.match(urlsplit(x.url).path or "/")]
     if (held := next((x for x in same if _has(x, lead)), None)) is not None:
         return held, ""
     if lead.method != "GET" or lead.where in (rules.BODY, rules.FILE):
         return None, "no capture shows a request with this input, and a write is not made up"
     parts = urlsplit(args.base_url)
-    path = quote(re.sub(r"\{[^}/]*\}", "1", _under(args.base_url, lead.path)), safe="/%:@!$&'()*+,;=~-._")
+    path = quote(re.sub(r"\{[^}/]*\}", "1", under(args.base_url, lead.path)), safe="/%:@!$&'()*+,;=~-._")
     url = same[0].url if same else f"{parts.scheme}://{parts.netloc}{path}"
     if lead.name and lead.where in (rules.QUERY, rules.ANY):
         url += ("&" if urlsplit(url).query else "?") + urlencode({lead.name: "1"})
@@ -227,7 +227,7 @@ async def add_scans(args: Any, disc: Any, settings: Any, report: dict) -> None:
 
 def _raise(state: Any, base_url: str, lead: Lead) -> None:
     """Put the open lead's endpoint to the front of the worklist."""
-    fits = shape(_under(base_url, lead.path))
+    fits = shape(under(base_url, lead.path))
     for endpoint in state.endpoints.values():
         if endpoint.method.upper() == lead.method and fits.match(endpoint.path):
             row = {"class": lead.kind, "input": lead.name, "in": lead.where, "reaches": rules.WORDS[lead.kind]}
@@ -246,7 +246,7 @@ def name_places(findings: list[dict], source: SourceRun | None, base_url: str) -
         if finding.get("confirmed") and places is None:
             path, name = urlsplit(finding.get("url") or "").path or "/", finding.get("parameter_name") or finding.get("parameter") or ""
             leads = [lead for lead in source.leads if lead.kind == canonicalize(finding.get("vulnerability_class") or "")
-                      and lead.method == (finding.get("method") or "GET").upper() and shape(_under(base_url, lead.path)).match(path)
+                      and lead.method == (finding.get("method") or "GET").upper() and shape(under(base_url, lead.path)).match(path)
                      and (not name or not lead.name or name == lead.name)]
             places = [p for lead in leads for p in lead.places][:5]
             finding = dict(finding, source_route=f"{leads[0].method} {leads[0].path}") if leads else finding
@@ -258,4 +258,4 @@ def name_places(findings: list[dict], source: SourceRun | None, base_url: str) -
     return out
 
 
-__all__ = ["BASIS", "CAPABILITY", "Lead", "SourceRun", "add_scans", "compare", "decide", "exchange_for", "finding_of", "leads_of", "name_places", "read", "seed_paths", "shape"]
+__all__ = ["BASIS", "CAPABILITY", "Lead", "SourceRun", "add_scans", "compare", "decide", "exchange_for", "finding_of", "leads_of", "name_places", "read", "seed_paths", "shape", "under"]

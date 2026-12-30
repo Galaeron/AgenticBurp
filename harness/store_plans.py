@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from harness.models import HttpExchange, TestPlan, ValidationSubmission
 from harness import store_findings
 from harness import store_schema
+from harness import store_team
 
 
 def _persist_test_plans_for(host: str, url: str, plans: list[TestPlan]) -> list[TestPlan]:
@@ -74,7 +75,7 @@ def get_test_plan(plan_id: str) -> dict | None:
                       source_exchange_hash, mutation_json, success_signals_json,
                       category, execution_plane, severity, confidence, escalated
                FROM test_plans WHERE plan_id = ?""", (plan_id,)
-        ).fetchone()
+        ).fetchone() if not store_team.hides_plan(conn, plan_id) else None
     finally:
         conn.close()
     if not row:
@@ -291,7 +292,7 @@ def issue_plane_dispatch(plan_id: str, source_exchange_hash: str,
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT source_exchange_hash, status, execution_plane FROM test_plans WHERE plan_id = ?",
-            (plan_id,)).fetchone()
+            (plan_id,)).fetchone() if not store_team.hides_plan(conn, plan_id) else None
         reason = ("unknown_plan" if not row
                   else "wrong_execution_plane" if row[2] != "burp"
                   else "binding_mismatch" if source_exchange_hash != row[0]
@@ -343,7 +344,7 @@ def persist_plane_submission(submission: ValidationSubmission) -> tuple[bool, st
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT source_exchange_hash, status, capability, execution_plane FROM test_plans WHERE plan_id = ?",
-            (submission.plan_id,)).fetchone()
+            (submission.plan_id,)).fetchone() if not store_team.hides_plan(conn, submission.plan_id) else None
         dispatch = conn.execute(
             "SELECT nonce_sha256, consumed_at FROM plane_dispatches WHERE plan_id = ?",
             (submission.plan_id,)).fetchone() if row else None

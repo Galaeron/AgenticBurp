@@ -14,6 +14,7 @@ import time
 import json
 from harness import store_rows
 from harness import store_schema
+from harness import store_team
 from harness import store_writer
 
 
@@ -157,6 +158,8 @@ def ledger_events_for(finding_ref: str, *, engagement_id: str | None = None,
     """All persisted ledger events for one finding, oldest first, as plain
     dicts shaped like LedgerEvent.to_dict() (ready for
     harness.evidence_ledger.ledger_from_store to replay)."""
+    if store_team.hides_reference(finding_ref):
+        return []
     store_writer.drain_deferred_writes()
     conn = store_schema._connect()
     try:
@@ -198,7 +201,7 @@ def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | No
     `finding_refs` short-circuits to `{}` WITHOUT opening a connection at
     all, since there is nothing to fetch."""
     store_writer.drain_deferred_writes()
-    refs = [r for r in dict.fromkeys(finding_refs) if r]
+    refs = [r for r in dict.fromkeys(finding_refs) if r and not store_team.hides_reference(r)]
     if not refs:
         return {}
     conn = store_schema._connect()

@@ -75,7 +75,8 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
         from harness import proof_pictures, store
-        data = await asyncio.to_thread(store.get_evidence_blob, digest) if len(digest) == 64 else None
+        data = (await asyncio.to_thread(lambda: None if store.hides_evidence(digest) else store.get_evidence_blob(digest))
+                if len(digest) == 64 else None)
         if not data or not proof_pictures.is_picture(data):
             raise HTTPException(status_code=404, detail="no picture with this digest")
         return Response(data, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})

@@ -2506,6 +2506,16 @@ outside_names:
   max_requests: 20               # questions to outsiders, all services together (not the DNS ones)
   pause_seconds: 1
 
+# P53. OFF. Accounts for a team (docs/TEAM.md): readers and testers with a token of their own, who
+# see the clients they were given. The operator's token stays the owner of everything.
+# python -m harness.team_accounts makes accounts and says which client a host belongs to.
+# The server must stay on 127.0.0.1.
+team:
+  enabled: false
+  # Accounts for programs (--tool: harness.mcp_server, harness.change_check; docs/TEAM.md), each account.
+  tool_calls_per_minute: 120
+  tool_starts_per_hour: 4
+
 # Ownership declarations are opt-in and belong in config.local.yaml:
 # authz:
 #   owners:

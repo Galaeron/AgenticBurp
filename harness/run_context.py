@@ -847,6 +847,7 @@ class RunContext:
     # The operator's words (run_steering), the web questions left (web_search), the values
     # looked for (planted_secrets); None each while its switch is off.
     steering: Any = field(default=None, repr=False, compare=False)
+    focus: Any = field(default=None, repr=False, compare=False)     # run_focus.Focus: the routes a run is for, None for all
     web_search: Any = field(default=None, repr=False, compare=False)
     planted: Any = field(default=None, repr=False, compare=False)
     surface: Any = field(default=None, repr=False, compare=False)   # the engagement state, whose paths no web question names

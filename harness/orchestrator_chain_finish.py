@@ -568,7 +568,7 @@ class ChainFinishMixin:
     def _finish_result(self, args, disc, legs, wl, rounds_out, cov, *, health, chains, coverage,
                        final_report, server_errors, projection, dispositions,
                        experiment_final_pass) -> dict:
-        from harness import model_cost, planted_secrets, run_steering, source_stage
+        from harness import model_cost, planted_secrets, run_focus, run_steering, source_stage
         return {
             "assessment": health,
             "findings": source_stage.name_places(collect_result_findings(disc.state, args.base_url, [
@@ -630,6 +630,7 @@ class ChainFinishMixin:
                 args.run_context, legs._all_captured, disc._reviewed_captures, outcomes=wl.outcomes),
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
             **model_cost.result_of(args.run_context),
+            **run_focus.result_of(args.run_context, coverage),
             **run_steering.result_of(args.run_context), **planted_secrets.result_of(args.run_context),
             **(disc._knowledge.finish(disc.state, roles=args.roles, captures=legs._all_captured, coverage=coverage)
                if disc._knowledge is not None else {}),

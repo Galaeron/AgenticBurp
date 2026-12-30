@@ -69,7 +69,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
-from harness import server_admission, server_routes_exports
+from harness import server_admission, server_routes_exports, server_team_views, team_access
 from harness.scope_lock import scope_problems
 from harness.telemetry import record_error
 from harness.server_admission import _ACTIVE_TRAFFIC, _admit_active_traffic
@@ -85,7 +85,7 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 # The scripts load in this order (index.html): app.js defines the shared helpers, each
 # view file adds its tab, boot.js starts the page.
 UI_SCRIPTS = ("app.js", "refresh.js", "runs.js", "run_reports.js", "start_import.js", "start.js", "agents.js", "settings.js", "tools.js",
-              "unsafe_limits.js", "unsafe_agent.js", "boot.js")
+              "unsafe_limits.js", "unsafe_agent.js", "team.js", "boot.js")
 UI_FILES: dict[str, tuple[str, str]] = {
     "/ui": ("index.html", "text/html; charset=utf-8"),
     **{f"/ui/{name}": (name, "text/javascript; charset=utf-8") for name in UI_SCRIPTS},
@@ -104,6 +104,8 @@ UI_HEADERS = {
 }
 PROFILE_RUN_PATH = "/ui/api/engagement/{host}/investigate"
 _EVENT_PAYLOAD_CAP = 4000
+_RUN_BOUNDS = {"max_nodes": [1, 100], "step_budget": [1, 64], "max_chain_rounds": [0, 10],
+               "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]}
 
 
 class ProfileRunRequest(InvestigateRequest):
@@ -562,7 +564,7 @@ def _record_row(record: dict, base_url: str | None = None) -> dict:
 def _record_run(srv: Any, run_id: str) -> dict | None:
     """A past run known only by its manifest, shaped like a job (host, base_url, attempts)."""
     record = _record_summary(_read_json(_artifact_path(srv, run_id, "manifest")))
-    if record is None or record["run_id"] != run_id:
+    if record is None or record["run_id"] != run_id or team_access.hidden(record.get("target")):
         return None
     handoff = _read_json(_artifact_path(srv, run_id, "handoff"))
     target = str(record.get("target") or "")
@@ -584,6 +586,8 @@ async def _find_run(srv: Any, job_id: str) -> tuple[dict, bool]:
         return srv._job_store().get_summary(job_id)
     kept = await asyncio.to_thread(stored)
     live = srv._INVESTIGATE_JOBS.get(job_id)
+    if live is not None and team_access.hidden(live["host"]):
+        live = None
     if live is not None and (kept is None or kept["status"] != live["status"] or live.get("persistence_error")
                              or live["status"] in srv._RUNNING_STATUSES):
         return {**JobStatusStore.summary(live), "persistence_error": live.get("persistence_error")}, True
@@ -648,6 +652,11 @@ def _run_leads(srv: Any, attempts: list[str]) -> list[dict]:
     return sorted(latest.values(), key=lambda d: (tier_rank(str(d.get("state") or "lead")), str(d.get("url") or "")))
 
 
+def _artifact_kinds() -> dict[str, tuple[str, str]]:
+    """The run files whoever asks may read: the manifest holds the owner's configuration."""
+    return {k: v for k, v in RUN_ARTIFACTS.items() if k != "manifest" or team_access.limited() is None}
+
+
 def _reports(srv: Any, run: dict, is_job: bool) -> list[dict]:
     """The report outputs for a run, each with the existing route that serves it."""
     job_id, host, base_url = run["job_id"], str(run.get("host") or ""), run.get("base_url") or ""
@@ -680,7 +689,7 @@ def _reports(srv: Any, run: dict, is_job: bool) -> list[dict]:
                     "note": "The job record; its full result is included once the run is terminal."})
     attempts = _attempts(run)
     for run_id in attempts:
-        for kind, (suffix, title) in RUN_ARTIFACTS.items():
+        for kind, (suffix, title) in _artifact_kinds().items():
             path = _artifact_path(srv, run_id, kind)
             if path is not None and path.is_file():
                 out.append({"key": f"{kind}:{run_id}", "format": "json", "scope": "run",
@@ -741,9 +750,13 @@ def _add_overview_route(srv: Any, router: APIRouter) -> None:
         no live egress proof record, an https target, Docker down, an image not built).
         Read-only."""
         srv._require_read_auth(authorization)
-        fields = InvestigateRequest.model_fields
+        defaults = {name: f.default for name, f in InvestigateRequest.model_fields.items()
+                    if isinstance(f.default, (int, bool, str, type(None)))}
+        if team_access.limited() is not None:
+            return {**server_team_views.overview(srv), "run_defaults": defaults, "run_bounds": _RUN_BOUNDS}
         unsafe = unsafe_mode_view(srv.settings)
         return {
+            **server_team_views.owner_of_team(srv),
             "allowed_hosts": list(srv.orchestrator.allowed_hosts or []),
             "scope_problems": scope_problems(srv.orchestrator.allowed_hosts),
             "active_enabled": bool(srv.orchestrator.validator_registry.active_enabled),
@@ -752,10 +765,7 @@ def _add_overview_route(srv: Any, router: APIRouter) -> None:
             "job_retention_seconds": srv._JOB_RETENTION_SECONDS,
             "max_retained_jobs": srv._MAX_RETAINED_TERMINAL_JOBS,
             "max_requests": srv.settings.runs.max_requests,
-            "run_defaults": {name: f.default for name, f in fields.items()
-                             if isinstance(f.default, (int, bool, str, type(None)))},
-            "run_bounds": {"max_nodes": [1, 100], "step_budget": [1, 64], "max_chain_rounds": [0, 10],
-                           "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]},
+            "run_defaults": defaults, "run_bounds": _RUN_BOUNDS,
             # Read-only: no UI route can turn the switch on or change the acknowledgement.
             "alerts": srv.alerts.status(),
             "unsafe_mode": unsafe,
@@ -784,7 +794,8 @@ def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe
         interrupted = [j for j in jobs if j["status"] == "interrupted"]
         resume = await asyncio.to_thread(lambda: {j["job_id"]: _resume_view(srv, j) for j in interrupted})
         output_dir = _output_dir(srv)
-        records = await asyncio.to_thread(run_records.list, output_dir)
+        records = [r for r in await asyncio.to_thread(run_records.list, output_dir)
+                   if not team_access.hidden(r.get("target"))]
         index = await asyncio.to_thread(unsafe_index.runs, output_dir)
         by_id = {r["run_id"]: r for r in records}
         return {"jobs": [_mark_unsafe({**_run_row(srv, j, run_profiles, by_id.get(j["job_id"])),
@@ -793,7 +804,7 @@ def _add_run_routes(srv: Any, router: APIRouter, run_records: RunRecords, unsafe
                 "store_error": stored_error,
                 "records": [_mark_unsafe(_record_row(r), [r["run_id"]], r, index)
                             for r in records if r["run_id"] not in listed],
-                "records_dir": str(output_dir), "record_limit": run_records.limit}
+                "records_dir": "" if team_access.limited() else str(output_dir), "record_limit": run_records.limit}
 
     @router.get("/ui/api/runs/{job_id}")
     async def ui_run(job_id: str, result: bool = True, authorization: str | None = Header(default=None)):
@@ -870,7 +881,7 @@ def _add_run_output_routes(srv: Any, router: APIRouter) -> None:
         redacted. `run_id` picks an attempt of a resumed run; default: the run itself."""
         srv._require_read_auth(authorization)
         from harness import security
-        if kind not in RUN_ARTIFACTS:
+        if kind not in _artifact_kinds():
             raise HTTPException(status_code=404, detail="unknown artifact")
         run, _ = await _find_run(srv, job_id)
         attempts = _attempts(run)
@@ -892,6 +903,8 @@ def _add_run_output_routes(srv: Any, router: APIRouter) -> None:
                             authorization: str | None = Header(default=None)):
         """The run's event log since `since` (this process; redacted)."""
         srv._require_read_auth(authorization)
+        if team_access.limited() is not None:
+            await _find_run(srv, job_id)   # 404 for a run of another client
         return EVENT_LOG.since(job_id, since, limit)
 
 
@@ -909,7 +922,7 @@ def _add_roster_routes(srv: Any, router: APIRouter) -> None:
                            "specialty": str(getattr(agent, "specialty", "") or getattr(agent, "vuln_class", "") or ""),
                            "description": str(getattr(agent, "description", "") or "")[:300]})
         latest: dict[str, dict] = {}
-        for ev in activity_feed.snapshot(limit=500).get("events", []):
+        for ev in server_team_views.activity(activity_feed.snapshot(limit=500)).get("events", []):
             if ev.get("agent"):
                 latest[ev["agent"]] = ev
         return {"coordinator_model": str(getattr(srv.orchestrator, "coordinator_model", "") or ""),
@@ -925,6 +938,8 @@ def _add_roster_routes(srv: Any, router: APIRouter) -> None:
                 continue
             for method in sorted(route.methods or ()):
                 key = (method, route.path)
+                if not server_team_views.may_use(*key):
+                    continue
                 rows.append({"method": method, "path": route.path, "name": route.endpoint.__name__,
                              "summary": _route_summary(route),
                              "active": key in server_admission.ACTIVE_TRAFFIC_ROUTES,

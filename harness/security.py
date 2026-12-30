@@ -560,6 +560,9 @@ def _safe_redacted_header(value):
         return False
 
 
+_ACCOUNT_TOKEN_RE = re.compile(r"avt_[A-Za-z0-9_-]{20,}")     # a token of this harness (team_accounts)
+
+
 def sanitize_text(text, *, known_values=()):
     """Shared inference/export hygiene for recognized secret structures.
 
@@ -602,6 +605,8 @@ def sanitize_text(text, *, known_values=()):
                                   else match[1] + SECRET_VALUE_PLACEHOLDER, result)
     # Idempotence retains the restricted JWT metadata already emitted above.
     result = _HEADER_LINE_RE.sub(_redact_header_line, result)
+    if "avt_" in result:
+        result = _ACCOUNT_TOKEN_RE.sub(SECRET_VALUE_PLACEHOLDER, result)
     for value in known_values:
         if isinstance(value, str) and value:
             result = result.replace(value, SECRET_VALUE_PLACEHOLDER)
@@ -764,6 +769,8 @@ def _guard_wire_records() -> None:
                 record.msg, record.args = _wire_text(record.getMessage()), ()
             except (TypeError, ValueError, KeyError):    # logging itself reports a message that does not format
                 pass
+        elif name == "uvicorn.access" and isinstance(record.args, tuple):   # the server's own line: client, method, address, ...
+            record.args = tuple(sanitize_text(a) if isinstance(a, str) else a for a in record.args)
         return record
     guarded.guards_wire_records = True      # type: ignore[attr-defined]
     logging.setLogRecordFactory(guarded)

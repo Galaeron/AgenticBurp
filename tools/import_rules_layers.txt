@@ -100,6 +100,7 @@ harness.withheld_values
 harness.source_identity
 harness.stated_cookies
 harness.task_graph
+harness.team_access
 harness.telemetry
 harness.trust_fields
 harness.unlabelled_secrets
@@ -164,6 +165,7 @@ harness.knowledge
 harness.run_journal
 harness.self_ownership
 harness.store*
+harness.team_*
 
 [run]
 # The run's policy executor and every way it reaches the target.
@@ -312,6 +314,7 @@ harness.outside_tools.launch
 harness.outside_tools.stage
 harness.source_map*
 harness.source_stage
+harness.run_focus
 harness.source_tools*
 harness.source_fix*
 harness.platform_pack_run
@@ -361,6 +364,9 @@ harness.start_lines
 [tooling]
 # Developer and CI entry points and test support: nothing imports them.
 harness.data_maintenance_cli
+harness.change_check
+harness.harness_client
+harness.mcp_server
 harness.chain_stage_patch
 harness.config_settings_gen
 harness.coverage_evidence_case

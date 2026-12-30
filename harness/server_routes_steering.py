@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, StrictInt
 
-from harness import run_steering
+from harness import run_steering, server_team
 
 if TYPE_CHECKING:
     from harness.server_app import HarnessServer
@@ -45,6 +45,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                                            authorization: str | None = Header(default=None)) -> dict[str, Any]:
         """Give a running job one word: a hint, an endpoint to do first, an address to leave out, an agent to stop."""
         steer = box(host, job_id, authorization)
+        server_team.require_endpoint(req.endpoint)
         try:
             taken = steer.take(req.word, text=req.text, endpoint=req.endpoint, agent=req.agent)
         except run_steering.SteeringRefused as e:

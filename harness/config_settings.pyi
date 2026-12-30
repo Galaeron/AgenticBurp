@@ -362,6 +362,7 @@ class HarnessConfig(BaseModel):
     evidence_pictures: EvidencePicturesSettings
     outside_tools: OutsideToolsSettings
     outside_names: OutsideNamesSettings
+    team: TeamSettings
     authz: AuthzSettings
     analyze: AnalyzeSettings | None
     collaborator: CollaboratorSettings | None
@@ -734,6 +735,12 @@ class SurfacePrioritizationSettings(BaseModel):
     model: str
     temperature: int | float
     max_items_per_call: int
+
+
+class TeamSettings(BaseModel):
+    enabled: bool
+    tool_calls_per_minute: int
+    tool_starts_per_hour: int
 
 
 class ThrottleAdaptiveSettings(BaseModel):
@@ -1599,6 +1606,8 @@ def typed_section(name: Literal['outside_tools'], values: dict[str, Any] | None 
 @overload
 def typed_section(name: Literal['outside_names'], values: dict[str, Any] | None = None) -> OutsideNamesSettings: ...
 @overload
+def typed_section(name: Literal['team'], values: dict[str, Any] | None = None) -> TeamSettings: ...
+@overload
 def typed_section(name: Literal['authz'], values: dict[str, Any] | None = None) -> AuthzSettings: ...
 @overload
 def typed_section(name: Literal['analyze'], values: dict[str, Any] | None = None) -> AnalyzeSettings | None: ...
@@ -1708,6 +1717,8 @@ def section_from(name: Literal['evidence_pictures'], value: Any) -> EvidencePict
 def section_from(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload
 def section_from(name: Literal['outside_names'], value: Any) -> OutsideNamesSettings: ...
+@overload
+def section_from(name: Literal['team'], value: Any) -> TeamSettings: ...
 @overload
 def section_from(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload
@@ -1819,6 +1830,8 @@ def section_of(config: Any, name: Literal['outside_tools']) -> OutsideToolsSetti
 @overload
 def section_of(config: Any, name: Literal['outside_names']) -> OutsideNamesSettings: ...
 @overload
+def section_of(config: Any, name: Literal['team']) -> TeamSettings: ...
+@overload
 def section_of(config: Any, name: Literal['authz']) -> AuthzSettings: ...
 @overload
 def section_of(config: Any, name: Literal['analyze']) -> AnalyzeSettings | None: ...
@@ -1928,6 +1941,8 @@ def section_types_only(name: Literal['evidence_pictures'], value: Any) -> Eviden
 def section_types_only(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload
 def section_types_only(name: Literal['outside_names'], value: Any) -> OutsideNamesSettings: ...
+@overload
+def section_types_only(name: Literal['team'], value: Any) -> TeamSettings: ...
 @overload
 def section_types_only(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload
