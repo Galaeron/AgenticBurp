@@ -129,7 +129,8 @@ class OneLead(unittest.TestCase):
         self.assertNotIn("Ignore", text)
 
     def test_code_of_others_is_low(self):
-        for path, low in (("static/jquery-1.2.js", True), ("vendor/a.php", True), ("a/b.min.js", True), ("app/config.example.yml", True), ("app/main.py", False)):
+        for path, low in (("static/jquery-1.2.js", True), ("vendor/a.php", True), ("a/b.min.js", True), ("app/config.example.yml", True), ("app/main.py", False), ("distance.py", False), ("redistribute.py", False), ("email_template.py", False),
+                          ("app/templates/a.html", False), (".env.example", True), ("config.yml.dist", True), ("settings.sample", True), ("examples/a.py", True)):
             self.assertEqual(bool(why_low(path)), low, path)
 
     def test_a_line_is_read_only_below_the_folder(self):
@@ -288,6 +289,42 @@ class PackageNames(unittest.TestCase):
         bad = packages.PackageReport()
         self.assertEqual(packages.read_locks([("package-lock.json", "{"), ("composer.lock", "[]"), ("poetry.lock", "= ="), ("tests/requirements.txt", "expres==1")], bad), [])
         self.assertEqual(bad.unreadable, ["package-lock.json", "composer.lock", "poetry.lock"])
+
+    def held(self, name, text):
+        return {p.name: (p.held_by, p.mixed) for p in packages.read_locks([(name, text)], packages.PackageReport())}
+
+    def test_two_sources_of_pip_hold_nothing(self):
+        lines = "acme-billing==1.0\nother @ https://git.acme.test/o.zip\n"
+        for head, held in (("--index-url https://pkgs.acme.test/simple\n", ("pkgs.acme.test", False)), ("-i https://pkgs.acme.test/simple\n", ("pkgs.acme.test", False)),
+                           ("--extra-index-url https://pkgs.acme.test/simple\n", ("", True)), ("-i https://pypi.org/simple\n", ("", False)),
+                           ("--index-url=https://pkgs.acme.test/simple\n--extra-index-url=https://pypi.org/simple\n", ("", True))):
+            found = self.held("requirements.txt", head + lines)
+            self.assertEqual((found["acme-billing"], found["other"]), (held, ("git.acme.test", False)), head)
+        self.assertEqual(self.held("requirements.txt", lines + "--extra-index-url https://pkgs.acme.test/simple\n")["acme-billing"], ("", True))    # wherever it stands
+        with mock.patch.object(self, "LOCKS", {"requirements.txt": "--extra-index-url https://pkgs.acme.test/s\nacme-billing==1.0\n"}):
+            report, asked = self.ask(ask_registries=True, lookups=True, services=["pypi_registry"])
+        self.assertEqual((asked, report.unknown_to_the_registry[0]["two_sources_mixed"]), (["/pypi/acme-billing"], True))
+        self.assertIn("takes the higher version", stage.as_text({"packages": report.to_dict()}))
+
+    def test_a_hash_on_the_same_line(self):
+        text = "baz==1 --hash=sha256:aa\nqux==2.0 \\\n    --hash=sha256:bb\n"
+        self.assertEqual({(p.name, p.version) for p in packages.read_locks([("requirements.txt", text)], packages.PackageReport())}, {("baz", "1"), ("qux", "2.0")})
+
+    def test_the_blocks_of_a_gemfile_lock(self):
+        text = ("GIT\n  remote: https://git.acme.test/forked.git\n  revision: abc\n  specs:\n    forked (1.0)\n\nPATH\n  remote: engines/a\n  specs:\n    engine-a (0.1)\n\n"
+                "GEM\n  remote: https://rubygems.org/\n{}  specs:\n    rails (7.0)\n    acme-core (1.0)\n\nGEM\n  remote: https://gems.acme.test/\n  specs:\n    acme-only (1.0)\n")
+        one = self.held("Gemfile.lock", text.format(""))
+        self.assertEqual(one, {"forked": ("git.acme.test", False), "engine-a": ("a folder", False), "rails": ("public", False), "acme-core": ("public", False),
+                               "acme-only": ("gems.acme.test", False)})
+        two = self.held("Gemfile.lock", text.format("  remote: https://gems.acme.test/\n"))
+        self.assertEqual((two["rails"], two["acme-core"], two["acme-only"]), (("", True), ("", True), ("gems.acme.test", False)))
+
+    def test_a_lock_of_yarn_berry(self):
+        rows = {"my-app@workspace:.": "my-app@workspace:.", "@acme/ui@workspace:*, @acme/ui@workspace:packages/ui": "@acme/ui@workspace:packages/ui", "l@link:../l": "l@link:../l",
+                "p@portal:../p": "p@portal:../p", "f@file:./f": "f@file:./f", "typescript@patch:typescript@npm%3A5.0.0#~builtin": "typescript@patch:x",
+                "chalk@npm:^4.0.0": "chalk@npm:4.1.2", "@acme/core@npm:^1.0.0": "@acme/core@npm:1.0.0::__archiveUrl=https%3A%2F%2Fnpm.acme.test%2Fcore.tgz"}
+        text = "__metadata:\n  version: 8\n\n" + "".join(f'"{key}":\n  version: 1.0.0\n  resolution: "{to}"\n  languageName: node\n\n' for key, to in rows.items())
+        self.assertEqual(self.held("yarn.lock", text), {"chalk": ("", False), "@acme/core": ("npm.acme.test", False)})
 
     def test_one_letter_off(self):
         report, _ = asyncio.run(packages.check(self.LOCKS.items()))

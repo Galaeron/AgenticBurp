@@ -10,7 +10,7 @@ from harness.source_map.folder import is_test, shown
 
 SECRET, PACKAGE, OTHER = "leaked_key", "supply_chain", "misconfig"
 _VENDORED = re.compile(r"(?i)(?:^|/)(?:node_modules|bower_components|vendor|third[_-]party|site-packages|dist|\.git)/|\.min\.\w+$|(?:^|/)(?:jquery|bootstrap)[\w.-]*\.js$")
-_WRITTEN = re.compile(r"(?i)(?:^|/)(?:docs?|documentation)/|\.(?:md|rst|adoc|txt|ipynb)$|(?:^|/)[^/]*(?:example|sample|template|dist)[^/]*$")
+_WRITTEN = re.compile(r"(?i)(?:^|/)(?:docs?|documentation)/|\.(?:md|rst|adoc|txt|ipynb)$|(?:^|[/._-])(?:example|sample)s?(?:\.[a-z0-9]+)?$|(?:^|[/.-])(?:template|dist)(?:\.[a-z0-9]+)?$|(?:^|/)(?:examples?|samples?)/")
 _MADE_UP = re.compile(r"(?i)example|dummy|sample|placeholder|change[_-]?me|your[_-]?(?:key|token|secret|password|api)|fake|not[_-]?a[_-]?real|xxxx|1234567|abcdef|<[\w -]+>|\$\{")
 _VERSION = re.compile(r"[^\w.+~:-]")
 

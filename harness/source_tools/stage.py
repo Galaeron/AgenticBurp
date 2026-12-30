@@ -125,7 +125,8 @@ def as_text(report: dict) -> str:
     if names:
         out.append(f"\nPackages: {names['packages']} in {', '.join(names.get('files', [])) or 'no lock file'}; {names.get('held_by_a_private_registry', 0)} held by a private registry.")
         out.extend(f"  {r['name']} ({r['ecosystem']}, {r['file']}) is one letter off {r['one_letter_off']}" for r in names.get("lookalikes", []))
-        out.extend(f"  {r['name']} ({r['ecosystem']}, {r['file']}): the public registry does not know this name" for r in names.get("unknown_to_the_registry", []))
+        out.extend(f"  {r['name']} ({r['ecosystem']}, {r['file']}): the public registry does not know this name"
+                   + ("; its installer looks there too and takes the higher version" if r.get("two_sources_mixed") else "") for r in names.get("unknown_to_the_registry", []))
         if names.get("not_asked"):
             out.append(f"  Registries: {names.get('asked', 0)} names asked; {names['not_asked']}.")
     out.extend(f"{name}: {why}" for name, why in report.get("likelihood", {}).items())

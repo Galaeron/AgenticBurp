@@ -14,7 +14,7 @@ import tomllib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from harness import outside_lookup
 from harness.source_map.folder import is_test, shown
@@ -68,6 +68,7 @@ class Package:
     file: str = ""
     line: int = 0
     held_by: str = ""       # the host its lock file takes it from: a private registry or a repository; "public" for the known ones
+    mixed: bool = False     # its installer looks in a private place and in the public registry, and takes the higher version
 
     @property
     def private(self) -> bool:
@@ -131,8 +132,13 @@ def _yarn_lock(text: str) -> Iterator[Package]:
                 yield Package(NPM, name, version)
             head = line.strip('":').split(",")[0].strip('" ')
             name, version = head[:head.rfind("@")] if head.rfind("@") > 0 else "", ""
+            if re.match(r"(?:workspace|link|portal|file|patch):", head[head.rfind("@", 0, head.find(":")) + 1:]):
+                name = ""           # the project itself, or a folder of it
         elif (m := re.match(r'\s+version:? "?([^"\s]+)', line)):
             version = m[1]
+        elif name and (m := re.match(r'\s+resolution: "[^"]*[:&]__archiveUrl=([^"&]+)', line)):
+            yield Package(NPM, name, version, held_by=_held(NPM, unquote(m[1])))
+            name = ""
         elif (m := re.match(r'\s+resolved "([^"]+)"', line)) and name:
             yield Package(NPM, name, version, held_by=_held(NPM, m[1]))
             name = ""
@@ -156,22 +162,28 @@ def _pipfile_lock(text: str) -> Iterator[Package]:
 
 
 def _requirements(text: str) -> Iterator[Package]:
-    index = ""
+    """`--index-url` alone holds the names. With an `--extra-index-url` pip looks in both and takes the higher version."""
+    main = [m[1] for m in re.finditer(r"(?m)^\s*(?:-i|--index-url)[ =]\s*(\S+)", text)]
+    mixed = bool(re.search(r"(?m)^\s*--extra-index-url[ =]", text))
+    index = "" if mixed or not main or _held(PYPI, main[-1]) == "public" else _held(PYPI, main[-1])
     for number, line in enumerate(text.splitlines(), 1):
-        if m := re.match(r"\s*(?:-i|--index-url|--extra-index-url)[ =](\S+)", line):
-            index = _held(PYPI, m[1]) if _held(PYPI, m[1]) != "public" else index
-        elif m := re.match(r"\s*([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*(?:(==|===|~=|>=|<=|!=|<|>|@)\s*([^\s;,#\\]+))?\s*(?:[;,#\\].*)?$", line):
-            held = _held(PYPI, m[3]) if m[2] == "@" else index
-            yield Package(PYPI, m[1], m[3] or "" if m[2] in ("==", "===") else "", line=number, held_by=held)
+        if m := re.match(r"\s*([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*(?:(==|===|~=|>=|<=|!=|<|>|@)\s*([^\s;,#\\]+))?\s*(?:(?:[;,#\\]|--[a-z]).*)?$", line):
+            direct = m[2] == "@"
+            yield Package(PYPI, m[1], m[3] or "" if m[2] in ("==", "===") else "", line=number, held_by=_held(PYPI, m[3]) if direct else index, mixed=mixed and not direct)
 
 
 def _gemfile_lock(text: str) -> Iterator[Package]:
-    held = ""
+    """GEM is a registry, and one with two remotes mixes them; GIT is a repository, PATH a folder of the project."""
+    block, remotes = "", list[str]()
     for number, line in enumerate(text.splitlines(), 1):
-        if m := re.match(r"  remote: (\S+)", line):
-            held = _held(GEMS, m[1])
+        if line and not line.startswith(" "):
+            block, remotes = line.strip(), []
+        elif m := re.match(r"  remote: (\S+)", line):
+            remotes.append(m[1])
         elif m := re.match(r"    ([A-Za-z0-9][\w.-]*) \(([^)]+)\)$", line):
-            yield Package(GEMS, m[1], m[2], line=number, held_by=held)
+            mixed = block == "GEM" and len({_held(GEMS, one) for one in remotes}) > 1
+            held = "a folder" if block == "PATH" else "" if mixed or not remotes else _held(GEMS, remotes[-1]) if block == "GEM" else _host(remotes[-1]) or "a repository"
+            yield Package(GEMS, m[1], m[2], line=number, held_by=held, mixed=mixed)
 
 
 def _composer_lock(text: str) -> Iterator[Package]:
@@ -207,7 +219,7 @@ def read_locks(files: Iterable[tuple[str, str]], report: PackageReport, most: in
         for p in found[:most]:
             known = out.get((p.ecosystem, p.name.lower(), p.version))
             if known is None or p.private and not known.private:
-                out[p.ecosystem, p.name.lower(), p.version] = Package(p.ecosystem, p.name, shown(p.version)[:60], shown(path), p.line, shown(p.held_by))
+                out[p.ecosystem, p.name.lower(), p.version] = Package(p.ecosystem, p.name, shown(p.version)[:60], shown(path), p.line, shown(p.held_by), p.mixed)
     return list(out.values())[:most]
 
 
@@ -283,8 +295,9 @@ async def check(files: Iterable[tuple[str, str]], *, services: Iterable[str] = (
     report.packages = len(packages)
     report.held_by_a_private_registry = sum(p.private for p in packages)
 
-    def row(p: Package, **more: str) -> dict:
-        return {"ecosystem": p.ecosystem, "name": p.name, "version": p.version, "file": p.file, **({"line": p.line} if p.line else {}), **more}
+    def row(p: Package, **more: Any) -> dict:
+        return {"ecosystem": p.ecosystem, "name": p.name, "version": p.version, "file": p.file, **({"line": p.line} if p.line else {}),
+                **({"two_sources_mixed": True} if p.mixed else {}), **more}
     seen = set()
     for p in packages:
         if not p.private and (other := lookalike(p)) and (p.ecosystem, p.name) not in seen:

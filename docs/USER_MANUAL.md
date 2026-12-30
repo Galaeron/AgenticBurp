@@ -1553,7 +1553,8 @@ A run with a source then holds the result under `crawl_loop.source.scans`; `pyth
 - TruffleHog's own check of keys is off, and no secret stands in a report. `validators.leaked_key` is the only one that asks an issuer.
 - `source.packages` reads lock files (npm, yarn, poetry, uv, pipenv, requirements, Bundler, Composer) and names packages one letter off a known one. With
   `ask_registries: true`, `privacy.external_lookups` and the registry in `engagement_terms.outside_services` (`npm_registry`, `pypi_registry`,
-  `rubygems_registry`, `packagist_registry`) it asks which names the public registry does not know: a stranger could register those. **The registry learns the
+  `rubygems_registry`, `packagist_registry`) it asks which names the public registry does not know: a stranger could register those. A name of a project with
+  a second index (`--extra-index-url`, two sources in a Gemfile.lock) is asked too, for its installer takes the higher version of the two. **The registry learns the
   names it is asked for.** Names your lock file takes from a private registry are never asked. Nothing is registered.
 - Leads that name a CVE are ordered by CISA's list of exploited holes (`kev_check.local_file`) and FIRST's EPSS (`source.likelihood.epss_file`), or from their
   fixed addresses with `privacy.external_lookups`. Both change the order, never a severity.
