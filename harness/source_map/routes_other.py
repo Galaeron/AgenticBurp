@@ -165,7 +165,7 @@ class Net:
         if path is None or found is None:
             self.not_read += 1
             return
-        yield self._given(tree, found, last[3:].upper(), path, found.name if not found.name.startswith("<") else "").guard(locks)
+        yield self._given(tree, found, last[3:].upper(), path, found.name if not found.name.startswith("<") else "").guard([*locks, *_lock_names(found.notes)])
 
 
 class Php:

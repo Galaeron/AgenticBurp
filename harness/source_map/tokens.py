@@ -21,7 +21,7 @@ _NAME = {"js": re.compile(r"[A-Za-z_$#\u0080-\uffff][\w$]*"), "php": re.compile(
          "ruby": re.compile(r"@{0,2}[A-Za-z_\u0080-\uffff]\w*(?:[?!](?!=))?"), "": re.compile(r"@?[A-Za-z_$\u0080-\uffff][\w$]*")}
 _NUMBER = re.compile(r"0[xXbB][0-9a-fA-F_]+[lLuUn]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[lLfFdDmMnuU]*")
 _OPS = re.compile(r">>>=|\.\.\.?|===|!==|\*\*=|<=>|<<=|>>=|&&=|\|\|=|\?\?=|\?->|=>|->|::|==|!=|=~|!~|<=|>=|&&|\|\||\?\?|\?\.|&\.|\+\+|--"
-                  r"|\+=|-=|\*=|/=|%=|&=|\|=|\^=|\*\*|<<|>>|.", re.DOTALL)
+                  r"|\.=(?!=)|\+=|-=|\*=|/=|%=|&=|\|=|\^=|\*\*|<<|>>|.", re.DOTALL)
 _HEREDOC = {"php": re.compile(r"<<<[ \t]*([\"']?)(\w+)\1[ \t]*\r?\n"), "ruby": re.compile(r"<<[~-]?([\"'`]?)([A-Z_]\w*)\1")}
 _REGEX = re.compile(r"/(?![*/])(?:[^\\/\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[a-z]*")
 _BEFORE_REGEX = frozenset({"return", "typeof", "case", "in", "of", "and", "or", "not", "if", "unless", "when", "while"})

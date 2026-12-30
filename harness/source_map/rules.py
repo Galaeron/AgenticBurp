@@ -74,39 +74,56 @@ _NUMBERS = _rx(r"(?:^|\.)(?:int|float|bool|abs|len|round|ord|hash|hex)$", r"^(?:
                r"^\((?i:int|integer|long|short|byte|float|double|bool|boolean|decimal)\)$", r"^(?:intval|floatval|boolval|count|strlen|is_numeric|ctype_digit)$",
                r"\.(?:to_i|to_f|size|length|count|hashCode|isEmpty)$", r"^Integer$", r"(?:^|\.)(?:md5|sha1|sha256|sha512|password_hash|hash|crc32|hexdigest)$",
                r"(?:^|\.)ObjectId$")
-# (language or "", callee, the classes it ends)
-CLEAN: tuple[tuple[str, re.Pattern[str], frozenset[str]], ...] = (
-    ("", _NUMBERS, ALL),
-    (_PY, _rx(r"(?:^|\.)(?:escape|escapejs|format_html|clean|strip_tags|conditional_escape|quoteattr|sanitize_html)$"), frozenset({HTML})),
-    (_PY, _rx(r"^shlex\.(?:quote|split)$", r"^pipes\.quote$", r"(?:^|\.)list2cmdline$"), frozenset({SHELL})),
-    (_PY, _rx(r"(?:^|\.)secure_filename$", r"^os\.path\.basename$", r"(?:^|\.)get_valid_filename$", r"(?:^|\.)safe_join$"), frozenset({PATH})),
-    (_PY, _rx(r"(?:^|\.)(?:quote|quote_plus|urlencode|urlquote)$"), frozenset({REDIRECT, HTML, ADDRESS, PATH})),
-    (_PY, _rx(r"(?:^|\.)(?:url_for|reverse)$", r"^json\.dumps$"), frozenset({REDIRECT})),
-    (_PY, _rx(r"(?:^|\.)(?:escape_string|quote_ident|Identifier|Literal|quote_name)$"), frozenset({SQL})),
-    (_JS, _rx(r"(?:^|\.)(?:escapeHtml|escapeHTML|sanitizeHtml|sanitize|encode|encodeHTML|escape)$", r"^(?:he|_|lodash|validator|DOMPurify|xss)\.(?:escape|encode|sanitize)$",
-              r"^(?:xss|escape-html|sanitize-html|entities\.\w+)$"), frozenset({HTML})),
-    (_JS, _rx(r"^encodeURI(?:Component)$"), frozenset({REDIRECT, HTML, ADDRESS, PATH})),
-    (_JS, _rx(r"(?:^|\.)basename$"), frozenset({PATH})),
-    (_JS, _rx(r"(?:^|\.)(?:escapeId|escape|format)$"), frozenset({SQL})),
-    (_JS, _rx(r"(?:^|\.)(?:shellescape|shell-escape|quote)$"), frozenset({SHELL})),
-    (_JAVA, _rx(r"(?:^|\.)(?:htmlEscape|escapeHtml\w*|forHtml\w*|encodeForHTML\w*|escapeXml\w*)$", r"(?:^|\.)Jsoup\.clean$"), frozenset({HTML})),
-    (_JAVA, _rx(r"(?:^|\.)(?:FilenameUtils\.getName|getFileName|cleanPath)$"), frozenset({PATH})),
-    (_JAVA, _rx(r"(?:^|\.)encodeForSQL$"), frozenset({SQL})), (_JAVA, _rx(r"^URLEncoder\.encode$"), frozenset({REDIRECT, HTML, ADDRESS, PATH})),
-    (_PHP, _rx(r"^(?:htmlspecialchars|htmlentities|strip_tags|e|esc_html|esc_attr|wp_kses\w*)$"), frozenset({HTML})),
-    (_PHP, _rx(r"^(?:mysqli_real_escape_string|mysql_real_escape_string|mysql_escape_string|pg_escape_\w+|addslashes|esc_sql)$",
-               r"(?:^|\.)(?:real_escape_string|quote|escape_string|prepare)$"), frozenset({SQL})),
-    (_PHP, _rx(r"^(?:escapeshellarg|escapeshellcmd)$"), frozenset({SHELL})), (_PHP, _rx(r"^(?:basename|sanitize_file_name)$"), frozenset({PATH})),
-    (_PHP, _rx(r"^(?:urlencode|rawurlencode|http_build_query)$"), frozenset({REDIRECT, HTML, ADDRESS, PATH})),
-    (_PHP, _rx(r"^json_encode$"), frozenset({SQL, REDIRECT})),
-    (_RUBY, _rx(r"(?:^|\.)(?:h|html_escape|escapeHTML|sanitize|strip_tags|escape_html)$"), frozenset({HTML})),
-    (_RUBY, _rx(r"(?:^|\.)(?:shellescape|shelljoin)$", r"^Shellwords\.escape$"), frozenset({SHELL})),
-    (_RUBY, _rx(r"^File\.basename$"), frozenset({PATH})),
-    (_RUBY, _rx(r"(?:^|\.)(?:sanitize_sql\w*|quote|quote_column_name|sanitize_sql_like)$"), frozenset({SQL})),
-    (_RUBY, _rx(r"^(?:CGI|ERB::Util|ERB\.Util|URI)\.(?:escape|url_encode|encode_www_form_component)$"), frozenset({REDIRECT, HTML, ADDRESS, PATH})),
-    (_CS, _rx(r"(?:^|\.)(?:HtmlEncode|JavaScriptStringEncode)$"), frozenset({HTML})),
-    (_CS, _rx(r"(?:^|\.)Path\.GetFileName(?:WithoutExtension)?$"), frozenset({PATH})),
-    (_CS, _rx(r"(?:^|\.)(?:UrlEncode|EscapeDataString)$"), frozenset({REDIRECT, HTML, ADDRESS, PATH})),
+# What a clean-up ends, and where the value then has to stand for that to be true:
+#   ""       anywhere
+#   quotes   inside quotes of the query (it escapes the quote and nothing else)
+#   bare     outside of quotes (it brings its own)
+#   text     in a page's text, or in quotes of an attribute that is no address, script or style
+#   body     in a page's text only
+#   maybe    it helps, and does not end the path: the lead is doubted
+Cleaner = tuple[str, re.Pattern[str], frozenset[str], str]
+_ENCODED = frozenset({REDIRECT, ADDRESS, PATH, HTML})
+CLEAN: tuple[Cleaner, ...] = (
+    ("", _NUMBERS, ALL, ""),
+    (_PY, _rx(r"^(?:html|cgi|markupsafe|flask|jinja2|xml\.sax\.saxutils|django\.utils\.html)\.(?:escape|escapejs|conditional_escape|format_html)$",
+              r"^(?:escape|conditional_escape|format_html|sanitize_html)$"), frozenset({HTML}), "text"),
+    (_PY, _rx(r"^(?:bleach|nh3)\.clean$", r"(?:^|\.)strip_tags$"), frozenset({HTML}), "body"), (_PY, _rx(r"(?:^|\.)quoteattr$"), frozenset({HTML}), "bare"),
+    (_PY, _rx(r"^(?:shlex|pipes)\.quote$"), frozenset({SHELL}), "bare"),
+    (_PY, _rx(r"(?:^|\.)secure_filename$", r"^os\.path\.basename$", r"(?:^|\.)get_valid_filename$", r"(?:^|\.)safe_join$"), frozenset({PATH}), ""),
+    (_PY, _rx(r"(?:^|\.)(?:quote_plus|urlencode)$"), _ENCODED, ""),
+    # `quote` leaves "/" and "." as they are: //other.host and ../../ pass.
+    (_PY, _rx(r"^(?:urllib\.parse\.|urllib\.|six\.moves\.urllib\.parse\.)?(?:quote|urlquote)$"), frozenset({HTML, ADDRESS}), ""),
+    (_PY, _rx(r"(?:^|\.)(?:url_for|reverse)$"), frozenset({REDIRECT}), ""),
+    (_PY, _rx(r"(?:^|\.)escape_string$"), frozenset({SQL}), "quotes"), (_PY, _rx(r"(?:^|\.)(?:quote_ident|Identifier|Literal)$"), frozenset({SQL}), ""),
+    (_JS, _rx(r"(?:^|\.)(?:escapeHtml|escapeHTML|encodeHTML|escapeExpression)$", r"^(?:he|_|lodash|validator|entities)\.(?:escape|encode\w*)$", r"^escape$",
+              r"^escape-html$"), frozenset({HTML}), "text"),
+    (_JS, _rx(r"(?:^|\.)sanitizeHtml$", r"^(?:DOMPurify|dompurify|isomorphic-dompurify)\.sanitize$", r"^(?:xss|sanitize-html)$"), frozenset({HTML}), "body"),
+    (_JS, _rx(r"^encodeURIComponent$"), _ENCODED, ""), (_JS, _rx(r"^encodeURI$"), frozenset({HTML}), "text"),
+    (_JS, _rx(r"(?:^|\.)basename$"), frozenset({PATH}), ""),
+    (_JS, _rx(r"^(?:mysql2?(?:/promise)?|sqlstring|SqlString)\b.*\.(?:escape|escapeId|format)$", r"^(?:connection|conn|con|pool|db)\.(?:escape|escapeId|format)$",
+              r"(?:^|\.)escape(?:Literal|Identifier)$", r"^pg-format$"), frozenset({SQL}), ""),
+    (_JS, _rx(r"^(?:shell-quote\.quote|shell-escape|shellescape|any-shell-escape)$"), frozenset({SHELL}), "bare"),
+    (_JAVA, _rx(r"(?:^|\.)(?:htmlEscape|escapeHtml\w*|forHtml\w*|encodeForHTML\w*|escapeXml\w*)$"), frozenset({HTML}), "text"),
+    (_JAVA, _rx(r"(?:^|\.)Jsoup\.clean$"), frozenset({HTML}), "body"),
+    # Not StringUtils.cleanPath: it keeps a leading ../
+    (_JAVA, _rx(r"(?:^|\.)(?:FilenameUtils\.getName|getFileName)$"), frozenset({PATH}), ""),
+    (_JAVA, _rx(r"(?:^|\.)(?:encodeForSQL|escapeSql)$"), frozenset({SQL}), "quotes"), (_JAVA, _rx(r"^URLEncoder\.encode$"), _ENCODED, ""),
+    (_PHP, _rx(r"^(?:htmlspecialchars|htmlentities|e|esc_html|esc_attr)$"), frozenset({HTML}), "text"), (_PHP, _rx(r"^(?:strip_tags|wp_kses\w*)$"), frozenset({HTML}), "body"),
+    (_PHP, _rx(r"^(?:mysqli_real_escape_string|mysql_real_escape_string|mysql_escape_string|pg_escape_string|addslashes|esc_sql)$",
+               r"(?:^|\.)(?:real_escape_string|escape_string|escapeString)$"), frozenset({SQL}), "quotes"),
+    (_PHP, _rx(r"^pg_escape_(?:literal|identifier)$", r"(?:^|\.)quote$"), frozenset({SQL}), ""),
+    (_PHP, _rx(r"^escapeshellarg$"), frozenset({SHELL}), "bare"), (_PHP, _rx(r"^escapeshellcmd$"), frozenset({SHELL}), "maybe"),       # options can still be added
+    (_PHP, _rx(r"^(?:basename|sanitize_file_name)$"), frozenset({PATH}), ""), (_PHP, _rx(r"^(?:urlencode|rawurlencode|http_build_query)$"), _ENCODED, ""),
+    (_RUBY, _rx(r"^(?:h|html_escape|escape_html)$", r"(?:^|\.)(?:html_escape|escapeHTML|escape_html)$"), frozenset({HTML}), "text"),
+    (_RUBY, _rx(r"(?:^|\.)(?:sanitize|strip_tags)$"), frozenset({HTML}), "body"),
+    (_RUBY, _rx(r"(?:^|\.)(?:shellescape|shelljoin)$", r"^Shellwords\.escape$"), frozenset({SHELL}), "bare"), (_RUBY, _rx(r"^File\.basename$"), frozenset({PATH}), ""),
+    (_RUBY, _rx(r"(?:^|\.)(?:sanitize_sql\w*(?<!like)|quote|quote_column_name|quote_table_name)$"), frozenset({SQL}), ""), (_RUBY, _rx(r"(?:^|\.)quote_string$"), frozenset({SQL}), "quotes"),
+    (_RUBY, _rx(r"^(?:CGI\.escape|ERB::Util\.url_encode|ERB\.Util\.url_encode|URI\.encode_www_form_component)$"), _ENCODED, ""),
+    (_CS, _rx(r"(?:^|\.)HtmlEncode$"), frozenset({HTML}), "text"), (_CS, _rx(r"(?:^|\.)JavaScriptStringEncode$"), frozenset({HTML}), "maybe"),
+    (_CS, _rx(r"(?:^|\.)Path\.GetFileName(?:WithoutExtension)?$"), frozenset({PATH}), ""), (_CS, _rx(r"(?:^|\.)(?:UrlEncode|EscapeDataString)$"), _ENCODED, ""),
 )
+# Clean-ups that take the text of the query first: what stands in that text already is not cleaned by them.
+FILLS_IN = frozenset({"format", "pg-format", "format_html", "sanitize_sql", "sanitize_sql_array", "sanitize_sql_for_conditions", "sanitize_sql_for_order"})
 
 # Calls that hand on what they are given: text work, containers, decoding.
 PASSES = frozenset("""str string String unicode bytes repr format strip lstrip rstrip trim ltrim rtrim lower upper title capitalize toLowerCase
@@ -118,9 +135,15 @@ set sorted reversed array Array from of push append add insert putAll put extend
 abspath realpath normpath resolve normalize expanduser joinpath Path PurePath File Paths Combine GetFullPath toRealPath toAbsolutePath fspath expand_path
 get getOrDefault orElse valueOf intern stripslashes nl2br html_entity_decode htmlspecialchars_decode URI URL Uri urljoin create of_str
 text cast Buffer getBytes GetBytes GetString asString to_str presence chomp first last pop shift then unwrap copy deepcopy clone html_safe
-SafeString Markup StringBuilder StringBuffer insert Append ToString format_map Format formatted StringValues FirstOrDefault toArray collect stream
+cleanPath SafeString Markup StringBuilder StringBuffer insert Append ToString format_map Format formatted StringValues FirstOrDefault toArray collect stream
 getOriginalFilename getName getValue getInputStream read_text getClientOriginalName original_filename original_name
 <sequence>""".split())
+# ... that look up one of the values of a map: the key chooses, it does not go on. Not the static `get` that makes a path.
+LOOKUPS = frozenset("get getOrDefault GetValueOrDefault fetch dig at".split())
+PATH_MAKERS = frozenset({"Paths", "Path", "java.nio.file.Paths"})
+# ... that put a value into the list or text they are called on.
+FILLS = frozenset("append add push insert extend put unshift Append Add AppendFormat AppendLine addAll Insert addElement update appendleft prepend".split())
+SLOT = re.compile(r"%\(\w+\)[sdrif]|%[\d.$-]*[sdrifxu]|\{[\w.!:]*\}")
 # ... whose result is the full path, so that a look at how it begins says something.
 RESOLVES = frozenset("abspath realpath normpath resolve normalize GetFullPath toRealPath getCanonicalPath expand_path".split())
 

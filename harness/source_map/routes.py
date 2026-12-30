@@ -9,7 +9,7 @@ from .flow import FOLLOWED, NOTHING, Project, Step, Taint, V
 from .tree import E, FileTree, Function, literal
 
 METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
-_AUTH = re.compile(r"(?i)auth(?!or)|login|logged|jwt|passport|protect|guard|permission|\brole|roles?\b|admin|acl\b|secured|ensure|requires?_?(?!http|get|post|safe|params?|body|json)"
+_AUTH = re.compile(r"(?i)auth(?!or(?!i[sz]))|login|logged|jwt|passport|protect|guard|permission|\brole|roles?\b|admin|acl\b|secured|ensure|requires?_?(?!http|get|post|safe|params?|body|json)"
                    r"|verify_?token|check_?token|check_?session|is_?user|current_?user")
 _NOT_AUTH = re.compile(r"(?i)csrf|ratelimit|rate_limit|validat|schema|content_?type|optional|anonymous|redirect_authenticated|authorize_url|exempt")
 _ROLE = re.compile(r"(?i)admin|role|permission|superuser|staff|policy|scope|is_?owner|can_|has_?access")

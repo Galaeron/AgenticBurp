@@ -43,10 +43,49 @@ class Taint:
     clean: frozenset[str] = frozenset()
     sure: int = FOLLOWED
     full: bool = False              # made into a full path: how it begins says where it is
+    pending: frozenset[tuple[str, str]] = frozenset()   # (class, position): cleaned if it comes to stand there (rules.CLEAN)
+    doubt: frozenset[str] = frozenset()                 # classes whose clean-up is of no use where the value stands
 
     @property
     def key(self) -> tuple:
-        return self.where, self.name, self.clean, self.sure, self.full
+        return self.where, self.name, self.clean, self.sure, self.full, self.pending, self.doubt
+
+    def cleaned(self, kinds: frozenset[str], position: str) -> Taint:
+        if not position:
+            return replace(self, clean=self.clean | kinds)
+        return replace(self, pending=self.pending | {(kind, position) for kind in kinds})
+
+    def placed(self, front: str) -> Taint:
+        """Behind this text, does the clean-up hold? Settled once, at the first text that says it."""
+        if not self.pending or not front.strip("\0"):
+            return self
+        held = frozenset(kind for kind, position in self.pending if _stands(front, position))
+        return replace(self, clean=self.clean | held, pending=frozenset(), doubt=self.doubt | {kind for kind, _ in self.pending} - held)
+
+    def state(self, kind: str) -> tuple[bool, int]:
+        """(whether the path to this kind of call is ended, how surely it was read)."""
+        if kind in self.clean:
+            return True, self.sure
+        waiting = {position for k, position in self.pending if k == kind}
+        if waiting & {"text", "body", "bare"}:
+            return True, self.sure              # it is the whole value: nothing stands around it
+        return False, DOUBTED if waiting or kind in self.doubt else self.sure
+
+
+def _stands(front: str, position: str) -> bool:
+    """Whether what follows this text stands where a clean-up of that position holds."""
+    if position in ("quotes", "bare"):
+        inside = any(len(re.findall(rf"(?<!\\){sign}", front)) % 2 for sign in "'\"")
+        return inside == (position == "quotes")
+    if position not in ("text", "body"):
+        return False
+    low = front.lower()
+    if max(low.rfind("<script"), low.rfind("<style")) > max(low.rfind("</script"), low.rfind("</style")):
+        return False
+    opened = front.rfind("<")
+    if opened <= front.rfind(">"):
+        return True
+    return position == "text" and bool(re.search(r"(?i)[\s\"'](?!on|href|src|style|action|formaction|data\b|srcdoc)[\w:-]+\s*=\s*(?:\"[^\"]*|'[^']*)$", front[opened:]))
 
 
 @dataclass(slots=True)
@@ -124,6 +163,12 @@ class Trace:
     @property
     def spot(self) -> tuple:
         return self.kind, self.where, self.name, self.file, self.line, self.route
+
+
+def _slots(pattern: str, count: int) -> list[str] | None:
+    """What stands in front of each place that "... %s ... {}" keeps for a value; None when their number is another one."""
+    found = [pattern[:m.start()] for m in rules.SLOT.finditer(pattern)]
+    return found if count and len(found) == count else None
 
 
 def merged(*sets: Iterable[Taint]) -> tuple[Taint, ...]:
@@ -246,7 +291,7 @@ class Flow:
             self.found[language] = (
                 [(rx, where) for lang, rx, where in rules.SOURCE_OBJECTS if lang == language],
                 [(rx, where) for lang, rx, where in rules.SOURCE_CALLS if lang == language],
-                [(rx, kinds) for lang, rx, kinds in rules.CLEAN if lang in ("", language)],
+                [(rx, kinds, position) for lang, rx, kinds, position in rules.CLEAN if lang in ("", language)],
                 [d for d in rules.DANGERS if d.language == language])
 
     # -- files and functions
@@ -582,9 +627,9 @@ class Flow:
         if self.tree.language == "ruby" and key in rules.PASSES:
             return base
         if self.tree.language == "ruby":
-            for shape, kinds in self.found["ruby"][2]:
+            for shape, kinds, position in self.found["ruby"][2]:
                 if shape.search(f".{key}"):
-                    return self._cleaned(kinds, [], base)
+                    return self._cleaned(kinds, [], base, position)
         return self._pick(base, key)
 
     def _index(self, e: E, env: Env) -> V:
@@ -606,20 +651,22 @@ class Flow:
         values = [self.eval(p, env) for p in e.parts]
         if e.text == "either":
             return self.union([v for p, v in zip(e.parts, values) if p.kind != "cond" or p.text == "and"])
+        fronts = _slots(values[0].text, len(values) - 1) if values and values[0].text else None
         front, head = "", None          # what stands in front, and what stood in front of the first input
         known = True
         out: list[Taint] = []
-        for value in values:
-            taints = value.taints
-            if taints:
-                head = front if head is None else head
-                taints = tuple(self._behind(t, head, known) for t in taints)
-            out.extend(taints)
+        for place, value in enumerate(values):
+            if value.taints:
+                before = fronts[place - 1] if fronts else front
+                head = before if head is None else head
+                out.extend(self._behind(t.placed(before), head, known) for t in value.taints)
             if value.text is not None:
                 front += value.text
             elif not value.taints:
                 front += value.lits or "\0"
                 known = known and bool(value.lits)
+            else:
+                front += value.lits
         text = "".join(v.text for v in values if v.text is not None) if all(v.text is not None for v in values) else None
         return V(merged(out), text=text, lits=(" ".join(v.lits for v in values if v.lits))[:400], kind="str" if e.text == "str" else "")
 
@@ -644,6 +691,8 @@ class Flow:
                 shown = tuple(replace(t, steps=(*t.steps, self.step(e.line, f"goes into {name[:60]}"))) if len(t.steps) < _MOST_STEPS else t for t in value.taints)
                 value = replace(value, taints=shown)
             old = env.get(name) if e.text == "+=" else None
+            if old is not None and old.lits:
+                value = replace(value, taints=tuple(t.placed(old.lits) for t in value.taints))
             env.own[name] = value if old is None else V(merged(old.taints, value.taints), lits=f"{old.lits} {value.lits}"[:400],
                                                        kind=old.kind or value.kind, made=old.made)
         return value
@@ -666,9 +715,8 @@ class Flow:
             return given
         strong = self._resolve(e, raw, text, env)
         if strong is None:
-            for shape, kinds in self.found[self.tree.language][2]:
-                if shape.search(text):
-                    return self._cleaned(kinds, args, base)
+            if (clean := self._clean_up(e, text, last, args, base)) is not None:
+                return clean
             if (found := self._danger(e, raw, text, args, base, env)) is not None:
                 return found
         self._render(e, raw, args)
@@ -709,28 +757,69 @@ class Flow:
             return self._pick(base, last[3:4].lower() + last[4:])
         return None
 
+    def _clean_up(self, e: E, text: str, last: str, args: list[V], base: V) -> V | None:
+        for shape, kinds, position in self.found[self.tree.language][2]:
+            if not shape.search(text):
+                continue
+            if last in rules.FILLS_IN or text in rules.FILLS_IN:
+                if args and args[0].taints and args[0].kind != "list":
+                    return None         # the text it fills in holds the input already
+            if last in ("quote", "urlquote") and any(n == "safe" and a.text == "" for n, a in zip(e.names, args)):
+                kinds = kinds | {rules.PATH, rules.REDIRECT}
+            return self._cleaned(kinds, args, base, position)
+        return None
+
     @staticmethod
-    def _cleaned(kinds: frozenset[str], args: list[V], base: V) -> V:
+    def _cleaned(kinds: frozenset[str], args: list[V], base: V, position: str = "") -> V:
         values = [a for a in args if a.taints] or [base]
-        if kinds == rules.ALL:
-            return V(merged(*((replace(t, clean=rules.ALL) for t in v.taints) for v in values)))
-        return V(merged(*((replace(t, clean=t.clean | kinds) for t in v.taints) for v in values)), kind="str")
+        return V(merged(*((t.cleaned(kinds, position) for t in v.taints) for v in values)),
+                 lits=" ".join(a.lits for a in args if a.lits)[:400], kind="" if kinds == rules.ALL else "str")
 
     def _passed(self, e: E, text: str, last: str, args: list[V], base: V, env: Env) -> V:
         if last in ("sub", "gsub", "replace", "replaceAll", "Replace", "preg_replace") and args and args[0].text and _KEEP_PLAIN.match(args[0].text):
             if len(args) > 1 and args[1].text is not None and not rules.SQL_WORDS.search(args[1].text) and len(args[1].text) < 3:
                 return self._cleaned(rules.ALL, args[2:], base)
         inner = self._closures(args, base, env)
+        if last in rules.LOOKUPS and self._is_map(e, base) and args:
+            return V(merged(*(a.taints for a in args[1:]), inner.taints))      # the key chooses a value and does not go on
+        if last in ("sprintf", "format", "Format", "formatted") and args:
+            args = self._filled_in(args)
         taints = merged(base.taints, *(a.taints for a in args), inner.taints)
+        if last in rules.FILLS and e.base is not None and e.base.kind == "name" and taints:
+            self._fill(e.base.text, args, base, env)
         if last in rules.RESOLVES:
             taints = tuple(replace(t, full=True) for t in taints)
-        lits = " ".join(v.lits for v in (base, *args) if v.lits)[:400]
-        kind = "map" if last in ("dumps", "json_encode", "stringify", "toJSON", "to_json") else "str" if base.kind == "str" or any(a.kind == "str" for a in args) else \
-            base.kind if base.kind == "list" and last not in ("join", "Join", "implode") else ""
-        if last in ("join", "Join", "joinpath", "Combine", "resolve", "urljoin") and len(args) > 1 and not args[0].taints and "url" not in last:
+        if last in ("join", "Join", "joinpath", "Combine", "resolve", "urljoin") and len(args) > 1 and not args[0].taints:
             taints = tuple(replace(t, clean=t.clean | {rules.ADDRESS, rules.REDIRECT}) for t in taints)
         whole = args[0].text if len(args) == 1 and base is NOTHING and last not in ("format",) else None
-        return V(taints, text=whole, lits=lits, kind=kind, made=f"{text.removeprefix('new ')}()")
+        return V(taints, text=whole, lits=" ".join(v.lits for v in (base, *args) if v.lits)[:400], kind=self._kind_of(last, args, base),
+                 made=f"{text.removeprefix('new ')}()")
+
+    @staticmethod
+    def _is_map(e: E, base: V) -> bool:
+        return not base.taints and e.base is not None and e.base.text not in rules.PATH_MAKERS
+
+    @staticmethod
+    def _filled_in(args: list[V]) -> list[V]:
+        """The values of `sprintf(pattern, a, b)`, each behind the text in front of its place."""
+        fronts = _slots(args[0].text or "", len(args) - 1)
+        return args if fronts is None else [args[0], *(replace(a, taints=tuple(t.placed(front) for t in a.taints)) for a, front in zip(args[1:], fronts))]
+
+    @staticmethod
+    def _kind_of(last: str, args: list[V], base: V) -> str:
+        """What a text or container call gives back: JSON counts as a map, for it is no text of a page or a query."""
+        if last in ("dumps", "json_encode", "stringify", "toJSON", "to_json"):
+            return "map"
+        if base.kind == "str" or any(a.kind == "str" for a in args):
+            return "str"
+        return "list" if base.kind == "list" and last not in ("join", "Join", "implode") else ""
+
+    @staticmethod
+    def _fill(name: str, args: list[V], base: V, env: Env) -> None:
+        """`words.append(x)`: the list, or the text that is being built, holds x from here on."""
+        lits = " ".join(v.lits for v in (base, *args) if v.lits)[:400]
+        env.own[name] = V(merged(base.taints, *(tuple(t.placed(base.lits) for t in a.taints) for a in args)), lits=lits, made=base.made,
+                          kind="str" if "Buil" in base.made or "Buffer" in base.made else "list")
 
     # -- the project's own functions
 
@@ -876,8 +965,9 @@ class Flow:
                 return
             if kind == rules.ADDRESS and taint.where == rules.FILE:
                 continue            # an uploaded file is no address
-            found = Trace(kind, taint.where, taint.name, tree.path, line, callee, (*taint.steps, self.step(line, f"reaches {callee}")), taint.sure,
-                          self.route, kind in taint.clean, tree.test)
+            ended, sure = taint.state(kind)
+            found = Trace(kind, taint.where, taint.name, tree.path, line, callee, (*taint.steps, self.step(line, f"reaches {callee}")), sure,
+                          self.route, ended, tree.test)
             known = self.traces.get(found.spot)
             # Of two ways to one call the open one counts, then the one read best.
             if known is None or (known.clean, -known.sure) > (found.clean, -found.sure):

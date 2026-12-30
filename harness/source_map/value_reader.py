@@ -405,6 +405,12 @@ class Values:
         line = sign.line
         if sign.text == "(":
             return self._round(line)
+        if sign.text == "[" and self.language == "csharp" and self.here.kind == "name" and self.signs[self.closing(self.at - 1) + 1].text in ("(", "["):
+            self.at -= 1            # [Authorize] (string q) => ...
+            notes, value = self.notes(), self.primary()
+            if value.func is not None:
+                value.func.notes = [*notes, *value.func.notes]
+            return value
         if sign.text == "[":
             parts, names = self.arguments("]")
             return E("dict", "list" if not any(names) else "map", parts, names, line=line)

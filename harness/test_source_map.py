@@ -304,6 +304,95 @@ class OtherLanguages(unittest.TestCase):
         self.assertEqual(routes(found)["GET /api/Items/{id}"], ("yes", "Authorize Admin"))
 
 
+class CleanUps(unittest.TestCase):
+    """A clean-up ends a path only for the class, and only where the value stands, that it is made for. `sure`: 0 ended, 1 doubted, else open."""
+
+    def sure(self, files: dict[str, str], kind: str) -> list[int]:
+        return [0 if t.clean else t.sure for t in mapped(files).traces if t.kind == kind]
+
+    def php(self, code: str, kind: str = "sqli") -> list[int]:
+        return self.sure({"a.php": f"<?php {code}"}, kind)
+
+    def py(self, line: str, kind: str) -> list[int]:
+        return self.sure({"app.py": textwrap.dedent(FLASK) + f"@app.route('/x')\ndef x():\n    v = request.args['v']\n    {line}\n    return ''\n"}, kind)
+
+    def js(self, line: str, kind: str, head: str = "") -> list[int]:
+        return self.sure({"a.js": f"const app = require('express')()\n{head}\napp.get('/x', (req, res) => {{ const v = req.query.v; {line} }})\n"}, kind)
+
+    def java(self, line: str, kind: str) -> list[int]:
+        return self.sure({"C.java": f"@RestController class C {{ @GetMapping(\"/x\") public Object x(@RequestParam String v) {{ {line} return null; }} }}"}, kind)
+
+    def test_an_escaped_value_needs_its_quotes(self):
+        for escape in ("mysqli_real_escape_string($c, $_GET['v'])", "addslashes($_GET['v'])", "$db->real_escape_string($_GET['v'])"):
+            self.assertEqual(self.php(f"$v = {escape}; mysqli_query($c, \"SELECT * FROM t WHERE n = '$v'\");"), [0], escape)
+            self.assertEqual(self.php(f"$v = {escape}; mysqli_query($c, \"SELECT * FROM t WHERE n = 'a' AND id = $v\");"), [1], escape)
+        self.assertEqual(self.php("$v = addslashes($_GET['v']); mysqli_query($c, \"SELECT * FROM t WHERE n LIKE '%$v%'\");"), [0])
+        self.assertEqual(self.php("$v = addslashes($_GET['v']); mysqli_query($c, sprintf(\"SELECT * FROM t WHERE n='%s' AND id=%s\", $v, $v));"), [1])
+        self.assertEqual(self.php("$q = \"SELECT * FROM t WHERE id = \"; $q .= addslashes($_GET['v']); mysqli_query($c, $q);"), [1])
+        self.assertEqual(self.py("db.execute(\"SELECT * FROM t WHERE n='%s'\" % db.escape_string(v))", "sqli"), [0])
+        self.assertEqual(self.py("db.execute(\"SELECT * FROM t WHERE id=%s\" % db.escape_string(v))", "sqli"), [1])
+        self.assertEqual(self.php("mysqli_query($c, 'SELECT * FROM t WHERE n = ' . $pdo->quote($_GET['v']));"), [0])
+
+    def test_what_is_no_clean_up_for_a_query(self):
+        self.assertEqual(self.php("mysqli_query($c, \"SELECT * FROM t WHERE n = '\" . json_encode($_GET['v']) . \"'\");"), [2])
+        self.assertEqual(self.php("$pdo->prepare(\"SELECT * FROM t WHERE id = \" . $_GET['v']);"), [2])
+        head = "const util = require('util'); const mysql = require('mysql2')"
+        for call, there in (("util.format('SELECT * FROM t WHERE n=%s', v)", [2]), ("escape(v)", [2]), ("mysql.format('SELECT * FROM t WHERE n=?', [v])", [0]),
+                            ("mysql.escape(v)", [0]), ("mysql.format('SELECT * FROM t WHERE n=' + v)", [2])):
+            query = call if "SELECT" in call else f"'SELECT * FROM t WHERE n=' + {call}"
+            self.assertEqual(self.js(f"db.query({query})", "sqli", head), there, call)
+
+    def test_paths_and_addresses(self):
+        self.assertEqual(self.java("new File(\"/d/\" + StringUtils.cleanPath(v)).delete();", "path_traversal"), [2])
+        self.assertEqual(self.java("new File(\"/d/\" + FilenameUtils.getName(v)).delete();", "path_traversal"), [0])
+        for call, there in (("urllib.parse.quote(v)", 3), ("urllib.parse.quote(v, safe='')", 0), ("urllib.parse.quote_plus(v)", 0)):
+            self.assertEqual(self.py(f"open('/d/' + {call})", "path_traversal"), [there], call)
+            self.assertEqual(self.py(f"return redirect({call})", "open_redirect"), [there], call)
+
+    def test_a_page_has_places_where_an_escape_does_not_help(self):
+        for page, there in (("<b>{}</b>", 0), ("<b title=\\\"{}\\\">", 0), ("<b title={}>", 1), ("<a href=\\\"{}\\\">", 1), ("<b onclick=\\\"{}\\\">", 1), ("<script>a={}</script>", 1),
+                            ("<script>a</script><b>{}</b>", 0)):
+            front, back = page.replace('\\"', '"').split("{}")
+            self.assertEqual(self.php(f"echo '{front}' . htmlspecialchars($_GET['v']) . '{back}';", "xss"), [there], page)
+        self.assertEqual(self.php("echo htmlspecialchars($_GET['v']);", "xss"), [0])
+        self.assertEqual(self.php("echo '<b title=\"' . strip_tags($_GET['v']) . '\">';", "xss"), [1])
+        self.assertEqual(self.py("return '<b>' + re.escape(v)", "xss"), [])      # an unknown call ends the reading, and is counted
+
+    def test_a_shell(self):
+        self.assertEqual(self.py("os.system('ls ' + shlex.quote(v))", "command_injection"), [0])
+        self.assertEqual(self.py("os.system('ls \"' + shlex.quote(v) + '\"')", "command_injection"), [1])
+        self.assertEqual(self.php("system('ls ' . escapeshellcmd($_GET['v']));", "command_injection"), [1])
+
+    def test_a_value_chosen_from_a_map_is_fixed(self):
+        order = "'SELECT * FROM t ORDER BY ' + "
+        self.assertEqual(self.py(f"db.execute({order}{{'a': 'id'}}.get(v, 'id'))", "sqli"), [])
+        self.assertEqual(self.py(f"db.execute({order}{{'a': 'id'}}[v])", "sqli"), [])
+        self.assertEqual(self.py(f"db.execute({order}{{'a': 'id'}}.get(v, v))", "sqli"), [3])
+        self.assertEqual(self.js(f"db.query({order}({{a: 'id'}}[v] || 'id'))", "sqli"), [])
+        self.assertEqual(self.php("$m = ['a' => 'id']; mysqli_query($c, 'SELECT * FROM t ORDER BY ' . ($m[$_GET['v']] ?? 'id'));"), [])
+        self.assertEqual(self.java("jdbc.queryForList(\"SELECT * FROM t ORDER BY \" + Map.of(\"a\", \"id\").getOrDefault(v, \"id\"));", "sqli"), [])
+        self.assertEqual(self.java("Files.readString(Paths.get(\"/d\", v));", "path_traversal"), [2])
+
+    def test_a_list_that_is_filled_and_joined(self):
+        found = flask("""
+            @app.route('/x')
+            def x():
+                w = []
+                for k, v in request.args.items():
+                    w.append("%s = '%s'" % (k, v))
+                db.execute("SELECT * FROM t WHERE " + " AND ".join(w))
+            """)
+        self.assertEqual([(t.kind, t.clean) for t in found.traces], [("sqli", False)])
+        self.assertEqual(self.java("StringBuilder q = new StringBuilder(\"SELECT * FROM t WHERE a=\"); q.append(v); jdbc.queryForList(q.toString());", "sqli"), [2])
+
+    def test_a_lock_without_a_name_is_a_login(self):
+        for head in ('[Authorize][HttpGet("x")]', '[Authorize, HttpGet("x")]', '[HttpGet("x")]\n[Authorize]'):
+            found = mapped({"A.cs": f'[Route("api")]\npublic class AController : Controller {{\n{head} public IActionResult A(string q) => Ok(q);\n}}'})
+            self.assertEqual(routes(found), {"GET /api/x": ("yes", "")}, head)
+        self.assertEqual(routes(mapped({"P.cs": 'app.MapGet("/x", [Authorize] (string q) => q);'})), {"GET /x": ("yes", "")})
+        self.assertEqual(routes(mapped({"a.js": "const app = require('express')(); app.get('/author', author, (req, res) => {})"})), {"GET /author": ("none seen", "")})
+
+
 class TheFolder(unittest.TestCase):
     def test_nothing_is_run_sent_or_written_and_no_link_is_followed(self):
         with tempfile.TemporaryDirectory() as outer:
