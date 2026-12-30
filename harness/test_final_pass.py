@@ -277,7 +277,7 @@ class DriveRemainingTests(unittest.TestCase):
         self.assertTrue(all(t.matrix.cells()[k].status == CellStatus.SKIPPED for k in left
                             if not t.matrix.has_cases(*k)))
         before = list(sent)
-        out = asyncio.run(t.drive_remaining(run_leg, case_mode=False, budget=100, deadline=None))
+        out = asyncio.run(t.drive_remaining(run_leg, case_mode=False, budget=len(left), deadline=None))
         self.assertEqual(out["queued_not_attempted"], 0)
         self.assertGreater(out["dispatches"], 0)
         self.assertGreater(out["reopened"], 0)
