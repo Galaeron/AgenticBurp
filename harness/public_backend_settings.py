@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from harness.token_text import JWT_RE, jwt_claims, masked
+from harness.token_text import JWT_RE, jwt_claims, masked, value_mark
 
 SUPABASE, REALTIME, FIRESTORE = "supabase", "firebase_realtime", "firestore"
 S3, GCS, AZURE, FIREBASE_STORAGE = "s3", "google_storage", "azure_blob", "firebase_storage"
@@ -135,6 +135,16 @@ class Secret:
     shown: str
     source: str
     project: str = ""
+    mark: str = field(default="", repr=False)       # token_text.value_mark: for this process, in no output
+
+    def as_dict(self) -> dict:
+        return {k: v for k, v in vars(self).items() if k != "mark"}
+
+    def same(self, other: Secret) -> bool:
+        """The same value; for one read back from a record, which has no mark, the same mask at the same source."""
+        if self.mark and other.mark:
+            return (self.what, self.mark) == (other.what, other.mark)
+        return (self.what, self.shown, self.source) == (other.what, other.shown, other.source)
 
 
 @dataclass
@@ -243,9 +253,9 @@ class Found:
         return seen
 
     def _secret(self, what: str, value: str, source: str, project: str = "") -> None:
-        shown = masked(value)
-        if not any(s.shown == shown and s.what == what for s in self.secrets) and len(self.secrets) < 20:
-            self.secrets.append(Secret(what, shown, source, project))
+        found = Secret(what, masked(value), source, project, value_mark(value))
+        if not any(found.same(s) for s in self.secrets) and len(self.secrets) < 20:
+            self.secrets.append(found)
 
     def mine_address(self, url: str, source: str) -> Project | None:
         """One address, of a text or of a captured request."""
@@ -342,7 +352,7 @@ class Found:
             for source in seen.sources:
                 mine.add_source(source)
         for secret in other.secrets:
-            if not any(s.shown == secret.shown and s.what == secret.what for s in self.secrets):
+            if not any(secret.same(s) for s in self.secrets):
                 self.secrets.append(secret)
         for kind, names in other.loose.items():
             kept = self.loose.setdefault(kind, [])
@@ -375,7 +385,7 @@ class Found:
     def to_dict(self) -> dict:
         return {"projects": [{**vars(s.project), "prefix": list(s.project.prefix), "sources": s.sources,
                               "key": s.key, "names": s.names} for s in self.projects.values()],
-                "secrets": [vars(s) for s in self.secrets], "loose": self.loose, "loose_keys": self._loose_keys}
+                "secrets": [s.as_dict() for s in self.secrets], "loose": self.loose, "loose_keys": self._loose_keys}
 
     @classmethod
     def from_dict(cls, data: dict | None) -> "Found":

@@ -1,7 +1,7 @@
 """What reading a file found: findings, routes, secrets, parts and what could not be read.
 
 Every text of a report goes through `Report.shown`: one line, no control character, and none of the secret values the readers
-met. A secret is kept as its kind, its place and a masked form (confidential_info_detector, the project's own).
+met. A secret is kept as its kind, its place and a masked form (token_text.masked, the project's own).
 """
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
+
+from harness.token_text import masked
 
 SHOWN = "shown by the file"         # the file alone proves it
 LEAD = "lead"                       # needs the server, a device or a person
@@ -62,13 +64,6 @@ class Part:
     ecosystem: str          # "" where the advisories have none for it
     file: str
     known: str = ""
-
-
-def masked(value: str) -> str:
-    """The project's mask for a long value. Of a short one nothing is shown but its length."""
-    from harness.confidential_info_detector import _redact
-    value = value.strip()
-    return _redact(value) if len(value) >= 20 else f"({len(value)} chars)"
 
 
 @dataclass

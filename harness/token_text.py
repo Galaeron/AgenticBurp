@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 import json
 import re
+import secrets
 
 # A JWT anywhere in a text: three base64url segments.
 JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}")
@@ -32,7 +35,14 @@ def cookie_pairs(header: str) -> list[tuple[str, str]]:
     return found
 
 
+_MARK_KEY = secrets.token_bytes(32)
+
+
+def value_mark(secret: str) -> str:
+    """What tells two secrets apart that look the same when masked: a hash with a key of this process, for no output."""
+    return hmac.new(_MARK_KEY, secret.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
+
+
 def masked(secret: str) -> str:
-    if len(secret) <= 8:
-        return secret[0] + "*" * (len(secret) - 1) if secret else ""
-    return f"{secret[:3]}…{secret[-3:]} ({len(secret)} chars)"
+    """The one mask of a secret for a report: its length, and from 20 characters on the first four, which name its kind."""
+    return f"{secret[:4] + '… ' if len(secret) >= 20 else ''}({len(secret)} chars)" if secret else ""

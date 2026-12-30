@@ -1,7 +1,7 @@
 """Routes, secrets and versions in the texts of a file, in time that grows with its size.
 
 Each search starts at a fixed word and reads a bounded number of characters from there; a long text is taken in windows, and the
-clock is asked between them. What a value is, and its masked form, come from confidential_info_detector.
+clock is asked between them. What a value is comes from confidential_info_detector.
 """
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ def _state(path: str, value: str, else_: str) -> tuple[str, str]:
 def _secrets(source: Text, start: int, own: int, window: str, report: Report) -> None:
     def add(kind: str, value: str, at: int, severity: str, state: str, note: str = "") -> None:
         state, why = _state(source.path, value, state)
-        report.secret(Secret(kind, masked(value), source.path, source.place(start + at), "info" if state == LOOKS_LIKE else severity,
+        report.secret(Secret(kind, masked(value.strip()), source.path, source.place(start + at), "info" if state == LOOKS_LIKE else severity,
                              state, why or note), value)
     for m in _TOKEN.finditer(window) if any(word in window for word in _TOKEN_STARTS) else ():
         if m.start() >= own:

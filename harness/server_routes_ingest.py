@@ -392,7 +392,7 @@ def _add_knowledge_routes(srv: HarnessServer, router: APIRouter) -> None:
     @router.post("/scan/confidential")
     async def scan_confidential(exchange: HttpExchange, authorization: str | None = Header(default=None)):
         """Deterministic confidential-info scan (A4) of one response: secrets, PII,
-        and internal-infra leakage, with every value REDACTED. Regex, no model."""
+        and internal-infra leakage. Secrets and PII are REDACTED. Regex, no model."""
         srv._require_auth(authorization)
         from harness import confidential_info_detector
         matches = confidential_info_detector.scan_response(exchange)

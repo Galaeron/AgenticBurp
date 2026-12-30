@@ -155,5 +155,13 @@ class FindingTests(SourceMapCase):
             self.assertNotIn(SECRET, json.dumps(found))
 
 
+
+class TwoSecretsTests(unittest.TestCase):
+    def test_two_keys_that_look_alike_when_masked_stay_two(self):
+        from harness.source_maps import SourceMap, exposure_record
+        first, second = "AKIA" + "Q3RTYUIOP7LKJHG2", "AKIA" + "Z9XCVBNM4QWERTY6"
+        record = exposure_record("/a.js.map", "/a.js", SourceMap(["a.js"], [("a.js", f"{first} {second} {first}")]))
+        self.assertEqual([s["redacted"] for s in record["secrets"]], ["AKIA… (20 chars)"] * 2)
+
 if __name__ == "__main__":
     unittest.main()
