@@ -462,7 +462,9 @@ def _is_graphql_endpoint(endpoint: dict) -> tuple[bool, str]:
 def _is_denied_get(endpoint: dict) -> tuple[bool, str]:
     if not _is_get(endpoint)[0]:
         return False, "not a GET endpoint"
-    if any(str(v) in ("401", "403") for v in (endpoint.get("access") or {}).values()):
+    # A role whose accounts got different answers holds the list of them.
+    seen = [v for value in (endpoint.get("access") or {}).values() for v in (value if isinstance(value, (list, tuple)) else [value])]
+    if any(str(v) in ("401", "403") for v in seen):
         return True, "a role is denied (401/403) a read, so another spelling can be tested"
     return False, "no role is denied (401/403) this read"
 

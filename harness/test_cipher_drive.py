@@ -175,5 +175,35 @@ class ParserDisagreementDriveTests(DriveCase):
         self.off_is_unchanged(self.PATH, self.site(True), body=self.ORDERS["41"], front=self.front())
 
 
+class AccessBypassDriveTests(DriveCase):
+    """A page one identity is refused is judged whichever identity the drive asks as."""
+    LEG = "access_bypass"
+    PATH = "/admin/pay"
+    PACE: dict = {}
+    KIM, ANN = RoleSession("user", {"Cookie": "s=kim"}, name="kim"), RoleSession("staff", {"Cookie": "s=ann"}, name="ann")
+
+    @staticmethod
+    def site(flawed):
+        def answer(method, path, headers, body):
+            named = path if flawed else path.replace("/%2e", "")
+            if not path.replace("/%2e", "").startswith("/admin/pay"):
+                return None
+            if named.startswith("/admin") and {k.lower(): v for k, v in headers}.get("cookie") != "s=ann":
+                return 403, "you may not see this page"
+            if path not in ("/admin/pay", "/%2e/admin/pay"):
+                return None
+            return 200, "payroll of the staff: smith 4100 jones 3900 brown 5200 miller 4700 davis 3650 wilson 6100"
+        return answer
+
+    def test_whichever_identity_comes_first(self):
+        same = RoleSession("user", {"Cookie": "s=ann"}, name="ann")
+        for allowed in (self.ANN, same):        # another role, and another account of the same role
+            for roles, status in (([self.KIM, allowed], 403), ([allowed, self.KIM], 200)):
+                with self.subTest(first=roles[0].name, role=allowed.role):
+                    front = {"roles": roles, "status": status}
+                    self.assertTrue(self.drive(self.PATH, self.site(True), True, front=front)[0])
+                    self.assertEqual(self.drive(self.PATH, self.site(False), True, front=front)[0], set())
+
+
 if __name__ == "__main__":
     unittest.main()

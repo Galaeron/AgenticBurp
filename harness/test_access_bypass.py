@@ -81,17 +81,19 @@ class AccessBypassTests(EvidenceCase):
     def setUp(self):
         global_throttle.configure(0)
 
-    def run_leg(self, kind, *, path="/admin/report", method="GET", with_admin=True):
+    def run_leg(self, kind, *, path="/admin/report", method="GET", with_admin=True, as_admin=False, with_user=True):
         with app(kind) as target:
             ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": True})
-            ctx.sessions.register("user", "user", USER, allowed_origins=[target.base])
+            if with_user:
+                ctx.sessions.register("user", "user", USER, allowed_origins=[target.base])
             if with_admin:
                 ctx.sessions.register("admin", "admin", ADMIN, allowed_origins=[target.base], role="admin")
             finding = Finding(vulnerability_class="access_control_bypass", confidence=0.4, severity="high",
                               summary="s", evidence="e", suggested_test="t", basis="derived", finding_id="f")
             result = asyncio.run(AccessBypassValidator(
                 allowed_hosts=["127.0.0.1"], run_context=ctx).validate(finding, HttpExchange(
-                    url=target.base + path, method=method, request_headers=dict(USER), response_status=403)))
+                    url=target.base + path, method=method, request_headers=dict(ADMIN if as_admin else USER),
+                    response_status=200 if as_admin else 403)))
             self.sent = target.sent
         return result
 
@@ -113,6 +115,27 @@ class AccessBypassTests(EvidenceCase):
                 self.assertTrue(result.confirmed, result.summary)
                 self.assertIn(spelling, result.summary)
                 self.assertIn(spelling, [path for _m, path, _b in self.sent])   # as sent on the wire
+
+    def test_a_capture_of_the_allowed_identity_is_asked_as_the_refused_one(self):
+        for kind in ("raw", "rewrite", "address", *ONE_SPELLING):
+            with self.subTest(kind):
+                result = self.run_leg(kind, as_admin=True)
+                self.assertTrue(result.confirmed, result.summary)
+                self.assertIn("'admin' is allowed", result.summary)
+                self.assertIn("identity 'user'", result.evidence)
+        for kind in ("safe", "spa", "soft"):
+            with self.subTest(kind):
+                self.assertFalse(self.run_leg(kind, as_admin=True).confirmed)
+
+    def test_where_nobody_is_refused_only_the_other_identities_are_asked(self):
+        self.assertEqual(self.run_leg("raw", as_admin=True, with_user=False).status, "skipped")
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.run_leg("raw", as_admin=True, path="/shop").status, "skipped")
+        self.assertEqual([p for _m, p, _b in self.sent], ["/shop"] * 2)
+
+    def test_a_refused_caller_costs_what_it_did(self):
+        self.run_leg("safe")
+        self.assertEqual(len(self.sent), 20)
 
     def test_without_an_allowed_identity_it_is_an_observation(self):
         result = self.run_leg("raw", with_admin=False)
