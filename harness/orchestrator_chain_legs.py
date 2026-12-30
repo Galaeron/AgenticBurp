@@ -240,6 +240,7 @@ class ChainLegsMixin:
         await self._legs_step_workflow_misuse(args, disc, legs, bound)
         await self._legs_step_public_backends(args, disc, legs, bound)
         await self._legs_step_platform_packs(args, disc, legs, bound)
+        await self._legs_step_source(args, disc, legs, bound)
         await self._legs_step_outside_tools(args, disc, legs, bound)
         await self._legs_step_extras(args, disc, legs, bound)
         return legs
@@ -262,6 +263,17 @@ class ChainLegsMixin:
                 legs.engagement_extras = {"reports": reports, "findings": found}
         except Exception as e:  # boundary: error recorded in the result's errors
             disc._errors.append({"phase": "engagement_extras", "error": type(e).__name__})
+
+    async def _legs_step_source(self, args, disc, legs, bound) -> None:
+        """Paths of the application's own source (engagement.source): each goes to the check of its class first."""
+        legs.source = None
+        from harness import source_stage
+        try:
+            made = await source_stage.decide(args, disc, legs._all_captured, bound.decide_lead)
+            if made is not None:
+                legs.source = {"report": made[0], "findings": made[1]}
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "source", "error": type(e).__name__})
 
     async def _legs_step_outside_tools(self, args, disc, legs, bound) -> None:
         """Other people's scanners in containers (outside_tools, off by default). Each lead of
@@ -797,12 +809,12 @@ class _EngagementLegs:
         return None
 
     async def decide_lead(self, finding, exchange):
-        """Give an outside tool's lead to the engagement leg of its class; without one, to
-        the registered checks of the class that only read (at most three)."""
+        """Give a lead of an outside tool or of the source to the engagement leg of its class;
+        without one, to the registered checks of the class that only read (at most three)."""
         from harness.validators.effects import READ_ONLY_EFFECTS
         from harness.validators.routing import NO_LEG, engagement_leg
         vc = finding["vulnerability_class"]
-        if engagement_leg(vc, "GET", exchange, write_integrity_enabled=False) != NO_LEG:
+        if engagement_leg(vc, (exchange.method or "GET").upper(), exchange, write_integrity_enabled=False) != NO_LEG:
             await self.confirm(finding, exchange)
             return
         registry = self.orch.validator_registry

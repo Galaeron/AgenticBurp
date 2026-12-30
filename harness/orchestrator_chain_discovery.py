@@ -146,7 +146,8 @@ class ChainDiscoveryMixin:
 
     async def _discovery_step_build(self, args: EngagementArgs, disc: DiscoveryOut) -> None:
         """Restore the journaled discovery, or build the engagement and journal it."""
-        from harness import engagement_builder
+        from harness import engagement_builder, source_stage
+        disc.source = await source_stage.read(self.settings)
         _journal_read, _journal_put = disc._journal_read, disc._journal_put
         _journal_phase = disc._journal_phase
         _stored_discovery = _journal_read(lambda: disc._journal.get("discovery"), None) if disc._resuming else None
@@ -173,6 +174,7 @@ class ChainDiscoveryMixin:
                 **self._discovery_recursion_kw(),
                 **({"per_principal": True} if disc._per_principal else {}),
                 **({"seed_exchanges": args.seed_exchanges} if args.seed_exchanges else {}),
+                **({"source_paths": disc.source.seeds} if disc.source is not None and disc.source.seeds else {}),
                 **({"driver_capture_config": _driver_capture}
                    if _driver_capture.enabled else {}),
                 **({"form_templates_config": _form_templates}
@@ -183,6 +185,9 @@ class ChainDiscoveryMixin:
                     _journal_phase("discovery")
                 except Exception as e:  # boundary: logged
                     log.warning("investigate_engagement: journaling discovery failed: %s", e)
+
+        if disc.source is not None and disc.source.map is not None:
+            source_stage.compare(disc.source, disc.state, args.base_url, looked=args.active_discovery)
 
         # Client-side routes (client_routes.py), built or restored with discovery: the
         # XSS legs load the page route that issued an API call.

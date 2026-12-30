@@ -308,6 +308,8 @@ harness.session_import*
 harness.app_files*
 harness.outside_tools.launch
 harness.outside_tools.stage
+harness.source_map*
+harness.source_stage
 harness.platform_pack_run
 harness.engagement_extras
 harness.outside_names

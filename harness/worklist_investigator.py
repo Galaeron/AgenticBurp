@@ -184,6 +184,13 @@ def _has_request_parameters(node: dict) -> bool:
         return any(k for k, _ in parse_qsl(body, keep_blank_values=True))
 
 
+def _source_probe(node: dict, method: str, path: str) -> list[tuple[str, str]]:
+    """The probe of an input that the application's source shows in a dangerous call (source_stage)."""
+    leads = [lead for lead in node.get("source_leads") or [] if lead.get("class") in _SOURCE_INJECTION][:3]
+    shown = "; ".join(f"{lead['input'] or 'an input'} ({lead['in']}) reaches {lead['reaches']}" for lead in leads)
+    return [("injection", f"In the source of {method} {path}, {shown}. Test that input first, keeping the other captured values.")] if leads else []
+
+
 def _derive_probe(node: dict) -> list[tuple[str, str]]:
     """Map a worklist node to its (specialty, hypothesis) probes, most important
     first; empty to skip a node with no actionable signal. The signal is what the
@@ -211,6 +218,7 @@ def _derive_probe(node: dict) -> list[tuple[str, str]]:
                   f"keeping the other captured values.")
 
     probes: list[tuple[str, str]] = []
+    probes.extend(from_source := _source_probe(node, method, path))
     if node.get("object_scoped") or has_idor:
         probes.append(("idor", (
             f"Object-scoped endpoint {method} {path} is reachable by {', '.join(reach) or 'unknown roles'}. "
@@ -237,12 +245,14 @@ def _derive_probe(node: dict) -> list[tuple[str, str]]:
                 f"template) and missing input validation, keeping the captured body's shape.")
         if query_names:
             hypothesis += " " + query_text
-        return [("injection", hypothesis)]
-    if query_names:
+        return [*probes, ("injection", hypothesis)]
+    if query_names and not from_source:
         probes.append(("injection", f"{method} {path} takes query parameters. " + query_text))
     return probes
 
 
+# Classes of a source path (source_map.rules) that the injection specialty tests.
+_SOURCE_INJECTION = frozenset({"sqli", "command_injection", "ssti", "path_traversal", "code_eval", "xss", "ssrf"})
 _WRITE_METHODS = ("POST", "PUT", "PATCH")
 
 

@@ -620,6 +620,11 @@ engagement:
   # whole application can be put back. Loopback too: 127.0.0.1 counts only when it stands here (a tunnel can lead away). Checks marked
   # "practice targets only" ask at every send and refuse everywhere else; no setting changes that (practice_targets.py).
   practice_targets: []
+  # A folder on this machine with the application's own source (harness/source_map; docs/USER_MANUAL.md). "" = none. It is
+  # read, never run. Its routes become seeds of discovery and a path from an input to a dangerous call puts the matching
+  # check first; both only send what discovery and the checks may send. What the source shows is a lead: a finding is what a
+  # live check confirms, and it then names file and line.
+  source: ""
   auto_escalate: false
   # Blast-radius guard for auto_escalate: hard ceiling on how many credential-
   # triggered re-crawls fire per host in one process lifetime (on top of the
@@ -2055,6 +2060,17 @@ app_files:
   max_entries: 60000
   max_depth: 5                     # containers inside each other
   max_seconds: 300
+
+# How engagement.source is read (also python -m harness.source_map FOLDER). Links are not followed; folders of others' code
+# (node_modules, vendor, ...) and generated files are counted, not read. What is past a limit is not read, and the map says so.
+source:
+  max_files: 20000
+  max_file_mb: 2
+  max_total_mb: 200
+  max_depth: 25                    # folders inside each other
+  max_seconds: 120
+  max_seeds: 300                   # routes given to discovery
+  max_leads: 60                    # paths given to a check in one run, the best read first
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

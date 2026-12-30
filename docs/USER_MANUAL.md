@@ -1488,3 +1488,38 @@ python -m harness.app_files Shop.apk --json report.json --target https://app.exa
   `POST /engagement/{host}/investigate` with at most 200 GET routes of `--target`: none with a value to fill in or a name that reads like a change.
 - No outside tool is needed. Code that was shrouded, values that a program puts together while it runs, and apps the App Store has encrypted
   show little: `jadx` or `apktool` help with the first. A key that reads like a sentence is not recognised.
+
+### The application's own source
+
+With the source of the tested application on this machine, the harness reads which routes it has, where it makes dangerous calls, and
+which inputs reach them.
+
+```sh
+python -m harness.source_map ../shop --json map.json
+```
+
+It reads Python (Flask, FastAPI, Django) by Python's own parser, and JavaScript and TypeScript (Express and routers like it, Nest),
+Java (Spring, servlets, JAX-RS), PHP (Laravel, plain pages), Ruby (Rails, Sinatra) and C# (ASP.NET) by names and patterns. The map lists
+
+- **routes**: method, path, inputs, and whether a login or a role stands in front ("none seen" is what the reader saw, no proof that there is none);
+- **dangerous calls**: database query, shell command, template text, file path, address, object from data, redirect, HTML, code; with file and line;
+- **paths** from an input to such a call, step by step, across functions and files, and how surely each was read. A path that a known
+  clean-up ends (a number, a list of allowed values, an escape for that kind of call) is counted and is no lead;
+- what was **not understood** and not read, by name and count.
+
+In a run, name the folder in `harness/config.local.yaml`:
+
+```yaml
+engagement:
+  source: /home/me/shop
+```
+
+- Routes the crawl does not know go to discovery (at most `source.max_seeds`), under its rules: GET only, in scope, and no address that reads
+  like a change of state. Each path goes to the check of its class before the worklist (at most `source.max_leads`); a write is only used when
+  a capture shows it.
+- **Only the live check confirms.** The finding then names file and line (`source_places`). What stays open is a lead with severity "info".
+- `crawl_loop.source` holds the report. `same_version` says "no" when the running application lacks most plain routes of the source.
+- The folder counts as hostile: nothing of it is run, imported, installed or built, links are not followed, and `source.*` limits files, bytes, depth
+  and time. No source text goes to a model; a model hears the name of a parameter and the kind of call.
+- Not seen: what goes through a database or a field of an object, code made at run time, routes a program builds, and most library calls. An empty
+  list is no proof.
