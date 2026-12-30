@@ -1682,6 +1682,12 @@ validators:
     wait_seconds: 3                # for a connection, and for a greeting
     max_hosts: 3
     max_requests: 150              # connections and requests, all hosts together
+    # P44. OFF. Asks mail, name, file, directory and management services whether they serve a
+    # stranger, and looks for login pages of firewalls, hypervisors and database consoles. Some ports are added.
+    infrastructure:
+      enabled: false
+      max_requests: 200            # its own questions, all hosts together
+      advisory_file: ""            # JSON list of {product, fixed, name, since (optional)}; a version below is a lead
   # P37. OFF. Keys in captured answers: asked at their issuer, once each, whether they work. Only
   # issuers named in engagement_terms.key_issuers (github, gitlab, slack, stripe, aws); needs
   # privacy.external_lookups. The key is never kept.

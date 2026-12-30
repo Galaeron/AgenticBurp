@@ -161,6 +161,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.service_exposure.wait_seconds": Annotated[StrictInt | StrictFloat, Field(gt=0, le=30)],
     "validators.service_exposure.max_hosts": _PositiveInt,
     "validators.service_exposure.max_requests": _PositiveInt,
+    "validators.service_exposure.infrastructure.max_requests": _PositiveInt,
     "validators.setting_audit.max_requests": _PositiveInt,
     "validators.setting_audit.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
     "validators.setting_audit.aws.regions": list[Annotated[StrictStr, Field(pattern=r"^[a-z]{2}(-[a-z]+)+-[0-9]$")]],

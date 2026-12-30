@@ -1091,6 +1091,12 @@ class ValidatorsSamlSignatureSettings(BaseModel):
     wrapping: bool
 
 
+class ValidatorsServiceExposureInfrastructureSettings(BaseModel):
+    enabled: bool
+    max_requests: int
+    advisory_file: str
+
+
 class ValidatorsServiceExposureSettings(BaseModel):
     enabled: bool
     ports: list[int]
@@ -1098,6 +1104,7 @@ class ValidatorsServiceExposureSettings(BaseModel):
     wait_seconds: int | float
     max_hosts: int
     max_requests: int
+    infrastructure: ValidatorsServiceExposureInfrastructureSettings
 
 
 class ValidatorsSessionIdentitySettings(BaseModel):

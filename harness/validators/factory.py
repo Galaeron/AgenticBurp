@@ -192,9 +192,12 @@ def _password_checks(section, factory) -> dict:
 
 
 def _service_limits(s) -> Any:
+    from .infrastructure_questions import Advisories, Options
     from .service_exposure_validator import Limits
+    own = s.infrastructure
     return Limits(ports=tuple(dict.fromkeys(s.ports)), pause_seconds=s.pause_seconds, wait_seconds=s.wait_seconds,
-                  max_hosts=s.max_hosts, max_requests=s.max_requests)
+                  max_hosts=s.max_hosts, max_requests=s.max_requests,
+                  infrastructure=Options(own.enabled, own.max_requests, Advisories.read(own.advisory_file if own.enabled else "")))
 
 
 def _platform_packs(switches) -> list:

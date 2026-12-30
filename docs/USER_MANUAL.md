@@ -389,6 +389,23 @@ accept twice and is an observation. A finding is a service that carried out a re
 command that does not exist: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
 Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
 
+With `infrastructure.enabled: true` below it (off as shipped) some more ports are added, and these services are asked too.
+Each is asked twice with a wrong question between, and is a finding only when it did it both times and plainly refused the wrong one.
+
+| Service | Asked | Kept |
+|---|---|---|
+| SMTP | Would it pass a mail between two strange domains? Up to the recipient, then `RSET`: no mail is sent | The answer's number |
+| DNS | A transfer of the zone of the target's name or of a wildcard's base in the scope | How many records |
+| FTP, SMB | The login `anonymous`; a login with a name nobody has, taken as a guest | That it signed in |
+| LDAP, rsync, NFS | One entry without its attributes; whether an area opens; exports given to every machine | That there is one, no name |
+| SNMP | The time since its start, with the community `public` | That it answered |
+| Web ports | The login page of twelve products (firewalls, hypervisors, database consoles, VPN and mail portals) | The product and address |
+
+- A mail server or an administration login at an inner address, and portals made for users from outside, are observations.
+- `infrastructure.advisory_file` names a JSON list of `{"product", "fixed", "name", "since"}` (`since` may be left out). A service whose own
+  greeting or page gives an older version is a lead of class `supply_chain`, since a repair may be in it without a new number.
+- An FTP or SMB server writes a failed login of a made-up name into its log.
+
 **Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
 `privacy.external_lookups`) looks for keys of GitHub, GitLab, Slack, Stripe and AWS in captured answers. It uses a key only
 when `engagement_terms.key_issuers` names its issuer (`github`, `gitlab`, `slack`, `stripe`, `aws`): one read that says whose

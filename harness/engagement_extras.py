@@ -42,8 +42,11 @@ async def run(args, captured, case_for) -> dict[str, tuple[dict, list]]:
         check = factory.build(leg)
         if leg == services.LEG:
             hosts = await services.scan(ctx, _hosts(args.base_url, exchanges, ctx), check.limits,
-                                        lambda x: case_for(services.FINDING_CLASS, x))
-            out[leg] = {"hosts": [h.to_dict() for h in hosts]}, list(services.finding_records(hosts))
+                                        lambda x: case_for(services.FINDING_CLASS, x),
+                                        tuple(outside_names.asked_domains(urlsplit(args.base_url).hostname or "", ctx.scope.allowed_hosts))
+                                        if check.limits.infrastructure.enabled else ())
+            problem = check.limits.infrastructure.advisories.problem
+            out[leg] = {"hosts": [h.to_dict() for h in hosts], **({"advisory_file": problem} if problem else {})}, list(services.finding_records(hosts))
         else:
             found = await keys.check_keys(ctx, [x for x in exchanges if ctx.scope.in_scope(x.url)],
                                           EngagementTerms.from_config(ctx.config).key_issuers,
