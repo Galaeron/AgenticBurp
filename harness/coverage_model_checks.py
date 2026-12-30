@@ -266,6 +266,11 @@ def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
     return False, "runs only from a declared workflow's misuse block, not per endpoint"
 
 
+def _platform_only(_endpoint: dict) -> tuple[bool, str]:
+    """platform_packs runs once per engagement on the application's origin: no endpoint has a cell for it."""
+    return False, "runs once per engagement on the application's origin, not per endpoint"
+
+
 def _public_backend_only(_endpoint: dict) -> tuple[bool, str]:
     """public_backends runs once per engagement on the hosted back ends the run's texts name,
     so no endpoint of the application has a cell for it."""

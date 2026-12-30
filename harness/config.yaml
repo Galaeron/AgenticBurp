@@ -1604,6 +1604,25 @@ validators:
   public_backends:
     enabled: false
     shared_projects: []
+  # Known platforms and what is wrong with their settings (AV-PLATFORM-01): debug modes, open consoles (seen, never
+  # used), API descriptions, source maps, published example keys, settings files (names of keys, no values). Runs once
+  # a run, on the tested application's own origin, as a visitor without a login; GET only. A pack that is on sends
+  # nothing until its platform is recognised. OFF by default; needs active_enabled and at least one pack below.
+  platform_packs:
+    enabled: false
+    max_requests_per_pack: 80        # also the most; an item that is there takes 17
+    max_requests: 240                # all packs together, in one run; also the most
+    packs:
+      aspnet: false
+      django: false
+      fastapi: false
+      flask: false
+      go: false
+      nestjs: false
+      nextjs: false
+      php: false
+      rails: false
+      spring_boot: false
   # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
   # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
   # on every other file this run saw refused below the same directory (at most 40 GETs),

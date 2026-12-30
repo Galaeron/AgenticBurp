@@ -366,6 +366,8 @@ UNDRIVEN_ROW_CONFIRMATIONS: dict[str, str] = {
     "workflow_misuse": "runs only from engagement.declared_workflows misuse blocks (the "
                        "operator's end_state and counter oracle), never on a captured endpoint; "
                        "the row applies to no endpoint cell",
+    "platform_packs": "runs once per engagement on the application's origin, never on a captured endpoint; "
+                      "the row applies to no endpoint cell",
     "public_backends": "runs once per engagement on the hosted databases and file stores the run's "
                        "texts name, on hosts of another company, never on a captured endpoint; the "
                        "row applies to no endpoint cell",

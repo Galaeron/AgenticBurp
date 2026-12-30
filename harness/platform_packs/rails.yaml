@@ -1,0 +1,33 @@
+name: rails
+label: Ruby on Rails
+signs:
+  - {kind: header, name: x-runtime, pattern: '^\d+\.\d{6}$'}
+  - {kind: cookie, pattern: '^_\w+_session$'}
+  - {kind: text, pattern: '<meta name="csrf-param" content="authenticity_token"'}
+items:
+  - id: rails-debug
+    title: Debug mode is on and shows the addresses of the application
+    proof: echo
+    control: known_page
+    class: platform_exposure
+    cwe: CWE-489
+    severity: medium
+    fix: Set config.consider_all_requests_local = false and run in the production environment.
+    source: https://guides.rubyonrails.org/configuring.html#config-consider-all-requests-local
+    paths: ['/{token}']
+    status: [404]
+    markers:
+      - 'No route matches \[GET\] (&quot;|")/{token}(&quot;|")'
+      - '<h1>Routing Error</h1>'
+      - 'Rails\.root:'
+  - id: rails-info
+    title: The properties of the installation are readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: low
+    fix: Run in the production environment, which does not have this address.
+    source: https://guides.rubyonrails.org/routing.html#listing-existing-routes
+    paths: [/rails/info/properties]
+    markers: ['<td class="name">Rails version</td>', '<td class="name">Ruby version</td>', '<td class="name">Database schema version</td>']

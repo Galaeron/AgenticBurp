@@ -71,7 +71,7 @@ class FactoryTest(unittest.TestCase):
         # Off unless switched on: config.yaml ships them disabled or the factory defaults them off.
         opt_in = {"cross_identity", "authz_reads", "graphql_authz", "query_injection",
                   "identity_drift", "uniqueness_race", "one_time_credential", "workflow_misuse",
-                  "optimistic_lock", "jndi_injection", "prompt_canary", "public_backends",
+                  "optimistic_lock", "jndi_injection", "prompt_canary", "public_backends", "platform_packs",
                   "browser_messages", "client_injection", "code_eval", "argument_option", "page_directives",
                   "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow",
                   "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass",

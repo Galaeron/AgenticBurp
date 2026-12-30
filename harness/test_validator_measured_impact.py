@@ -122,6 +122,7 @@ NOT_MEASURED = {
     "upload_archive_validator": "it is so or it is not; there is no set to count",
     "upload_race_validator": "it is so or it is not; there is no set to count",
     "oauth_flow_validator": "a flow is finished or it is not; there is no set to count",
+    "platform_packs_validator": "one page or setting an item is judged, so there is no set to count",
     "public_backend_cross": "cross_identity counts for it",
     "public_backend_validator": "one row a table is asked for, so there is no set to count",
     "value_probe": "code_eval, argument_option and page_directives count for it",

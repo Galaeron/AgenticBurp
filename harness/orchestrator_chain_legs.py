@@ -239,6 +239,7 @@ class ChainLegsMixin:
         legs._precondition = _precondition
         await self._legs_step_workflow_misuse(args, disc, legs, bound)
         await self._legs_step_public_backends(args, disc, legs, bound)
+        await self._legs_step_platform_packs(args, disc, legs, bound)
         return legs
 
     async def _legs_step_public_backends(self, args, disc, legs, bound) -> None:
@@ -262,6 +263,26 @@ class ChainLegsMixin:
             legs.public_backends = {"report": report.to_dict(), "findings": found}
         except Exception as e:  # boundary: error recorded in the result's errors
             disc._errors.append({"phase": "public_backends", "error": type(e).__name__})
+
+    async def _legs_step_platform_packs(self, args, disc, legs, bound) -> None:
+        """Known platforms and their settings (validators.platform_packs, off by default). Its findings go to
+        the result as they are: a console that is open must not become an endpoint other checks send to."""
+        legs.platform_packs = None
+        from harness import platform_pack_run
+        from harness.validators import platform_packs_validator as check
+        try:
+            report = await platform_pack_run.run(
+                args, legs._all_captured, lambda exchange: bound.case(check.FINDING_CLASS, exchange).case_id)
+            if report is None:
+                return
+            found = []
+            for finding, res, exchange in check.finding_records(report):
+                if res is not None:
+                    await bound.apply(finding, res, check.LEG, 0.9, exchange)
+                found.append(finding)
+            legs.platform_packs = {"report": report.to_dict(), "findings": found}
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "platform_packs", "error": type(e).__name__})
 
     async def _legs_step_workflow_misuse(self, args, disc, legs, bound) -> None:
         """The declared workflows' misuse blocks (skip, repeat, switch principal), after

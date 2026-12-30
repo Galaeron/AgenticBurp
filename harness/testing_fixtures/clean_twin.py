@@ -39,6 +39,8 @@ NO_PAGE: dict[str, str] = {
     "authz_reads": _OFF, "graphql_authz": _OFF, "jndi_injection": _OFF,
     "identity_drift": _OFF, "uniqueness_race": _OFF, "one_time_credential": _OFF,
     "workflow_misuse": _OFF, "optimistic_lock": _OFF,
+    "platform_packs": "runs once a run on known addresses of a platform, and " + _OFF
+                      + "; its safe look-alikes are in testing_fixtures/platform_pages.py",
     "public_backends": "asks other hosts than the application's, once a run, and " + _OFF
                        + "; its safe look-alikes are in testing_fixtures/public_backends.py",
     "prompt_canary": "never confirms, and " + _OFF,

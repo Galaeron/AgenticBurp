@@ -1,0 +1,44 @@
+name: php
+label: PHP
+signs:
+  - {kind: header, name: x-powered-by, pattern: '^PHP/'}
+  - {kind: cookie, name: PHPSESSID}
+  - {kind: path, pattern: '\.php$'}
+items:
+  - id: php-info
+    title: A page prints the whole configuration of PHP
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: medium
+    fix: Delete the file.
+    source: https://www.php.net/manual/en/function.phpinfo.php
+    paths: [/phpinfo.php, /info.php]
+    markers: ['<title>[^<]*phpinfo\(\)</title>', '<h1 class="p">PHP Version \d', '<td class="e">System\s*</td>']
+  - id: php-errors-shown
+    title: PHP is set to show its errors to every visitor
+    proof: setting
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-209
+    severity: low
+    fix: Set display_errors to Off in production.
+    source: https://www.php.net/manual/en/errorfunc.configuration.php#ini.display-errors
+    paths: [/phpinfo.php, /info.php]
+    markers: ['<title>[^<]*phpinfo\(\)</title>', '<h1 class="p">PHP Version \d']
+    setting: '<td class="e">display_errors</td><td class="v">(\w+)</td>'
+    values: ['On', '1', 'STDOUT']
+  - id: php-packages
+    title: The list of installed packages with their versions is readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-538
+    severity: low
+    fix: Point the web root at the public folder only.
+    source: https://getcomposer.org/doc/articles/runtime.md
+    paths: [/vendor/composer/installed.json]
+    json: [packages, dev-package-names]
+    markers: ['"version_normalized"\s*:']
+    count: packages

@@ -557,7 +557,7 @@ class PrivacyTests(Base):
     def test_no_observer_of_the_run_is_shown_an_answer(self):
         seen: list[str] = []
         spy = SimpleNamespace(observe=lambda **kw: seen.append("observe"), observe_response=lambda **kw: seen.append("route"),
-                              observe_certificate=lambda *a: None)
+                              observe_certificate=lambda *a: None, note_asked=lambda method, url, status: None)
         create = RunContext.create
         def with_spies(**kw):
             ctx = create(**kw)

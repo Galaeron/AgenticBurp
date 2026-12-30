@@ -1,0 +1,23 @@
+name: fastapi
+label: FastAPI
+signs:
+  - {kind: header, name: server, pattern: '^(uvicorn|hypercorn)'}
+  - {kind: text, pattern: '^\s*\{"detail"\s*:\s*("Not Found"|\[\{"type")'}
+  - {kind: path, pattern: '^/docs/oauth2-redirect$'}
+fixed:
+  - path: /docs
+    markers: ['<title>[^<]* - Swagger UI</title>', 'SwaggerUIBundle\(']
+items:
+  - id: fastapi-description
+    title: The description of the whole API is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-200
+    severity: low
+    fix: Set openapi_url=None in production, or put the address behind the login.
+    source: https://fastapi.tiangolo.com/how-to/conditional-openapi/
+    paths: [/openapi.json]
+    json: [openapi, info/title, paths]
+    markers: ['"HTTPValidationError"|"operationId"']
+    count: paths

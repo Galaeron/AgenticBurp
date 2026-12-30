@@ -1,0 +1,34 @@
+name: nestjs
+label: NestJS
+signs:
+  - {kind: header, name: x-powered-by, pattern: '^Express$'}
+  - {kind: text, pattern: '\{"message":"Cannot GET /[^"]*","error":"Not Found","statusCode":404\}'}
+items:
+  - id: nestjs-description
+    title: The description of the whole API is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-200
+    severity: low
+    fix: Call SwaggerModule.setup only outside production, or put the address behind the login.
+    source: https://docs.nestjs.com/openapi/introduction
+    paths: [/api-json, /docs-json, /swagger-json]
+    json: [openapi, info/title, paths, components]
+    markers: ['"operationId"\s*:\s*"\w+Controller_\w+"']
+    count: paths
+  - id: nestjs-example-key
+    title: Session cookies are signed with a key printed in the documentation
+    proof: signed
+    control: made_up_key
+    class: crypto
+    cwe: CWE-1392
+    severity: high
+    fix: Set a long random session secret and end all sessions.
+    source: https://docs.nestjs.com/techniques/session
+    paths: [/]
+    scheme: cookie_signature
+    cookie: connect.sid
+    keys:
+      - {what: the key of the NestJS session example, key: my-secret}
+      - {what: the key of the express-session example, key: keyboard cat}
