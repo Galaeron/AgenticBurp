@@ -91,7 +91,7 @@ def host_digest(client: str, url: str) -> str:
 @functools.lru_cache(maxsize=1)
 def route_words() -> frozenset[str]:
     """The segments an address may keep: the discovery's wordlists and the ones above."""
-    from harness import api_surface_data as data
+    from harness import api_surface_discovery as data
     lists = (*data.DEFAULT_NOUNS, *data.DEFAULT_COLLECTIONS, *data.DEFAULT_ACTIONS, *data.DEFAULT_PREFIXES)
     return _MORE_WORDS | {part.lower() for word in lists for part in word.split("/") if part}
 

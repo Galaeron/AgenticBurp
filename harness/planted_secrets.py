@@ -170,6 +170,23 @@ def _accounts(run: Any, headers: dict[str, str], session_ref: str | None) -> set
     return out
 
 
+def _read_openly(run: Any, hit: Hit, ordinary: Any, session_ref: str | None) -> str:
+    """Why the request that showed the value is an ordinary one, or ""."""
+    from harness.security import is_identity_credential_header
+    shown_by, kept = {k.lower(): v for k, v in hit.headers.items()}, {
+        k.lower(): v for k, v in (ordinary.request_headers or {}).items()}
+    if (hit.method, hit.url, hit.body or "") == (ordinary.method, ordinary.url, ordinary.request_body or "") \
+            and shown_by.items() <= kept.items():
+        return "the ordinary page shows the value: it can be read without a flaw"
+    altered = [k for k, v in shown_by.items() if kept.get(k) != v and k not in _USUAL_HEADERS
+               and not is_identity_credential_header(k)]
+    there = urlsplit(hit.url)
+    if hit.method == "GET" and not there.query and not hit.body and not altered and _PLAIN_ADDRESS.fullmatch(there.path) \
+            and hit.planted.not_for not in _accounts(run, ordinary.request_headers or {}, session_ref):
+        return "an ordinary page shows it to this account"       # nobody altered the address
+    return ""
+
+
 async def judge(run: Any, hit: Hit, ordinary: Any, *, session_ref: str | None = None,
                 reads_only: bool = False) -> tuple[Any | None, str]:
     """(the confirmed ValidationResult, "") or (None, why it proves nothing). The login of the
@@ -194,18 +211,11 @@ async def judge(run: Any, hit: Hit, ordinary: Any, *, session_ref: str | None = 
     def without_login(headers: dict[str, str]) -> dict[str, str]:
         return {k: v for k, v in headers.items() if not is_identity_credential_header(k)}
 
-    plain = {k: v for k, v in (ordinary.request_headers or {}).items()}
+    plain, there = dict(ordinary.request_headers or {}), urlsplit(hit.url)
     body = ordinary.request_body or None
-    if (hit.method, hit.url, hit.body or "") == (ordinary.method, ordinary.url, body or "") \
-            and {k.lower(): v for k, v in hit.headers.items()}.items() <= {k.lower(): v for k, v in plain.items()}.items():
-        return None, "the ordinary page shows the value: it can be read without a flaw"
-    there = urlsplit(hit.url)
-    kept = {k.lower(): v for k, v in plain.items()}
-    altered = [k for k, v in hit.headers.items() if kept.get(k.lower()) != v and k.lower() not in _USUAL_HEADERS
-               and not is_identity_credential_header(k)]
-    if hit.method == "GET" and not there.query and not hit.body and not altered and _PLAIN_ADDRESS.fullmatch(there.path) \
-            and hit.planted.not_for not in _accounts(run, plain, session_ref):
-        return None, "an ordinary page shows it to this account"       # nobody altered the address
+    openly = _read_openly(run, hit, ordinary, session_ref)
+    if openly:
+        return None, openly
     control = await send(ordinary.method, ordinary.url, plain, body)
     if not control.ok or control.status is None or control.status >= 400:
         return None, f"the ordinary page was not answered ({control.status or control.outcome}), so there is no control"

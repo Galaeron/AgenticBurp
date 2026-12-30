@@ -80,6 +80,14 @@ def endpoint_name(method: str, path: str) -> str:
 def build(state: Any, remembered: dict[str, Any] | None = None) -> FactGraph:
     """The graph of `state`, with the hints of client_memory.hints beside it."""
     graph = FactGraph()
+    _observed(graph, state)
+    _secrets(graph, state)
+    if remembered:
+        _remembered(graph, state, remembered)
+    return graph
+
+
+def _observed(graph: FactGraph, state: Any) -> None:
     for ep in state.endpoints.values():
         node = ("endpoint", endpoint_name(ep.method, ep.path))
         named = access_matrix.object_and_action(ep.method, ep.path)
@@ -98,6 +106,10 @@ def build(state: Any, remembered: dict[str, Any] | None = None) -> FactGraph:
             graph.link(node, HAS_FINDING, ("finding", label), note=note)
             if _SECRET_CLASS.search(label):
                 graph.link(node, REVEALED, ("secret", label), note=note)
+
+
+def _secrets(graph: FactGraph, state: Any) -> None:
+    """The credentials the run found, as the kind of secret their endpoint gave away."""
     for identity in state.identities or []:
         origin = identity.get("obtained_from")
         if origin:
@@ -106,13 +118,15 @@ def build(state: Any, remembered: dict[str, Any] | None = None) -> FactGraph:
             source = next((endpoint_name(ep.method, ep.path) for ep in state.endpoints.values() if ep.path == path),
                           endpoint_name("GET", path))
             graph.link(("endpoint", source), REVEALED, ("secret", kind), note="a credential that opens a session")
+
+
+def _remembered(graph: FactGraph, state: Any, remembered: dict[str, Any]) -> None:
     # A remembered address has only its known words; it speaks of every endpoint of that form.
     forms: dict[str, list[str]] = {}
-    if remembered:
-        for ep in state.endpoints.values():
-            forms.setdefault(endpoint_name(ep.method, client_memory.address_form(ep.path)), []).append(
-                endpoint_name(ep.method, ep.path))
-    for node, facts in [(("endpoint", name), facts) for form, facts in ((remembered or {}).get("endpoints") or {}).items()
+    for ep in state.endpoints.values():
+        forms.setdefault(endpoint_name(ep.method, client_memory.address_form(ep.path)), []).append(
+            endpoint_name(ep.method, ep.path))
+    for node, facts in [(("endpoint", name), facts) for form, facts in (remembered.get("endpoints") or {}).items()
                         for name in forms.get(form, [form])]:
         for role in facts.get("roles") or []:
             graph.link(node, REACHED, ("role", role), basis=REMEMBERED)
@@ -120,9 +134,8 @@ def build(state: Any, remembered: dict[str, Any] | None = None) -> FactGraph:
             graph.link(node, WAS_JUDGED, ("check", judged["check"]), basis=REMEMBERED,
                        note=f"{judged['verdict']} on {judged['on']}"
                             + (", with another version of the check" if judged.get("stale") else ""))
-    for product in (remembered or {}).get("technologies") or []:
+    for product in remembered.get("technologies") or []:
         graph.link(("target", "the target"), RUNS_ON, ("technology", product), basis=REMEMBERED)
-    return graph
 
 
 def facts_for(graph: FactGraph, method: str, url: str, *, limit: int) -> list[str]:

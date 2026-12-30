@@ -190,8 +190,7 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
     # --- range constraints ---
     for name, val in (("max_parallel_agents", conc.max_parallel_agents),
                       ("max_concurrent_validations", conc.max_concurrent_validations),
-                      ("early_termination_batch_size", conc.early_termination_batch_size),
-                      ("max_parallel_iterative", conc.max_parallel_iterative)):
+                      ("early_termination_batch_size", conc.early_termination_batch_size), ("max_parallel_iterative", conc.max_parallel_iterative)):
         if val < 1:
             errors.append(f"concurrency.{name} must be >= 1 (got {val}).")
 

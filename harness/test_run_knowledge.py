@@ -16,7 +16,8 @@ from harness.iterative_agent import IterativeAgent
 from harness.models import HttpExchange
 from harness.role_crawl import RoleSession
 from harness.run_context import standalone_context
-from harness.test_engagement_bounds import _BoundsCaller, _only_new
+from harness import test_retry_rounds
+from harness.test_engagement_bounds import _only_new
 from harness.testing_fixtures import worker_world as world
 
 BASE = "http://shop.test"
@@ -274,7 +275,7 @@ class PromptTests(unittest.IsolatedAsyncioTestCase):
 
 
 @_only_new
-class EngagementTests(_BoundsCaller):
+class EngagementTests(test_retry_rounds.RetryRoundsCallerTests):
     """The driver: off nothing is there, on the result says what was noted and asked."""
 
     def _result(self, **engagement_settings):

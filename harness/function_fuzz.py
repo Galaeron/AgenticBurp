@@ -72,9 +72,9 @@ def in_sandbox(job: dict[str, Any], *, timeout: float) -> tuple[int | None, str,
         return None, str(getattr(got, "stdout", "") or ""), str(getattr(got, "stderr", "") or "")
 
 
-def fuzz(job: dict[str, Any], *, timeout: float = 120.0, launch: Any = in_sandbox) -> dict[str, Any]:
+def fuzz(job: dict[str, Any], *, timeout: float = 120.0, runner: Any = in_sandbox) -> dict[str, Any]:
     """Run the job and read its report: {"function", "cases_run", "complete", "observations"}."""
-    code, out, err = launch(job, timeout=timeout)
+    code, out, err = runner(job, timeout=timeout)
     last, done, broke = -1, False, []
     for line in out.splitlines():
         try:
@@ -101,7 +101,7 @@ def fuzz(job: dict[str, Any], *, timeout: float = 120.0, launch: Any = in_sandbo
                              for number, kind, where in broke]}
 
 
-def main(argv: list[str] | None = None, launch: Any = in_sandbox) -> int:
+def main(argv: list[str] | None = None, runner: Any = in_sandbox) -> int:
     parser = argparse.ArgumentParser(prog="python -m harness.function_fuzz", description="Fuzz one pure function in the sandbox.")
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--function", required=True, help="module:name")
@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None, launch: Any = in_sandbox) -> int:
     try:
         job = job_of(a.source, a.function, [k.strip() for k in a.args.split(",")], rule=a.rule, cases=a.cases,
                      expected=tuple(e.strip() for e in a.expected.split(",") if e.strip()), seconds=a.seconds, seed=a.seed)
-        report = fuzz(job, timeout=a.timeout, launch=launch)
+        report = fuzz(job, timeout=a.timeout, runner=runner)
     except (ValueError, SyntaxError, RuntimeError, OSError) as e:
         print(f"refused: {e}")
         return 2

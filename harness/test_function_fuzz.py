@@ -43,7 +43,7 @@ class FunctionFuzzTests(unittest.TestCase):
         job = self.job(rule="result >= 0")
         number = next(n for n in range(200) if len(driver.case(job["kinds"], 1, n)[0]) > 4000)
         out = f'{{"at": {number}}}\nnoise\n[1]\n{{"broke": {number}, "kind": "KeyError", "where": "prices.py:3"}}\n{{"done": 200}}\n'
-        report = function_fuzz.fuzz(job, launch=lambda job, timeout: (0, out, ""))
+        report = function_fuzz.fuzz(job, runner=lambda job, timeout: (0, out, ""))
         found = report["observations"][0]
         self.assertEqual((found["status"], found["what"], found["where"]), ("observation", "KeyError", "prices.py:3"))
         self.assertEqual(found["input"], [repr(a) for a in driver.case(job["kinds"], 1, number)])
@@ -51,12 +51,12 @@ class FunctionFuzzTests(unittest.TestCase):
 
     def test_a_dead_interpreter_and_a_hang_name_the_last_input(self):
         for code, what in ((139, "the interpreter ended (exit code 139)"), (None, "time limit of the whole run")):
-            report = function_fuzz.fuzz(self.job(), launch=lambda job, timeout: (code, '{"at": 0}\n{"at": 1}\n', ""))
+            report = function_fuzz.fuzz(self.job(), runner=lambda job, timeout: (code, '{"at": 0}\n{"at": 1}\n', ""))
             self.assertEqual((report["complete"], report["observations"][0]["what"], report["observations"][0]["case"]),
                              (False, what, 1))
-        report = function_fuzz.fuzz(self.job(), launch=lambda job, timeout: (1, "", "Traceback\nNo module named x"))
+        report = function_fuzz.fuzz(self.job(), runner=lambda job, timeout: (1, "", "Traceback\nNo module named x"))
         self.assertEqual((report["observations"], report["problem"]), ([], "No module named x"))
-        report = function_fuzz.fuzz(self.job(), launch=lambda job, timeout: (127, "", "exec: python3: not found"))
+        report = function_fuzz.fuzz(self.job(), runner=lambda job, timeout: (127, "", "exec: python3: not found"))
         self.assertIn("build it again", report["problem"])
 
     def test_the_sandbox_image_has_the_python_both_need(self):
@@ -68,7 +68,7 @@ class FunctionFuzzTests(unittest.TestCase):
         import subprocess
         import sys
 
-        def launch(job, timeout):
+        def runner(job, timeout):
             done = subprocess.run([sys.executable, "-c", Path(driver.__file__).read_text(encoding="utf-8"), json.dumps(job)],
                                   capture_output=True, text=True, timeout=60)
             return done.returncode, done.stdout, done.stderr
@@ -76,10 +76,10 @@ class FunctionFuzzTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.job(seconds=0)
             return
-        report = function_fuzz.fuzz(self.job(expected=("ValueError",), rule="result > 0"), launch=launch)
+        report = function_fuzz.fuzz(self.job(expected=("ValueError",), rule="result > 0"), runner=runner)
         self.assertEqual({o["what"] for o in report["observations"]}, {"KeyError", "the rule does not hold"})
         self.assertEqual((report["complete"], report["cases_run"]), (True, 200))
-        self.assertIn("ValueError", {o["what"] for o in function_fuzz.fuzz(self.job(), launch=launch)["observations"]})
+        self.assertIn("ValueError", {o["what"] for o in function_fuzz.fuzz(self.job(), runner=runner)["observations"]})
 
     def test_what_it_refuses(self):
         for args in (["--function", "shop.prices"], ["--args", "object"], ["--cases", "0"], ["--rule", "result >"],
@@ -87,7 +87,7 @@ class FunctionFuzzTests(unittest.TestCase):
             base = {"--source": str(self.folder), "--function": "shop.prices:parse", "--args": "str,int"}
             base.update(dict(zip(args[::2], args[1::2])))
             with redirect_stdout(io.StringIO()) as out:
-                code = function_fuzz.main([x for pair in base.items() for x in pair], launch=self.fail)
+                code = function_fuzz.main([x for pair in base.items() for x in pair], runner=self.fail)
             self.assertEqual(code, 2, args)
             self.assertIn("refused", out.getvalue())
 

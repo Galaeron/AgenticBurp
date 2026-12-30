@@ -197,7 +197,7 @@ async def sweep(sweep_: Any, workers: int) -> None:
     token = _POOL.set(pool)
     running = _Running(sweep_, pool)
 
-    async def launch(key: tuple[str, str], started: Any) -> None:
+    async def take_up(key: tuple[str, str], started: Any) -> None:
         if isinstance(started, bool):       # settled without an agent
             running.stopped = running.stopped or started
         elif started.specialty is None or not started.runs_agent:
@@ -213,7 +213,7 @@ async def sweep(sweep_: Any, workers: int) -> None:
                 break
             plan = sweep_.plan(node)
             if plan is not None:
-                await launch(key, await sweep_.begin(plan))
+                await take_up(key, await sweep_.begin(plan))
             if running.stopped:
                 break
         await running.all_end()
@@ -224,7 +224,7 @@ async def sweep(sweep_: Any, workers: int) -> None:
                 break
             started = sweep_.begin_later(plan, probe)
             if started is not None:
-                await launch(key, started)
+                await take_up(key, started)
             if running.stopped:
                 break
         await running.all_end()
