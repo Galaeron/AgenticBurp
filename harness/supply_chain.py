@@ -40,7 +40,9 @@ DEFAULT_REQUIREMENTS = ("harness/requirements.lock", "harness/requirements-proxy
 # Every Dockerfile outside the target apps: the offline tools, the agent shell and the
 # egress proxy.
 DEFAULT_DOCKERFILES = ("tools/sqlmap.Dockerfile", "harness/tools/sqlmap.Dockerfile", "tools/ffuf.Dockerfile",
-                       "docker/agent-shell.Dockerfile", "docker/egress-proxy.Dockerfile")
+                       "docker/agent-shell.Dockerfile", "docker/egress-proxy.Dockerfile",
+                       "tools/nuclei.Dockerfile", "tools/nikto.Dockerfile", "tools/wapiti.Dockerfile",
+                       "tools/testssl.Dockerfile", "tools/dalfox.Dockerfile", "tools/commix.Dockerfile")
 DEFAULT_WORDLIST_LOCK = "tools/ffuf-seclists.lock.json"
 _SHA1_HEX = re.compile(r"[0-9a-f]{40}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")

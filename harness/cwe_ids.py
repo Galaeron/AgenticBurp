@@ -136,6 +136,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # workflow-misuse-20261201: a declared step skipped, repeated or switched.
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
     # platform packs (P28): each item names its own number in the summary; this is the class's.
+    "service_exposure": CweRef(306, "Missing Authentication for Critical Function", _A07),
+    "leaked_key": CweRef(522, "Insufficiently Protected Credentials", _A04),
     "platform_exposure": CweRef(497, "Exposure of Sensitive System Information to an Unauthorized Control Sphere", _A01),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),

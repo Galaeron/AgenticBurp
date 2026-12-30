@@ -256,7 +256,7 @@ transport:
 |---|---|---|
 | `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool; a tool that still runs is stopped when the time is up | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
-| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
+| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
 | `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
 | `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
@@ -355,6 +355,56 @@ engagement:
 The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
+
+**Outside tools.** `outside_tools.enabled: true` and one switch a tool (all off as shipped; needs `active_enabled`,
+Docker, a proved egress proxy image and the tool's own image, built with the command at the top of `tools/<name>.Dockerfile`)
+run other people's scanners in containers and give what they report to the harness's own checks.
+
+| Tool | What it is run for | What it may not do |
+|---|---|---|
+| `nuclei` | Some 5800 templates that read, picked by `tools/nuclei_templates.py` | Write, log in, try values, call a service of others, send a command, code or a delay |
+| `nikto` | Known files, default files, software | Write, try passwords, ask for remote files, send a command, code or a delay |
+| `wapiti` | Its modules that read, with GET only | Submit forms, upload, wait, call its own service |
+| `testssl` | The TLS settings of an https target | Contact anybody but the target |
+| `dalfox` | Reflected XSS, on up to 10 captured GET addresses with a parameter | Its own blind callback, a browser |
+| `commix` | Command injection, on the same addresses | Run anything but `echo` of a random marker, and on Windows `set /a` of a sum: each request is compared with the captured one, and its attempts to read a file, ask the system or run code are not sent |
+| `openvas` | Reads the XML report of a scan by your own installation (`report_file`) | The harness does not start it |
+| `metasploit` | Reads the output of `check` by your own installation (`report_file`), for the six modules in `harness/outside_tools/operator_reports.py`, whose `check` compares a version | The harness does not start it; a line about another module is not read |
+
+- A scan of this kind is loud: up to 12000 requests of Nuclei and 15000 of Nikto. Most name files and weaknesses the target
+  does not have, so its logs fill with lines that look like an attack, and an alarm may go off. Tell whoever runs it first.
+- A report is a lead. It is a finding of severity `info` with the tool's name (`tool`, `tool_severity`), and only the
+  harness's check of that class can confirm it. Its severity is then the harness's own. A claim about another host is dropped and counted.
+- Each request passes the run: scope, terms, listed logins, marker, budget and pace. `max_requests` and `max_seconds`
+  bound a tool; for `testssl` a request is a connection. A tool that asks for another address is stopped and the address named.
+- For Metasploit, write the commands with `python -m harness.outside_tools.operator_reports https://app.example.com/ > checks.rc`
+  and run `msfconsole -q -r checks.rc -o checks.txt` where it is installed. What OpenVAS and Metasploit send is your own
+  traffic: the harness's scope, budget and pace do not hold there.
+- The tools always run behind the egress proxy, whatever `security.tool_egress_proxy` says.
+- `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`. The report is under `crawl_loop.outside_tools`.
+
+**Ports and services.** `validators.service_exposure.enabled: true` (off as shipped; needs `active_enabled`) connects to
+`ports` of the target's host and of captured hosts in scope, one at a time with `pause_seconds` between. An open port has to
+accept twice and is an observation. A finding is a service that carried out a read without a login twice and refused a
+command that does not exist: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
+Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
+
+**Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
+`privacy.external_lookups`) looks for keys of GitHub, GitLab, Slack, Stripe and AWS in captured answers. It uses a key only
+when `engagement_terms.key_issuers` names its issuer (`github`, `gitlab`, `slack`, `stripe`, `aws`): one read that says whose
+key it is, and once an issuer the same read with a made-up key. The owner of the key can see that read in the issuer's log.
+A GitLab or GitHub key is not used when the scope or a capture names a server of that kind other than the public one, since it
+may belong to that. "Refused" by the public one does not mean that the key is dead elsewhere.
+Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
+
+**Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and
+`privacy.external_lookups`) asks public services what they show about the target. They learn who is tested, so each needs its
+switch and its name in `engagement_terms.outside_services`: `certificate_logs` (crt.sh), `web_archive`, `github_search`
+(names of public repositories), `breaches` (names and dates of breaches of the target's own service), `dns` (your resolver).
+Asked is the target's host and the base of a wildcard in the scope; a parent domain is never guessed. Every name found is
+listed with its scope and not contacted. A name that points to a hosted target that is gone is a lead of class
+`subdomain_takeover`; nothing is registered. `firewall: true` names the firewall in front of the target from the captures or
+one GET and asks no outsider. The report is under `crawl_loop.outside_names`.
 
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and

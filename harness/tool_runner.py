@@ -321,6 +321,12 @@ class EgressPolicy:
     proxy_url: str | None = None
     allowed_hosts: tuple[str, ...] = ()
     enforced: bool = field(default=False, init=False)
+    # An outside tool (harness/outside_tools) names its destinations itself, may ask for the
+    # tunnel on the host (`chain`), and always runs behind the egress proxy, whatever
+    # security.tool_egress_proxy says.
+    destinations: tuple[tuple[str, int], ...] = ()
+    chain: tuple[str, int] | None = None
+    always_proxied: bool = False
 
     def through_proxy(self, network: str, proxy_url: str) -> "EgressPolicy":
         """This policy with the container on `network`, reaching out only via `proxy_url`."""
@@ -894,7 +900,8 @@ def _admit_run(call: _ToolRun, *, require_digest: bool, enforce_egress: bool) ->
 def _goes_through_proxy(call: _ToolRun) -> bool:
     """A networked egress policy not yet on a proxy, with the proxy on or forced."""
     egress = call.egress
-    return bool((getattr(call.sandbox, "enabled", False) or call.forced) and egress is not None
+    return bool(egress is not None and (getattr(call.sandbox, "enabled", False) or call.forced
+                                        or egress.always_proxied)
                 and egress.network != "none" and not egress.enforced)
 
 
@@ -905,10 +912,12 @@ def _run_proxied(call: _ToolRun) -> tuple[int, str, str]:
     assert egress is not None
     net = tool_runner_sandbox.ProxyNetwork(
         docker=DOCKER, image=sandbox.proxy_image,  # type: ignore[attr-defined]
-        destinations=tool_runner_sandbox.destinations_from_args(call.args, egress.allowed_hosts),
+        destinations=(list(egress.destinations) or
+                      tool_runner_sandbox.destinations_from_args(call.args, egress.allowed_hosts)),
         run_id=current_run_tag(), tool_tag=f"{call.category or call.image}:{call.name}",
         min_interval=tool_runner_sandbox._pacing_interval(), host_alias=_HOST_ALIAS,
-        marker=_marker_pair())
+        marker=_marker_pair(),
+        tool=({"chain": list(egress.chain)} if egress.chain else {}) if egress.always_proxied else None)
     try:
         net.up()
     except tool_runner_sandbox.EgressProxyUnavailable as exc:
@@ -933,6 +942,9 @@ def _run_proxied(call: _ToolRun) -> tuple[int, str, str]:
             call.receipt["egress_proxy"] = {**net.summary(),
                                             "decision_log": str(log_path) if log_path else None,
                                             "forced_by_unsafe_mode": call.forced}
+            if egress.always_proxied:
+                call.receipt["egress_proxy"].update(
+                    counted=net.counted, foreign=tool_runner_sandbox.foreign_addresses(net.decisions))
 
 
 def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, timeout: float,

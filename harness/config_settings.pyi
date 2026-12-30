@@ -260,6 +260,8 @@ class EngagementTermsSettings(BaseModel):
     target: str | None
     operator: str | None
     internal_addresses: list[str]
+    key_issuers: list[str]
+    outside_services: list[str]
     one_session_per_account: bool
     password_accounts: list[dict[str, str]]
 
@@ -312,6 +314,8 @@ class HarnessConfig(BaseModel):
     pattern_memory: PatternMemorySettings
     store: StoreSettings
     runs: RunsSettings
+    outside_tools: OutsideToolsSettings
+    outside_names: OutsideNamesSettings
     authz: AuthzSettings
     analyze: AnalyzeSettings | None
     collaborator: CollaboratorSettings | None
@@ -412,6 +416,84 @@ class OracleSettings(BaseModel):
     n_required: int
     safe_passive_default: bool
     read_only_default: bool
+
+
+class OutsideNamesSettings(BaseModel):
+    enabled: bool
+    certificate_logs: bool
+    web_archive: bool
+    github_search: bool
+    breaches: bool
+    dns: bool
+    firewall: bool
+    max_names: int
+    max_requests: int
+    pause_seconds: int | float
+
+
+class OutsideToolsCommixSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsDalfoxSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsMetasploitSettings(BaseModel):
+    enabled: bool
+    report_file: str
+
+
+class OutsideToolsNiktoSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsNucleiSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsOpenvasSettings(BaseModel):
+    enabled: bool
+    report_file: str
+
+
+class OutsideToolsSettings(BaseModel):
+    enabled: bool
+    max_leads: int
+    nuclei: OutsideToolsNucleiSettings
+    nikto: OutsideToolsNiktoSettings
+    wapiti: OutsideToolsWapitiSettings
+    testssl: OutsideToolsTestsslSettings
+    dalfox: OutsideToolsDalfoxSettings
+    commix: OutsideToolsCommixSettings
+    openvas: OutsideToolsOpenvasSettings
+    metasploit: OutsideToolsMetasploitSettings
+
+
+class OutsideToolsTestsslSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsWapitiSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
 
 
 class PackageRegistryChecksSettings(BaseModel):
@@ -800,6 +882,12 @@ class ValidatorsJwtForgeSettings(BaseModel):
     key_sources: bool
 
 
+class ValidatorsLeakedKeySettings(BaseModel):
+    enabled: bool
+    max_keys: int
+    pause_seconds: int | float
+
+
 class ValidatorsMailCommandSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -986,6 +1074,15 @@ class ValidatorsSamlSignatureSettings(BaseModel):
     wrapping: bool
 
 
+class ValidatorsServiceExposureSettings(BaseModel):
+    enabled: bool
+    ports: list[int]
+    pause_seconds: int | float
+    wait_seconds: int | float
+    max_hosts: int
+    max_requests: int
+
+
 class ValidatorsSessionIdentitySettings(BaseModel):
     puzzling: bool
     parallel_sessions: bool
@@ -1042,6 +1139,8 @@ class ValidatorsSettings(BaseModel):
     identity_drift: ValidatorsIdentityDriftSettings
     workflow_misuse: ValidatorsWorkflowMisuseSettings
     public_backends: ValidatorsPublicBackendsSettings
+    service_exposure: ValidatorsServiceExposureSettings
+    leaked_key: ValidatorsLeakedKeySettings
     platform_packs: ValidatorsPlatformPacksSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
@@ -1263,6 +1362,10 @@ def typed_section(name: Literal['store'], values: dict[str, Any] | None = None) 
 @overload
 def typed_section(name: Literal['runs'], values: dict[str, Any] | None = None) -> RunsSettings: ...
 @overload
+def typed_section(name: Literal['outside_tools'], values: dict[str, Any] | None = None) -> OutsideToolsSettings: ...
+@overload
+def typed_section(name: Literal['outside_names'], values: dict[str, Any] | None = None) -> OutsideNamesSettings: ...
+@overload
 def typed_section(name: Literal['authz'], values: dict[str, Any] | None = None) -> AuthzSettings: ...
 @overload
 def typed_section(name: Literal['analyze'], values: dict[str, Any] | None = None) -> AnalyzeSettings | None: ...
@@ -1362,6 +1465,10 @@ def section_from(name: Literal['pattern_memory'], value: Any) -> PatternMemorySe
 def section_from(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_from(name: Literal['runs'], value: Any) -> RunsSettings: ...
+@overload
+def section_from(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
+@overload
+def section_from(name: Literal['outside_names'], value: Any) -> OutsideNamesSettings: ...
 @overload
 def section_from(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload
@@ -1463,6 +1570,10 @@ def section_of(config: Any, name: Literal['store']) -> StoreSettings: ...
 @overload
 def section_of(config: Any, name: Literal['runs']) -> RunsSettings: ...
 @overload
+def section_of(config: Any, name: Literal['outside_tools']) -> OutsideToolsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['outside_names']) -> OutsideNamesSettings: ...
+@overload
 def section_of(config: Any, name: Literal['authz']) -> AuthzSettings: ...
 @overload
 def section_of(config: Any, name: Literal['analyze']) -> AnalyzeSettings | None: ...
@@ -1563,6 +1674,10 @@ def section_types_only(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_types_only(name: Literal['runs'], value: Any) -> RunsSettings: ...
 @overload
+def section_types_only(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
+@overload
+def section_types_only(name: Literal['outside_names'], value: Any) -> OutsideNamesSettings: ...
+@overload
 def section_types_only(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload
 def section_types_only(name: Literal['analyze'], value: Any) -> AnalyzeSettings | None: ...
@@ -1656,6 +1771,10 @@ def validator_section(validators: ValidatorsSettings, name: Literal['identity_dr
 def validator_section(validators: ValidatorsSettings, name: Literal['workflow_misuse']) -> ValidatorsWorkflowMisuseSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['public_backends']) -> ValidatorsPublicBackendsSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['service_exposure']) -> ValidatorsServiceExposureSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['leaked_key']) -> ValidatorsLeakedKeySettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['platform_packs']) -> ValidatorsPlatformPacksSettings: ...
 @overload

@@ -9420,7 +9420,7 @@
     },
     "/scan/confidential": {
       "post": {
-        "description": "Deterministic confidential-info scan (A4) of one response: secrets, PII,\nand internal-infra leakage, with every value REDACTED. Regex, no model.",
+        "description": "Deterministic confidential-info scan (A4) of one response: secrets, PII,\nand internal-infra leakage. Secrets and PII are REDACTED. Regex, no model.",
         "operationId": "scan_confidential_scan_confidential_post",
         "parameters": [
           {

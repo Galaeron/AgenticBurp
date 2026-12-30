@@ -240,7 +240,53 @@ class ChainLegsMixin:
         await self._legs_step_workflow_misuse(args, disc, legs, bound)
         await self._legs_step_public_backends(args, disc, legs, bound)
         await self._legs_step_platform_packs(args, disc, legs, bound)
+        await self._legs_step_outside_tools(args, disc, legs, bound)
+        await self._legs_step_extras(args, disc, legs, bound)
         return legs
+
+    async def _legs_step_extras(self, args, disc, legs, bound) -> None:
+        """Ports and services, leaked keys and names seen from outside (engagement_extras, each off by
+        default). Their findings lie beside the application and go to the result as they are."""
+        legs.engagement_extras = None
+        from harness import engagement_extras
+        try:
+            reports, found = {}, []
+            for leg, (report, records) in (await engagement_extras.run(
+                    args, legs._all_captured, lambda cls, exchange: bound.case(cls, exchange).case_id)).items():
+                reports[leg] = report
+                for finding, res, exchange in records:
+                    if res is not None:
+                        await bound.apply(finding, res, leg, 0.9, exchange)
+                    found.append(finding)
+            if reports:
+                legs.engagement_extras = {"reports": reports, "findings": found}
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "engagement_extras", "error": type(e).__name__})
+
+    async def _legs_step_outside_tools(self, args, disc, legs, bound) -> None:
+        """Other people's scanners in containers (outside_tools, off by default). Each lead of
+        their reports is given to the check of its class; only that check confirms."""
+        legs.outside_tools = None
+        from harness.outside_tools import stage
+        try:
+            reports = await stage.run_enabled(args, legs._all_captured, self.settings.outside_tools)
+            if reports is None:
+                return
+            exchanges, found = stage.as_exchanges(legs._all_captured), []
+            for report, lead in stage.merge(reports):
+                finding = stage.finding_of(lead)
+                exchange = await stage.exchange_for(args.run_context, lead, exchanges)
+                if exchange is None:
+                    finding["not_checked"] = "its address was not requested: it did not answer, or may not be sent"
+                else:
+                    await bound.decide_lead(finding, exchange)
+                if finding["confirmed"]:
+                    finding["severity"] = stage.confirmed_severity(finding)
+                    report.confirmed += 1
+                found.append(finding)
+            legs.outside_tools = {"report": {"tools": [r.to_dict() for r in reports]}, "findings": found}
+        except Exception as e:  # boundary: error recorded in the result's errors
+            disc._errors.append({"phase": "outside_tools", "error": type(e).__name__})
 
     async def _legs_step_public_backends(self, args, disc, legs, bound) -> None:
         """Hosted databases and file stores the page talks to itself (validators.public_backends,
@@ -749,6 +795,28 @@ class _EngagementLegs:
         except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
             return _leg_failed(_leg_error, exchange, self.args.run_context, finding)
         return None
+
+    async def decide_lead(self, finding, exchange):
+        """Give an outside tool's lead to the engagement leg of its class; without one, to
+        the registered checks of the class that only read (at most three)."""
+        from harness.validators.effects import READ_ONLY_EFFECTS
+        from harness.validators.routing import NO_LEG, engagement_leg
+        vc = finding["vulnerability_class"]
+        if engagement_leg(vc, "GET", exchange, write_integrity_enabled=False) != NO_LEG:
+            await self.confirm(finding, exchange)
+            return
+        registry = self.orch.validator_registry
+        reading = [v for v in registry.for_finding(_as_finding(finding, vc), exchange,
+                                                   run_context=self.args.run_context)
+                   if getattr(v, "effects", None) and set(v.effects) <= READ_ONLY_EFFECTS]
+        for validator in registry.bind_run_context(reading[:3], self.args.run_context):
+            try:
+                await self.apply(finding, await self._validate(validator, finding, vc, exchange),
+                                 validator.name, 0.9, exchange)
+            except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                _leg_failed(_leg_error, exchange, self.args.run_context, finding)
+            if finding.get("confirmed"):
+                return
 
     async def _registered(self, finding, exchange, leg, method):
         attr, routed, leg_label, floor = ENGAGEMENT_LEGS[leg]

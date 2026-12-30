@@ -86,10 +86,12 @@ class SandboxProfile:
     tmpfs: tuple[str, ...]
     measured: str
     proxy_flag: str = ""     # the tool's own proxy option; it ignores HTTP_PROXY
+    proxy_bare: bool = False  # that option takes host:port, without a scheme
 
     def proxy_args(self, proxy_url: str) -> list[str]:
         """Arguments that send this tool's requests to `proxy_url` (behind the egress proxy)."""
-        return [self.proxy_flag, proxy_url] if self.proxy_flag else []
+        shown = proxy_url.partition("://")[2] if self.proxy_bare else proxy_url
+        return [self.proxy_flag, shown] if self.proxy_flag else []
 
     def docker_flags(self) -> list[str]:
         flags = ["--read-only", "--user", self.user]
@@ -112,6 +114,25 @@ PROFILES: dict[str, SandboxProfile] = {
     "agent-shell": SandboxProfile("agent-shell", "1000:1000", (_HOME_TMPFS, _TMP_TMPFS),
                                   "assumed: /home/runner, /tmp (measure after the first build)"),
 }
+# The outside tools (harness/outside_tools). Their write paths were not measured: no Docker
+# daemon where they were built. Each writes its report and state under /tmp or its home.
+_ASSUMED = "assumed: /home/runner, /tmp (measure after the first build)"
+_OUTSIDE_TOOLS = {"nuclei": ("-proxy", False), "nikto": ("-useproxy", False),
+                  "wapiti": ("--proxy", False), "testssl": ("--proxy", True),
+                  "dalfox": ("--proxy", False), "commix": ("--proxy", False)}
+PROFILES.update({name: SandboxProfile(name, "1000:1000", (_HOME_TMPFS, _TMP_TMPFS), _ASSUMED, flag, bare)
+                 for name, (flag, bare) in _OUTSIDE_TOOLS.items()})
+# Image IDs an outside tool was pinned to in this process, and the tool each one is.
+_PINNED_TOOL: dict[str, str] = {}
+
+
+def remember_image(image: str, tool: str) -> None:
+    """`image`, a bare image ID, is the catalog tool `tool` (profile_for reads it)."""
+    if tool not in PROFILES:
+        raise ValueError(f"no sandbox profile for {tool!r}")
+    _PINNED_TOOL[image] = tool
+
+
 # A run pins ffuf (and may pin sqlmap) to a bare image ID, which carries no name;
 # the tool category it runs under then says which catalog tool it is.
 _CATEGORY_TOOL = {"content_discovery": "ffuf", "sql_injection": "sqlmap"}
@@ -136,6 +157,8 @@ def profile_for(image: str, category: str = "") -> SandboxProfile | None:
     repo = _repository(image)
     if repo.startswith("harness/") and repo[len("harness/"):] in PROFILES:
         return PROFILES[repo[len("harness/"):]]
+    if image in _PINNED_TOOL:
+        return PROFILES[_PINNED_TOOL[image]]
     if image.startswith("sha256:") and category in _CATEGORY_TOOL:
         return PROFILES[_CATEGORY_TOOL[category]]
     return None
@@ -314,6 +337,8 @@ class ProxyNetwork:
     # Agent-shell mode (egress_proxy.AgentPolicy): {"max_requests", "allow_writes",
     # "rules", "approved", "policy", "origin"}.
     agent: dict | None = None
+    # Outside-tool mode (egress_proxy.ToolPolicy): {"chain": [host, port]} or {}.
+    tool: dict | None = None
     # The proxy's ready line: its destinations, pinned addresses and pin refusals.
     ready: dict = field(default_factory=dict)
     ident: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -339,7 +364,8 @@ class ProxyNetwork:
                            "run_id": self.run_id, "tool_tag": self.tool_tag,
                            "port": PROXY_PORT, "min_interval": self.min_interval,
                            **({"marker": list(self.marker)} if self.marker else {}),
-                           **({"agent": dict(self.agent)} if self.agent is not None else {})},
+                           **({"agent": dict(self.agent)} if self.agent is not None else {}),
+                           **({"tool": dict(self.tool)} if self.tool is not None else {})},
                           sort_keys=True)
 
     def commands(self) -> dict[str, list[str]]:
@@ -389,6 +415,10 @@ class ProxyNetwork:
             out = self._step(self.commands()["logs"])
             if '"decision": "ready"' in (out.stdout or ""):
                 self.ready = _ready_state(out.stdout or "")
+                if self.tool is not None and self.ready.get("tool_policy") != _tool_policy():
+                    raise EgressProxyUnavailable(
+                        "the egress proxy image is older than this harness and does not stop an outside "
+                        f"tool; build and prove it again with `{PROOF_COMMAND}`")
                 return
             time.sleep(0.2)
         raise EgressProxyUnavailable("egress proxy did not report ready")
@@ -463,6 +493,24 @@ class ProxyNetwork:
         return {"network": self.network, "proxy": self.proxy_name,
                 "destinations": [f"{h}:{p}" for h, p in self.destinations],
                 "allowed": allowed, "refused": refused}
+
+
+def _tool_policy() -> int:
+    from harness.egress_proxy import TOOL_POLICY
+    return TOOL_POLICY
+
+
+def _is_host(name: str) -> bool:
+    from harness.egress_proxy import is_host
+    return is_host(name)
+
+
+def foreign_addresses(decisions: list[dict], limit: int = 10) -> list[str]:
+    """The addresses outside the allowlist a tool asked its proxy for, once each."""
+    found = [f"{d.get('host')}:{d.get('port')}" for d in decisions if d.get("decision") == "refused"
+             and str(d.get("reason")).startswith(("out_of_scope", "port_out_of_scope"))
+             and _is_host(str(d.get("host")))]
+    return list(dict.fromkeys(found))[:limit]
 
 
 def _ready_state(logs: str) -> dict:
