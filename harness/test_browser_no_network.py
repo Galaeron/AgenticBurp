@@ -4,6 +4,7 @@ import asyncio
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
 from harness.browser_driver import PlaywrightDriver
 from harness.browser_driver_isolation import IsolationProbe
@@ -81,7 +82,7 @@ class ClosingPageTests(unittest.TestCase):
     async def _cross_site(self, driver, url, known):
         seen = await driver.cross_site_submit(
             attacker_url="http://localhost:1/a", victim_url=url, readback_url=url + "/after", victim_method="POST",
-            form_fields={"a": "1"}, cookie_name="session", cookie_value="x", cookie_domain="127.0.0.1")
+            form_fields={"a": "1", "submit": "1"}, cookie_name="session", cookie_value="x", cookie_domain="127.0.0.1")
         self.assertTrue(seen.submitted, seen.load_error)
 
     def test_no_write_of_a_closing_page_reaches_the_target(self):
@@ -99,6 +100,21 @@ class ClosingPageTests(unittest.TestCase):
                 asyncio.run(go())
                 self.assertIn("/page", {path for _, path in target.sent}, "the page was never opened")
                 self.assertEqual([one for one in target.sent if one[1] == "/tick"], [])
+
+    def test_the_page_of_the_cross_site_proof_never_runs_its_script(self):
+        """That browser has a network, and going from one page to the next can let a held request out:
+        the proof opens three pages, so none of them may make one."""
+        from harness.browser_driver import _CrossSiteSubmit
+        target, asked, handle = _Target(), [], _CrossSiteSubmit.handle_route
+        self.addCleanup(target.close)
+
+        async def noted(call, route, request):
+            asked.append((request.method, request.url.removeprefix(target.base).partition("?")[0]))
+            await handle(call, route, request)
+        with mock.patch.object(_CrossSiteSubmit, "handle_route", noted):
+            asyncio.run(self._cross_site(PlaywrightDriver(launch_timeout_ms=60_000), target.base + "/page", {}))
+        self.assertEqual(asked, [("GET", "http://localhost:1/a"), ("POST", "/page"), ("GET", "/page/after")])
+        self.assertEqual(target.sent, asked[1:])
 
 
 if __name__ == "__main__":

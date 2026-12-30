@@ -650,8 +650,8 @@ class PlaywrightDriver:
         real network at all, FULFILLED locally by this method's own route
         handler via `evaluate_cross_site_submit_request`, so `attacker_url`
         can be any placeholder host on a different SITE than `victim_url`
-        without this needing a second real HTTP server. That page
-        auto-submits a hidden form carrying `form_fields` to `victim_url`.
+        without this needing a second real HTTP server. That page's
+        hidden form carrying `form_fields` is submitted to `victim_url`.
         Before navigating, the victim's session cookie is seeded via
         `context.add_cookies([...])` WITH an EXPLICIT `sameSite` value when
         `same_site` is given (the browser's OWN enforcement of that
@@ -706,7 +706,9 @@ class PlaywrightDriver:
                     browser = await p.chromium.launch(headless=True, env=without_model_keys())
                 context = None
                 try:
-                    context = await browser.new_context()
+                    # No page's script runs: this browser has a network, and it sends held requests of a
+                    # page that it leaves. The proof is the browser's cookie rules and the read answers.
+                    context = await browser.new_context(java_script_enabled=False)
                     await call.run(context)
                 finally:
                     if context is not None:
@@ -757,8 +759,7 @@ class _CrossSiteSubmit:
             await self.readback(page)
 
     async def leave(self, context) -> None:
-        """End the pages while every request is still held: this browser has a network, and sends the
-        held requests of a page that closes itself."""
+        """End the pages while every request is still held (their scripts never ran)."""
         await _quietly(context.clear_cookies())
         for page in list(context.pages):
             await _quietly(page.goto("about:blank", timeout=5000))
@@ -820,7 +821,8 @@ class _CrossSiteSubmit:
         """Load the attacker page and wait for its form to land on the victim URL.
         False (with load_error set) when it did not, or when cancelled after it did."""
         obs, plan = self.obs, self.plan
-        await page.goto(plan.attacker_url, timeout=self.timeout_ms, wait_until="commit")
+        await page.goto(plan.attacker_url, timeout=self.timeout_ms, wait_until="domcontentloaded")
+        await page.evaluate("HTMLFormElement.prototype.submit.call(document.getElementById('csrf-poc-form'))")   # a field may be named submit
         try:
             if self.admission is None:
                 await page.wait_for_url(plan.victim_url, timeout=self.timeout_ms)
