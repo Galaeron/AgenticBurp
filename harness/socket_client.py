@@ -277,6 +277,9 @@ async def send(transport: Any, request: TypedRequest, *, capability: str, sessio
         why = ("validators.messages.websocket is off" if not settings.websocket else "the message's conversation is not known" if spoken is None
                else "a message cannot carry this request")
         return call.refuse(transport, "blocked", request.url, "socket_message", f"not sent: {why}")
+    if (request.method or "GET").upper() != "POST" and not socket_messages.only_reads(spoken.kind, socket_messages._loads(text)):
+        return call.refuse(transport, "blocked", request.url, "socket_message",
+                           "not sent: the message may change something, and was asked for as a read")      # a guess of the discovery
     texts = [*spoken.lead, text]
     if ctx.socket_messages + len(texts) > settings.max_messages:
         return call.refuse(transport, "blocked", request.url, "socket_message", "not sent: validators.messages.max_messages is spent")

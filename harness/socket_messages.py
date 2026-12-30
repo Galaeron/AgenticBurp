@@ -34,7 +34,7 @@ JSON, SOCKET_IO, GRAPHQL = "json", "socket.io", "graphql"
 MAX_LEAD = 3                    # messages that open a conversation again
 _MAX_KNOWN = 2000
 _MAX_TEMPLATE = 32_768
-_NAMES = ("type", "action", "event", "op", "operation", "method", "command", "cmd")
+NAMES = ("type", "action", "event", "op", "operation", "method", "command", "cmd")
 _LEADS = frozenset({"connection_init", "auth", "authenticate", "authorization", "authorize", "hello", "init", "connect"})
 _GRAPHQL_STARTS = frozenset({"subscribe", "start"})
 _SECRET = re.compile(r"token|jwt|secret|passw|pwd|credential|api_?key|^auth(?:orization)?$|^session(?:_?id)?$|^sid$", re.I)
@@ -166,7 +166,7 @@ def name_of(kind: str, message: Any) -> str:
         return str(message[0]) if isinstance(message, list) and message else ""
     if not isinstance(message, dict):
         return ""
-    return next((message[k] for k in _NAMES if isinstance(message.get(k), str)), "")
+    return next((message[k] for k in NAMES if isinstance(message.get(k), str)), "")
 
 
 def only_reads(kind: str, message: Any) -> bool:
@@ -326,7 +326,7 @@ def _exchange(url: str, headers: list[tuple[str, str]], spoken: Conversation, an
     part = _fields_at(spoken.kind, message, reading)
     body = "" if reading else json.dumps(part)
     if reading:
-        skip = _NAMES if spoken.kind == JSON else ()
+        skip = NAMES if spoken.kind == JSON else ()
         query = urlencode([(n, str(v)) for n, v in _leaves(part) if n not in skip and not (spoken.kind == SOCKET_IO and n == "/0")])
         address += f"?{query}" if query else ""
     text, kind = answer_body(spoken.kind, answers)
@@ -337,5 +337,5 @@ def _exchange(url: str, headers: list[tuple[str, str]], spoken: Conversation, an
                         response_body=text)
 
 
-__all__ = ["Conversation", "HEADER", "MARK", "answer_body", "conversation", "from_recording", "is_message", "learn", "name_of",
+__all__ = ["Conversation", "HEADER", "MARK", "NAMES", "answer_body", "conversation", "from_recording", "is_message", "learn", "name_of",
            "only_reads", "text_of", "with_own_credentials"]

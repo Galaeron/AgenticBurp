@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qsl
 
-from harness import message_settings
+from harness import message_settings, socket_messages
 from harness.models import HttpExchange
 from . import soap_body
 from .sqlmap_params import _content_type_of, _looks_like_json, _mutate_form_param
@@ -176,8 +176,10 @@ def _body_inputs(exchange: HttpExchange) -> tuple[list[str], list[str]]:
 
 
 def body_inputs(exchange: HttpExchange) -> list[str]:
-    """The names of the body's inputs, flat ones first, in the order of the body."""
-    return _body_inputs(exchange)[0]
+    """The names of the body's inputs, flat ones first, in the order of the body; a socket message's own name comes last,
+    for with another name it is another message, and a write has few tries."""
+    names = _body_inputs(exchange)[0]
+    return sorted(names, key=socket_messages.NAMES.__contains__) if socket_messages.is_message(exchange.url) else names
 
 
 def untested_inputs(exchange: HttpExchange) -> list[str]:
