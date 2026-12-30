@@ -248,7 +248,7 @@ DANGERS: tuple[Danger, ...] = (
     _d(TEMPLATE, _RUBY, r"^render$", at=("inline",)),
     _d(PATH, _RUBY, r"^(?:File|IO|Dir|FileUtils)\.(?:open|new|read|readlines|binread|write|binwrite|delete|unlink|foreach|glob|entries|children|rm\w*|cp\w*|mv|mkdir\w*)$", r"^Pathname\.new$", r"(?:^|\.)(?:send_file)$", needs="path"),
     _d(PATH, _RUBY, r"^render$", at=("file",)),
-    _d(ADDRESS, _RUBY, r"^(?:Net::HTTP|Net\.HTTP|HTTParty|Faraday|RestClient|Excon|HTTP|Typhoeus)\.(?:get|post|put|get_response|new|start|post_form)$", r"^URI\.open$", r"^open$"),
+    _d(ADDRESS, _RUBY, r"^(?:Net(?:::|\.)HTTP|HTTParty|Faraday|RestClient|Excon|HTTP|Typhoeus)\.(?:get|post|put|get_response|new|start|post_form)$", r"^URI\.open$", r"^open$"),
     _d(OBJECT, _RUBY, r"^(?:Marshal|YAML|Psych)\.(?:load|unsafe_load|restore)$", r"^Oj\.(?:load|object_load)$"),
     _d(REDIRECT, _RUBY, r"^redirect_to$", needs="direct"),
     _d(HTML, _RUBY, r"^(?:raw|concat)$"), _d(HTML, _RUBY, r"\.html_safe$", at=("base",)), _d(HTML, _RUBY, r"^render$", at=("html",), needs="html"),

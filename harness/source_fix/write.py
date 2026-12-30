@@ -68,10 +68,9 @@ def excerpt(files: dict[str, bytes], places: tuple[tuple[str, int], ...]) -> str
 
 def ask_for(finding: Finding, files: dict[str, bytes]) -> tuple[str, str]:
     """(system prompt, question)"""
-    question = prompts.section("source_fix.md", "user")
-    for name, value in (("kind", f"{finding.kind} ({rules.WORDS.get(finding.kind, 'see the class')})"), ("input", f"{finding.name or 'an input'} ({finding.where}) of {finding.route}"),
-                        ("places", ", ".join(f"{file}:{line}" for file, line in finding.places)), ("source", excerpt(files, finding.places))):
-        question = question.replace("{{" + name + "}}", value, 1)
+    question = prompts.render_section(
+        "source_fix.md", "user", kind=f"{finding.kind} ({rules.WORDS.get(finding.kind, 'see the class')})", input=f"{finding.name or 'an input'} ({finding.where}) of {finding.route}",
+        places=", ".join(f"{file}:{line}" for file, line in finding.places), source=excerpt(files, finding.places))
     return prompts.section("source_fix.md", "system"), question
 
 

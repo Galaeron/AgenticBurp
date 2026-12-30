@@ -139,9 +139,7 @@ class RuleTests(unittest.TestCase):
         holders = {p.relative_to(HARNESS).as_posix() for p in HARNESS.rglob("*.py")
                    if forms.search(p.read_text(encoding="utf-8")) and not p.name.startswith("test_")
                    and "testing_fixtures" not in p.parts}
-        # The source map names Ruby's web library to find calls of it in the source it reads, and no other form.
-        self.assertEqual(set(forms.findall((HARNESS / "source_map/rules.py").read_text(encoding="utf-8"))), {"Net::HTTP"})
-        self.assertEqual(holders - {"source_map/rules.py"}, {"validators/execution_proof_table.py"})
+        self.assertEqual(holders, {"validators/execution_proof_table.py"})
         for name in ("execution_proof", "execution_proof_table", "java_object_proof"):
             tree = ast.parse((HARNESS / f"validators/{name}.py").read_text(encoding="utf-8"))
             imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
