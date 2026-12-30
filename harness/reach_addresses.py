@@ -299,32 +299,51 @@ def _without_fields(text: str) -> str:
 def _names_metadata(text: str, names: bool = True) -> bool:
     """Whether `text` holds an address of a metadata service. A name or a number without a dot counts only where a parser
     looks for a host: `metadata: foo` is a text. `names`: whether such a name counts at all."""
-    for run in set(_V6.findall(text)):
-        if run.count(":") > 1 and _V6_HINT.search(run := run.lower()):
-            run = run.rstrip(".")
-            run = run[1:] if run[0] == ":" != run[1] else run
-            if canonical(run) in _METADATA_IPS or canonical(run.rpartition(":")[0]) in _METADATA_IPS:      # with a port
-                return True
+    if any(_is_metadata_v6(run.lower().rstrip(".")) for run in set(_V6.findall(text)) if run.count(":") > 1):
+        return True
     seen: set[tuple[str, bool]] = set()
     for token in _WORDS.findall(text):
         before, sep = "", ""
         for part, after in _PARTS.findall(token):
-            slashes = sep[:1] in ("/", "\\")
-            host = slashes and (bool(_SPECIAL.search(before[-7:-1])) or (len(sep) == 2 and len(before) > 2) if before[-1:] == ":" else
-                                len(sep) > 1 and (not before or before[-1] in "=,;(&["))
-            if host or "." in part or ":" in part or (part[-1:].isalnum() and not slashes and after[:1] in ("/", "\\")):
-                pieces = _PIECES.split(part)
-                for i in range(0, len(pieces), 2):
-                    piece = pieces[i]
-                    last = i + 1 == len(pieces) and not slashes and after[:1] in ("/", "\\") and piece[:1].isdigit()
-                    if piece and (host or last or "." in piece) and (names or "." in piece or piece[0].isdigit()) and (piece, host) not in seen:
-                        if _is_metadata(piece):
-                            return True
-                        seen.add((piece, host))
-                    if not host and i + 1 < len(pieces) and pieces[i + 1] == ":" and _SPECIAL.search(piece[-6:]):
-                        host = True
+            host, to_path = _host_follows(before, sep), after[:1] in _SLASHES and sep[:1] not in _SLASHES
+            if host or "." in part or ":" in part or (to_path and part[-1:].isalnum()):
+                for found in _hosts(part, host, to_path):
+                    if found not in seen and (names or "." in found[0] or found[0][0].isdigit()) and _is_metadata(found[0]):
+                        return True
+                    seen.add(found)
             before, sep = part, after
     return False
+
+
+_SLASHES = ("/", "\\")
+
+
+def _is_metadata_v6(run: str) -> bool:
+    """Whether a run of hexadecimal digits, colons and dots is such an address, with or without a port behind it."""
+    if not _V6_HINT.search(run):
+        return False
+    run = run[1:] if run[0] == ":" != run[1] else run
+    return canonical(run) in _METADATA_IPS or canonical(run.rpartition(":")[0]) in _METADATA_IPS
+
+
+def _host_follows(before: str, sep: str) -> bool:
+    """Whether a parser looks for a host behind `sep`, which stands behind `before`."""
+    if sep[:1] not in _SLASHES:
+        return False
+    if before[-1:] == ":":      # behind a scheme; one letter is a drive (C:\\)
+        return bool(_SPECIAL.search(before[-7:-1])) or (len(sep) == 2 and len(before) > 2)
+    return len(sep) > 1 and (not before or before[-1] in "=,;(&[")
+
+
+def _hosts(part: str, host: bool, to_path: bool) -> Iterator[tuple[str, bool]]:
+    """What in `part`, a text between slashes, may be a host: (it, whether a parser looks for one there). `to_path`: a path
+    follows, and none came before."""
+    pieces = _PIECES.split(part)
+    for i in range(0, len(pieces), 2):
+        piece, more = pieces[i], pieces[i + 1:i + 2]
+        if piece and (host or "." in piece or (to_path and not more and piece[0].isdigit())):
+            yield piece, host
+        host = host or (more == [":"] and bool(_SPECIAL.search(piece[-6:])))
 
 
 def _reach_refusal(run: Any, own: tuple[str, int], address: str) -> str:

@@ -244,6 +244,7 @@ engagement_terms:
   daily_hours: "08:00-18:00"        # "22:00-06:00" runs past midnight
   timezone: "+01:00"                # "UTC" or a fixed offset; no summer time
   excluded_hosts: ["pay.example.com", "*.partner.example.com"]
+  internal_addresses: ["10.0.0.5"]  # validators.ssrf.internal_services may ask these through the target
   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
   max_phase: "scanning"             # "recon", "scanning" or "exploitation"
 transport:

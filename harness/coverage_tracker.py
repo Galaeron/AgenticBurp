@@ -42,7 +42,8 @@ from harness.coverage_model import CHECK_CATALOG, Check, CoverageMatrix, specifi
 from harness.validators.injection_targets import PER_PARAMETER_FIELD_CAP
 from harness.coverage_tracker_drive import (  # noqa: F401
     _EXCLUSIVE_LEG_CONFIRMATIONS, _GO, _READ_METHODS, _SHARED_LEG_CONFIRMATIONS, _STOP, _WAIT,
-    _DriveMixin, _ParamDrive, _drive_lane, _drive_order, _drive_workers, _run_drive_pool, _sources_first,
+    _DriveMixin, _ParamDrive, _drive_lane, _drive_order, _drive_workers, _leg_key, _refill, _run_drive_pool,
+    _sources_first,
 )
 from harness.coverage_tracker_matrix import _MatrixMixin  # noqa: F401
 from harness.coverage_tracker_report import _ReportMixin, _guardrail_groups  # noqa: F401

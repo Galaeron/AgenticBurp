@@ -168,6 +168,21 @@ def _drive_workers(value) -> int:
     return value
 
 
+def _leg_key(endpoint: str, check, source: bool = False) -> tuple[str, str]:
+    """(endpoint, leg) of a cell, or with `source` of the cells it waits for (RUNS_AFTER)."""
+    leg = getattr(check, "confirmation", "")
+    return endpoint, RUNS_AFTER.get(leg, "") if source else leg
+
+
+def _refill(window: deque, source, size: int, pool: dict) -> None:
+    """Take cells of `source` until `window` holds `size`, or note in `pool` that there are no more."""
+    while not pool["exhausted"] and len(window) < size:
+        try:
+            window.append(next(source))
+        except StopIteration:
+            pool["exhausted"] = True
+
+
 async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: dict) -> None:
     """Dispatch the cells of `order` with up to `workers` in flight.
 
@@ -200,27 +215,19 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
     busy: dict[str, int] = {}
     in_flight: Counter = Counter()      # (endpoint, leg)
 
-    def refill():
-        while not pool["exhausted"] and len(window) < workers:
-            try:
-                window.append(next(source))
-            except StopIteration:
-                pool["exhausted"] = True
-
     def startable():
-        refill()
-        passed_over = set()
+        _refill(window, source, workers, pool)
+        waiting = Counter(in_flight)
         for index, item in enumerate(window):
             ident, endpoint, check = cell_of(item)
-            source = (endpoint, RUNS_AFTER.get(getattr(check, "confirmation", ""), ""))
             lane = _drive_lane(endpoint, check)
             if lane == "exclusive":
                 return index if pool["running"] == 0 else None   # never bypassed
             if pool["exclusive"]:
                 return None
-            if (lane == "passive" or not busy.get(ident)) and source not in passed_over and not in_flight[source]:
+            if (lane == "passive" or not busy.get(ident)) and not waiting[_leg_key(endpoint, check, source=True)]:
                 return index
-            passed_over.add((endpoint, getattr(check, "confirmation", "")))
+            waiting[_leg_key(endpoint, check)] += 1
         return None
 
     async def worker():
@@ -249,7 +256,7 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
                 ident, endpoint, check = cell_of(item)
                 lane = _drive_lane(endpoint, check)
                 pool["running"] += 1
-                in_flight[endpoint, getattr(check, "confirmation", "")] += 1
+                in_flight[_leg_key(endpoint, check)] += 1
                 stats["max_in_flight"] = max(stats["max_in_flight"], pool["running"])
                 if lane == "exclusive":
                     pool["exclusive"] = True
@@ -261,7 +268,7 @@ async def _run_drive_pool(order, workers: int, claim, dispatch, cell_of, stats: 
             finally:
                 async with cond:
                     pool["running"] -= 1
-                    in_flight[endpoint, getattr(check, "confirmation", "")] -= 1
+                    in_flight[_leg_key(endpoint, check)] -= 1
                     if lane == "exclusive":
                         pool["exclusive"] = False
                     elif lane == "shared":

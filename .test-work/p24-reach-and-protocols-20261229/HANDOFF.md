@@ -67,7 +67,9 @@ Four checks below `validators.ssrf`, all off: `reach_metadata` (`cloud_metadata`
 | `ruff check`, `python tools/import_rules.py`, `python -m harness.config_settings_gen --check` | clean, 0 violations, current |
 | `python -m mypy` (2.4.1) | no issues in 710 files, on a copy: on 3.13 it takes the comment "# type: ..." in `read_bodies.py` for a type, so one word was changed there |
 | four rules taken out, one at a time (order, folding, metadata rule, the metadata check's bound) | a test fails each time |
-| `python -m harness.suite full` on e488b80 | **still running when this was written: no result yet** |
+| `python -m harness.suite full` on e488b80 | exit 1: 786 modules, 12,013 tests, 10 skipped, 4 modules failed (`test_catalog_validator_rows`, `test_function_complexity_ratchet`, `test_function_size_ratchet`, `test_rules_of_engagement_doc`) |
+| those four after the repair, and every module the repair touches, each alone | OK; no limit or baseline was raised |
+| the full suite again, after the repair | **running when this was written: no result yet** |
 
 Not run: Windows, Python 3.14, any live target.
 
