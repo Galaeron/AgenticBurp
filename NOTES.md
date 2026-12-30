@@ -1,12 +1,11 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-12-29: rounds 1 to 6 of the full borrow plan are in `main`
-- `main` is `a5ccb5dc`: round 6 (`cb6badb8`, Windows CI run 52545588903): P17 (injection the browser runs), P18 (frames,
-  cross-site leaks), P19 (OAuth flows).
-- Round 7 on this branch, each verified: write ceilings per check and per finding, addresses in results, P20 (reset flow),
-  P21 (sessions and ids), P14 (mail, exports, formats), P18b (browser storage), P22 (passwords of listed accounts), and a
-  browser without a network of its own (`routed_context_options`). In work for round 8: P27 (`claude/r7c-upload-depth`,
-  `claude/r8-upload-practice`), the owner's follow-ups (`claude/r8-owner-followups`), listed logins in outside tools.
+## 2026-12-30: rounds 1 to 7 of the full borrow plan are in `main`
+- `main` is `df3310ad`: round 7 (`8d021e12`, Windows CI run 52683203181): P14 (mail, exports), P18b (browser storage), P20
+  (password reset), P21 (sessions), P22 (passwords of listed accounts), write ceilings, and the unit suite in four parts.
+- Round 8 on this branch, verified, not in `main`: P27 (uploads, practice targets), listed logins in outside tools, the
+  owner's follow-ups. In work since 2026-12-30: P23+P26 (`claude/r8a-request-parsing`), P24+P25
+  (`claude/r8b-reach-protocols`), P28+P29+P30 (`claude/r8c-platforms`).
 - The plan: [PLAN.md](.test-work/full-borrow-20261225/PLAN.md), 53 batches; rules in its CONTRACT.md. P05 is stopped; the
   owner decides about it.
 
@@ -17,8 +16,8 @@
   P06's advice with a real model, a clean-machine install.
 
 ## Next (exact)
-1. The owner approved round 7 for `main` once its Windows run passes, and starting round 8 (briefs in `.test-work/p23-*`,
-   `p24-*`, `p28-*`) after it. The owner decided D1 to D8 as recommended in PLAN.md. Round 8 needs a new approval for `main`.
+1. Verify each round 8 branch by CONTRACT.md, merge it here, then the full suite on Linux and one Windows run. The owner
+   decided D1 to D8 as recommended in PLAN.md. Round 8 needs a new approval for `main`. Checkpoint 2 comes after it.
 2. Owner, to upgrade: stop the harness; copy `harness/harness_state.db` and `harness/harness_jobs.db` somewhere safe (the
    first moves to schema 6, one way); `pip install -r harness/requirements.lock`; rebuild and reload the Burp jar; rebuild
    the egress proxy image (`python tools/egress_proxy_live_proof.py --build`); start.

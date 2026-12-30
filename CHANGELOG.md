@@ -11,6 +11,21 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### Uploads, practice targets and listed logins
+
+- `engagement.practice_targets` (empty): machines the operator owns for practice, by exact host, also 127.0.0.1. A check marked
+  "practice targets only" is refused everywhere else at every send; no setting changes that.
+- `validators.upload_depth` (off): what an uploaded file really does, with small harmless files that are removed again. Everywhere: a picture that
+  tells where it was taken, and a picture served as a page whose script runs. On practice targets only: a file the server computes, a
+  folder's settings file, a picture tool that fetches an address, a page included from the harness's listener, an archive
+  entry one folder up, and a refused file that is there for a moment. A file that stays is named first in the result.
+- An account in `engagement_terms.password_accounts` is now also out of reach for sqlmap, ffuf, the agent's shell and the harness's
+  browser at a login address. One account listed under both `localhost` and `127.0.0.1` is a configuration error. **The egress
+  proxy image has to be rebuilt.**
+- `validators.browser_storage.login_form` (off): fills in the page's own login form, only with a login the run declares.
+- `stated_cookies`: the operator can say how a site sets its login cookie. A result that rests on it is a lead at most.
+- `mail_sink.max_mails` is 25 instead of 12.
+
 ### Writes that are counted, a mailbox of the run, sessions and passwords
 
 - **Every write a check sends counts against its finding's ceiling**, bursts by the number of their copies. Each check has its own
