@@ -158,6 +158,7 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
 # filter-bypass leg, .well-known, the write-integrity legs). They make no WSTG claim.
 # id -> (row class, confirmation kind).
 INTERNAL_ROWS: dict[str, tuple[str, str]] = {
+    "AV-CRYPTO-01": ("weak_cipher", "weak_cipher"),
     "AV-EXPOSURE-01": ("info_disclosure", "content_exposure"),
     "AV-EXPOSURE-02": ("info_disclosure", "listing_exposure"),
     "AV-EXPOSURE-03": ("info_disclosure", "metrics_exposure"),
@@ -486,7 +487,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 144)
+        self.assertEqual(rep["totals"]["requirements"], 145)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

@@ -422,7 +422,7 @@ _INPUT_BEARING_CLASSES = frozenset({
     "sqli", "nosql", "ldap_injection", "xpath_injection", "xss", "dom_xss", "command_injection",
     "ssti", "path_traversal", "xxe", "header_injection", "open_redirect", "ssrf", "file_upload",
     "deserialization", "code_eval", "argument_injection", "page_directive_injection",
-    "mail_header_injection", "mail_command_injection", "formula_injection", "format_string", "padding_oracle"})
+    "mail_header_injection", "mail_command_injection", "formula_injection", "format_string", "padding_oracle", "weak_cipher"})
 
 
 def issue_id_for(key: tuple) -> str:
@@ -601,6 +601,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "desync_http2": ("h2_downgrade_smuggling",), "desync_length": ("ignored_length_smuggling",),
     "request_capture": ("request_capture",),
     "padding_oracle": ("padding_oracle",),
+    "weak_cipher": ("weak_cipher",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1118,6 +1119,7 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "ignored_length_smuggling": "Every server must read the length of a request, also where it expects no body.",
     "request_capture": "One client's request must never become part of another one's.",
     "padding_oracle": "An encrypted value must pass a check of its signature before it is decrypted.",
+    "weak_cipher": "A value must be made with authenticated encryption and a new nonce, or with a keyed hash.",
     "upload_race": "An uploaded file must be judged before it lies where it is served.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",

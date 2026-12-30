@@ -13,7 +13,7 @@ from harness.orchestrator import Orchestrator
 from harness.orchestrator_helpers import per_run_gate_config
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
-from harness.testing_fixtures.clean_twin_ciphers import judged, seal
+from harness.testing_fixtures.clean_twin_ciphers import judged, seal, wrapped
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.two_servers import TwoServers
 from harness.validators.factory import SPECS
@@ -86,6 +86,25 @@ class PaddingOracleDriveTests(DriveCase):
         found, sent = self.drive(self.PATH, self.site(False), True)
         self.assertEqual(found, set())
         self.assertGreater(len(sent), len(self.drive(self.PATH, self.site(False), False)[1]))      # it did ask
+
+    def test_off_the_same_requests_go_out(self):
+        self.off_is_unchanged(self.PATH, self.site(True))
+
+
+class WeakCipherDriveTests(DriveCase):
+    LEG = "weak_cipher"
+    PATH = "/make?name=kim"
+
+    @staticmethod
+    def site(weak):
+        def answer(method, path, headers, body):
+            parts = urlsplit(path)
+            return (200, "next: " + wrapped(parse_qs(parts.query).get("name", [""])[0], weak=weak)) if parts.path == "/make" else None
+        return answer
+
+    def test_on_a_finding_and_none_for_the_look_alike(self):
+        self.assertEqual(self.drive(self.PATH, self.site(True), True)[0], {"weak_cipher"})
+        self.assertEqual(self.drive(self.PATH, self.site(False), True)[0], set())
 
     def test_off_the_same_requests_go_out(self):
         self.off_is_unchanged(self.PATH, self.site(True))

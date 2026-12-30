@@ -33,7 +33,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "computable_identifier",
         "photo_location",
         "archive_path_traversal"),
-    "A02:Cryptographic-Failures": ("crypto", "insecure_transport", "padding_oracle"),
+    "A02:Cryptographic-Failures": ("crypto", "insecure_transport", "padding_oracle", "weak_cipher"),
     "A03:Injection": (
         "sqli", "nosql", "xss", "dom_xss", "command_injection", "ssti", "header_injection",
         "jndi_injection", "ldap_injection", "xpath_injection", "query_language_injection",

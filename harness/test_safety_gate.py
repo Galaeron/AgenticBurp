@@ -555,6 +555,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "desync_leg.py",
             # Its only exchange.method reference is the GET guard of candidates().
             "padding_oracle_validator.py",
+            "weak_cipher_validator.py",
             # request_inputs reads and rewrites a captured body. Its only exchange.method
             # reference is the GET/HEAD guard of untested_inputs; it holds no client.
             "request_inputs.py",

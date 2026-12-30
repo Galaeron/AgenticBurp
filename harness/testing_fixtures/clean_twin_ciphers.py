@@ -1,7 +1,8 @@
-"""Clean-twin pages: encrypted values an application reads back (validators.padding_oracle)."""
+"""Clean-twin pages: encrypted values an application reads back (validators.padding_oracle, validators.weak_cipher)."""
 from __future__ import annotations
 
 import hmac
+import secrets
 from hashlib import sha256
 from typing import Any
 
@@ -62,3 +63,18 @@ def link(twin: Twin, req: Request, vulnerable: bool) -> Reply:
 def signed_link(twin: Twin, req: Request, vulnerable: bool) -> Reply:
     status, text = judged(req.query.get("t", ""), tells=True, signed=True)
     return Reply(f"<html><body><p>{text}</p></body></html>", status=status)
+
+
+def wrapped(text: str, *, weak: bool) -> str:
+    """`text` encrypted, behind a new IV each time; `weak`: each block for itself."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    raw, iv = text.encode(), secrets.token_bytes(16)
+    pad = 16 - len(raw) % 16
+    worker = (Cipher(algorithms.AES(_KEY), modes.ECB()) if weak else _cbc(iv)).encryptor()
+    return ((b"" if weak else iv) + worker.update(raw + bytes([pad]) * pad) + worker.finalize()).hex()
+
+
+@page("wrapped-name", legs="weak_cipher", proves="weak_cipher", group=_G, captures=lambda vulnerable: (Capture("/wrapped-name?name=kim"),),
+      looks="gives an encrypted value with our text in it, another one each time")
+def wrapped_name(twin: Twin, req: Request, vulnerable: bool) -> Reply:
+    return Reply(f"<html><body><a href='/next?v={wrapped(req.query.get('name', ''), weak=vulnerable)}'>next</a></body></html>")

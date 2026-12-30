@@ -361,6 +361,7 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.mail_header.enabled", "validators.mail_command.enabled",
     "validators.export_formula.enabled", "validators.format_string.enabled",
     "validators.padding_oracle.enabled",
+    "validators.weak_cipher.enabled",
     # Finished OAuth flows sign in and redeem codes.
     "validators.oauth.complete_flows",
     # They log in, register and make objects with the run's accounts.
