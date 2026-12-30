@@ -1,4 +1,5 @@
 """harness.suite_parallel runs every module unittest discovery would, and hides no failure."""
+import argparse
 import contextlib
 import io
 import os
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import suite_parallel
-from harness.suite import PYTEST_NATIVE, ROOT
+from harness.suite import PYTEST_NATIVE, ROOT, commands
 from harness.suite_parallel import ModuleResult
 
 PASS = 'import unittest\nclass T(unittest.TestCase):\n def test_a(self): pass\n def test_b(self): self.skipTest("x")\n'
@@ -31,6 +32,24 @@ class SelectionTests(unittest.TestCase):
 
     def test_modules_that_run_alone_exist(self):
         self.assertLessEqual(set(suite_parallel.RUN_ALONE), set(suite_parallel.unit_modules()))
+
+    def test_every_module_is_in_exactly_one_part(self):
+        modules = suite_parallel.unit_modules()
+        for n in (1, 3, 4):
+            parts = [suite_parallel.part_of(modules, (k, n)) for k in range(1, n + 1)]
+            self.assertEqual(sorted(m for p in parts for m in p), sorted(modules))
+            slow = [len(set(p) & set(suite_parallel.SLOW_FIRST)) for p in parts]
+            self.assertLessEqual(max(slow) - min(slow), 1)
+
+    def test_the_tiers_hand_their_part_on(self):
+        self.assertEqual(commands('unit', part='2/4'), [['-m', 'harness.suite_parallel', '--part', '2/4']])
+        together = [m for k in range(1, 5) for m in commands('discover', part=f'{k}/4')[0][2:]]
+        self.assertEqual(sorted(together), sorted(suite_parallel.unit_modules()))
+
+    def test_what_is_no_part_is_refused(self):
+        for text in ('0/4', '5/4', '1/0', '4', '1/4/4', '-1/4', ''):
+            with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError):
+                suite_parallel.part_named(text)
 
     def test_windows_gets_one_worker_per_cpu(self):
         with patch.object(suite_parallel.os, 'cpu_count', return_value=4):
@@ -78,14 +97,14 @@ class RunTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _main(self, **files):
+    def _main(self, part='1/1', **files):
         for name, source in files.items():
             (self.root / 'harness' / f'test_{name}.py').write_text(source, encoding='utf-8')
         modules = suite_parallel.unit_modules(self.root)
         out = io.StringIO()
         with patch.object(suite_parallel, 'unit_modules', return_value=modules), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = suite_parallel.main(['--workers', '2'])
+            code = suite_parallel.main(['--workers', '2', '--part', part])
         return code, out.getvalue()
 
     def test_a_pass_is_counted(self):
@@ -104,6 +123,12 @@ class RunTests(unittest.TestCase):
         code, out = self._main(empty='x = 1\n', broken='import no_such_module_here\n')
         self.assertEqual(code, 1)
         self.assertIn('failed: harness.test_broken, harness.test_empty', out)
+
+    def test_a_part_runs_its_modules_only(self):
+        for part, ran in (('1/2', 2), ('2/2', 1)):
+            code, out = self._main(a=PASS, b=PASS, c=PASS, part=part)
+            self.assertEqual(code, 0, out)
+            self.assertIn(f'{ran} modules, {2 * ran} tests', out)
 
     def test_no_module_at_all_fails(self):
         self.assertEqual(self._main()[0], 1)

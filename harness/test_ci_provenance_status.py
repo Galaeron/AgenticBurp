@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 _WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
-_FULL_MINUTES, _OTHER_MINUTES = 150, 30
+_UNIT_MINUTES, _OTHER_MINUTES = 90, 30
 
 
 def _load(name: str) -> dict:
@@ -55,7 +55,7 @@ def self_hosted_problems(workflows: dict[str, dict]) -> list[str]:
 def time_limit_problems(workflows: dict[str, dict]) -> list[str]:
     return [f"{name}: {job_name} has timeout-minutes {job.get('timeout-minutes')}"
             for name, workflow in workflows.items() for job_name, job in workflow["jobs"].items()
-            if job.get("timeout-minutes") != (_FULL_MINUTES if (name, job_name) == ("ci.yml", "full")
+            if job.get("timeout-minutes") != (_UNIT_MINUTES if (name, job_name) == ("ci.yml", "unit")
                                               else _OTHER_MINUTES)]
 
 
@@ -65,7 +65,7 @@ _TESTS = ("harness.suite discover", "harness.suite unit", "harness.suite native"
 
 
 def _step(ci: dict, command: str) -> dict:
-    return next((s for s in ci["jobs"]["full"]["steps"] if command in s.get("run", "")), {})
+    return next((s for job in ("unit", "full") for s in ci["jobs"][job]["steps"] if command in s.get("run", "")), {})
 
 
 def _linux_step(ci: dict) -> dict:
@@ -77,7 +77,25 @@ def hidden_result_problems(ci: dict) -> list[str]:
                 if _step(ci, command).get("if") != "${{ !cancelled() }}"]
     # The other half: the job must stay red.
     return problems + [f"`{s.get('run', s.get('uses'))}` may fail unnoticed"
-                       for s in [ci["jobs"]["full"], *ci["jobs"]["full"]["steps"]] if "continue-on-error" in s]
+                       for job in ("unit", "full") for s in [ci["jobs"][job], *ci["jobs"][job]["steps"]] if "continue-on-error" in s]
+
+
+def part_problems(ci: dict) -> list[str]:
+    """Why the parts of the unit suite are not the whole of it, or a red one could stay unseen."""
+    unit, full = ci["jobs"]["unit"], ci["jobs"]["full"]
+    parts, problems = unit["strategy"]["matrix"]["part"], []
+    if parts != [f"{k}/{len(parts)}" for k in range(1, len(parts) + 1)]:
+        problems.append(f"the parts {parts} are not all of them")
+    if unit["strategy"].get("fail-fast") is not False:
+        problems.append("a red part stops the others")
+    for command in ("harness.suite discover", "harness.suite unit"):
+        if not _step(ci, command).get("run", "").endswith(" --part ${{ matrix.part }}"):
+            problems.append(f"`{command}` does not run its part")
+    last = full["steps"][-1]
+    if (full.get("needs"), full.get("if"), last.get("if"), last.get("run")) != (
+            "unit", "${{ !cancelled() }}", "${{ !cancelled() && needs.unit.result != 'success' }}", "exit 1"):
+        problems.append("`full` is not red when a part is")
+    return problems
 
 
 def strict_skip_problems(ci: dict) -> list[str]:
@@ -98,6 +116,19 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(time_limit_problems(self.workflows), [])
         self.assertEqual(hidden_result_problems(self.workflows["ci.yml"]), [])
         self.assertEqual(strict_skip_problems(self.workflows["ci.yml"]), [])
+        self.assertEqual(part_problems(self.workflows["ci.yml"]), [])
+
+    def test_a_part_that_is_left_out_or_hidden_is_seen(self):
+        def lost(ci): ci["jobs"]["unit"]["strategy"]["matrix"]["part"].pop()
+        def fast(ci): del ci["jobs"]["unit"]["strategy"]["fail-fast"]
+        def whole(ci): _step(ci, "harness.suite unit")["run"] = "python -m harness.suite unit --strict-skips"
+        def green(ci): ci["jobs"]["full"]["steps"].pop()
+        def alone(ci): del ci["jobs"]["full"]["needs"]
+        for change in (lost, fast, whole, green, alone):
+            with self.subTest(change=change.__name__):
+                broken = copy.deepcopy(self.workflows["ci.yml"])
+                change(broken)
+                self.assertEqual(len(part_problems(broken)), 1)
 
     def test_a_self_hosted_job_starts_by_hand_only(self):
         self.assertTrue(_self_hosted(self.workflows["scored.yml"]["jobs"]["scored"]))   # the check sees it

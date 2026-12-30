@@ -46,10 +46,14 @@ jobs:
   # module-relative, so it still writes harness/.coverage_runs).
   #
   # windows-latest + Python 3.14 match the environment the lock was frozen from.
-  full:
-    name: Full suite + coverage gate (all Python tiers)
+  unit:
+    name: Unit suite, part ${{ matrix.part }}
     runs-on: windows-latest
-    timeout-minutes: 150   # a normal run takes 70 to 110
+    timeout-minutes: 90   # each part has a machine of its own; a normal one takes 30 to 45
+    strategy:
+      fail-fast: false      # one red part must not hide what the others find
+      matrix:
+        part: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -71,18 +75,53 @@ jobs:
           python -m playwright install chromium
       - name: Clean this run's evidence dir (fresh, run-bound)
         run: python -c "import shutil; shutil.rmtree('harness/.coverage_runs', ignore_errors=True)"
-      # Every harness test module either way. In parallel, one process per module, except
-      # nightly: one process for all of them shows state a module leaves for the next.
+      # Every harness test module is in exactly one part. In parallel, one process per module,
+      # except nightly: one process for all of a part shows state a module leaves for the next.
       # --strict-skips: a skip that harness/skip_allowlist.toml does not hold fails.
-      - name: Full unit suite, one process (nightly; writes this run's coverage evidence)
+      - name: Unit tests of this part, one process (nightly; writes this run's coverage evidence)
         if: ${{ github.event_name == 'schedule' }}
-        run: python -m harness.suite discover --strict-skips
-      - name: Full unit suite, in parallel (writes this run's coverage evidence)
+        run: python -m harness.suite discover --strict-skips --part ${{ matrix.part }}
+      - name: Unit tests of this part, in parallel (writes this run's coverage evidence)
         if: ${{ github.event_name != 'schedule' }}
-        run: python -m harness.suite unit --strict-skips
+        run: python -m harness.suite unit --strict-skips --part ${{ matrix.part }}
       - name: No test wrote the real store or run folder (real runs only)
         if: ${{ !cancelled() }}
         run: python -m harness.suite --real-state-empty
+      - name: Upload this part's coverage evidence (always)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-part-${{ strategy.job-index }}
+          path: harness/.coverage_runs/**
+          include-hidden-files: true
+          if-no-files-found: error
+
+  full:
+    name: Full suite + coverage gate (all Python tiers)
+    needs: unit
+    if: ${{ !cancelled() }}      # a red part must not hide the steps below; the last step keeps the job red
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14"
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r harness/requirements.lock
+      - name: Install setuptools (test_wheel_contents builds a real wheel instead of skipping)
+        run: pip install setuptools==84.2.1
+      # The evidence of all parts in one folder, as one run would have written it.
+      - name: Fetch the coverage evidence of every part
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: coverage-part-*
+          path: harness/.coverage_runs
+          merge-multiple: true
       # The three below run after a failed test too: one red test must not hide them. The
       # job stays red.
       - name: pytest-native tests (not collected by unittest discover)
@@ -109,6 +148,9 @@ jobs:
       - name: Evaluation contracts and score plumbing
         if: ${{ !cancelled() }}
         run: python -m harness.suite evaluation --strict-skips
+      - name: Every part of the unit suite passed
+        if: ${{ !cancelled() && needs.unit.result != 'success' }}
+        run: exit 1
 
   # Stopping a tool is different code on Linux (process groups, /proc tags) and on Windows
   # (Job Objects), and `full` runs on Windows only. These modules start and stop real
