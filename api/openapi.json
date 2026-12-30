@@ -7856,6 +7856,55 @@
         "summary": "Estimate"
       }
     },
+    "/evidence/pictures/{digest}": {
+      "get": {
+        "description": "The picture of the page that proved a browser finding (`evidence_pictures`), by the\ndigest its evidence names as `response_blob` (GET /findings/{finding_ref}/evidence).",
+        "operationId": "evidence_picture_evidence_pictures__digest__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest",
+            "required": true,
+            "schema": {
+              "title": "Digest",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evidence Picture"
+      }
+    },
     "/findings/suppress": {
       "post": {
         "description": "Marks a finding fingerprint as suppressed so it doesn't resurface on\na future scan of the same host -- see store.suppress_finding's\ndocstring for the workflow gap this closes and its known limitation\n(fingerprint includes summary text, so a re-run with a differently-\nworded summary for the same underlying issue won't match).",

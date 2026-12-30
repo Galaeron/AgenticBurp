@@ -210,6 +210,8 @@ class HarnessServer:
         # POST /analyze/jobs, in this process only (server_routes_analysis_jobs).
         self._ANALYSIS_JOBS: dict[str, dict] = {}
         self._health_probe_cache: dict = {}
+        from harness.alerts import Alerts
+        self.alerts = Alerts.of(self.settings, config=self.config)     # `alerts`; off: does nothing
         self.app: FastAPI | None = None
 
     @staticmethod

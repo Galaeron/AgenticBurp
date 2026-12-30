@@ -111,6 +111,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
        for role in ("coordinator", "agents", "iterative", "helpers")},
     "model_backups.off_machine_allowed": list[StrictStr],
     "web_search.key_env": Optional[StrictStr],
+    "alerts.email.to": list[StrictStr],
     "ollama.api_key_env": Optional[StrictStr],
     "ollama.max_cost_usd": Optional[_Number],
     "ollama.price_per_million": Optional[dict[str, _Number]],

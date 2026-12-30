@@ -13,6 +13,15 @@
     return h("div", {}, h("button", { class: "btn", type: "button", text: label, onclick: async () => out.replaceChildren(pre(await act(label, () => api("GET", path)))) }), out);
   }
 
+  // The state of each channel: a failed alert is seen here, never in a run.
+  function alertLines(a) {
+    if (!a.enabled) return [h("p", { class: "note", text: "Off." })];
+    const line = (c) => c.name + ": " + c.sent + " sent, " + c.failed + " failed" + (c.last_error ? "; last error: " + c.last_error : "");
+    return [...(a.problems || []).map((p) => h("p", { class: "alert bad", text: p })),
+      ...(a.channels || []).map((c) => h("p", { class: c.failed ? "alert bad" : "note", text: line(c) })),
+      h("p", { class: "note", text: a.held_back + " held back by the limit of " + a.max_per_hour + " an hour, " + a.lost + " lost." })];
+  }
+
   RENDER.settings = async () => {
     const view = $("view-settings");
     if (!S.token) { view.replaceChildren(h("p", { class: "note", text: "Set the bearer token on the Connection tab." })); return; }
@@ -131,6 +140,8 @@
               h("button", { class: "btn", type: "button", text: "Enable", onclick: async () => { await act("Enabling cache", () => api("POST", "/cache/enable")); reload(); } }),
               h("button", { class: "btn", type: "button", text: "Disable", onclick: async () => { await act("Disabling cache", () => api("POST", "/cache/disable")); reload(); } }),
               h("button", { class: "btn danger", type: "button", text: "Clear", onclick: async () => { if (await ask("Clear the response cache?")) { await act("Clearing cache", () => api("POST", "/cache/clear")); reload(); } } }))),
+          section("Alerts", "Slack, Discord or mail when a run ends or proves something new. Set up in config.local.yaml (alerts); test with python -m harness.alerts.",
+            ...alertLines(ov.alerts || {})),
           section("Effort budget", "Cumulative spend against config.yaml's effort_budget.", pre(effort),
             h("button", { class: "btn danger", type: "button", text: "Confirm overspend", onclick: async () => {
               if (await ask("Allow work to continue past the effort budget?")) { await act("Confirming overspend", () => api("POST", "/effort/confirm-overspend")); reload(); }

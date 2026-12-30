@@ -158,6 +158,24 @@ class PageTests(unittest.TestCase):
         self.assertTrue(content.startswith(b"%PDF-") and content.rstrip().endswith(b"%%EOF"))
         self.assertEqual(self.errors, [])
 
+    def test_the_settings_show_what_the_alerts_did(self):
+        state = {"enabled": True, "problems": ["alerts.slack: a webhook needs https"], "held_back": 2, "lost": 0, "max_per_hour": 20,
+                 "channels": [{"name": "email", "sent": 1, "failed": 3, "last_error": "<b>no answer</b>", "last_sent_at": None}]}
+
+        def answer(route):
+            reply = route.fetch()
+            route.fulfill(response=reply, json={**reply.json(), "alerts": state})
+        self.page.route("**/settings", lambda route: route.fulfill(json={}))    # the fixture's orchestrator has none
+        self.page.reload()
+        self.page.click("#tabs >> text=Settings")
+        self.wait_text("#view-settings", "Off.")
+        self.page.route("**/ui/api/overview", answer)
+        self.page.click("#tabs >> text=Settings")
+        self.wait_text("#view-settings", "email: 1 sent, 3 failed; last error: <b>no answer</b>")
+        self.assertIn("a webhook needs https", self.text("#view-settings"))
+        self.assertIn("2 held back by the limit of 20 an hour", self.text("#view-settings"))
+        self.assertEqual(self.errors, [])
+
     def test_an_item_that_changes_place_keeps_what_was_opened_and_typed_in_it(self):
         """The agent cards are sorted by their last activity: a redraw moves the element itself."""
         self.page.reload()

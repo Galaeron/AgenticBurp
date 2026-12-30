@@ -19,9 +19,12 @@ from harness.report_formats import __main__ as cli
 from harness.report_formats import compliance, compliance_map as cm, export, junit, pdf
 from harness.report_formats import items as it
 from harness.testing_fixtures.chromium import NOT_INSTALLED, chromium_available
-from harness.testing_fixtures.fake_store import temp_store
+from harness.testing_fixtures.fake_store import module_temp_store, temp_store
 from harness.testing_fixtures.report_site import HOSTILE, SECRET, ReportSite
 from harness.testing_fixtures.server_app import auth_client, make_app
+
+
+setUpModule, tearDownModule = module_temp_store()    # a server app opens the cache too
 
 
 class ComplianceMapTests(unittest.TestCase):

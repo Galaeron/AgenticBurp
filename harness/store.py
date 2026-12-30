@@ -102,7 +102,7 @@ from harness.store_plans import (
     persist_plane_submission, plane_dispatch_policy, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
 )
 from harness.store_proofs import (
-    persist_proof_record, _proof_row_to_dict, _assessment_of, proofs_for_case, best_proof_for_case,
+    persist_proof_record, _proof_row_to_dict, _assessment_of, proofs_for_case, newest_confirming_proof_at, best_proof_for_case,
     EVIDENCE_BLOB_UNREDACTED_POLICY, UnredactedEvidenceError, evidence_blob_redaction_status, _insert_evidence_blob,
     put_evidence_blob, iter_evidence_blobs, get_evidence_blob, evidence_blob_resolves,
     proofs_for_run, stored_proof_artifacts_resolve, _observation_resolves,

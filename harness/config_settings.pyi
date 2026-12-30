@@ -28,6 +28,39 @@ class AgentSection(BaseModel):
     temperature: int | float | None
 
 
+class AlertsDiscordSettings(BaseModel):
+    webhook_env: str
+    webhook_file: str
+
+
+class AlertsEmailSettings(BaseModel):
+    server: str
+    port: int
+    tls: str
+    sender: str
+    to: list[str]
+    user: str
+    secret_env: str
+    secret_file: str
+
+
+class AlertsSettings(BaseModel):
+    enabled: bool
+    on_run_finished: bool
+    on_run_stopped: bool
+    on_new_issue: str
+    name_host: bool
+    max_per_hour: int
+    slack: AlertsSlackSettings
+    discord: AlertsDiscordSettings
+    email: AlertsEmailSettings
+
+
+class AlertsSlackSettings(BaseModel):
+    webhook_env: str
+    webhook_file: str
+
+
 class AnalyzeSettings(BaseModel):
     max_requests: int | None
 
@@ -270,6 +303,12 @@ class EngagementTermsSettings(BaseModel):
     password_accounts: list[dict[str, str]]
 
 
+class EvidencePicturesSettings(BaseModel):
+    enabled: bool
+    max_per_run: int
+    max_bytes: int
+
+
 class GithubAdvisoriesSettings(BaseModel):
     enabled: bool
     token: str | None
@@ -319,6 +358,8 @@ class HarnessConfig(BaseModel):
     pattern_memory: PatternMemorySettings
     store: StoreSettings
     runs: RunsSettings
+    alerts: AlertsSettings
+    evidence_pictures: EvidencePicturesSettings
     outside_tools: OutsideToolsSettings
     outside_names: OutsideNamesSettings
     authz: AuthzSettings
@@ -1550,6 +1591,10 @@ def typed_section(name: Literal['store'], values: dict[str, Any] | None = None) 
 @overload
 def typed_section(name: Literal['runs'], values: dict[str, Any] | None = None) -> RunsSettings: ...
 @overload
+def typed_section(name: Literal['alerts'], values: dict[str, Any] | None = None) -> AlertsSettings: ...
+@overload
+def typed_section(name: Literal['evidence_pictures'], values: dict[str, Any] | None = None) -> EvidencePicturesSettings: ...
+@overload
 def typed_section(name: Literal['outside_tools'], values: dict[str, Any] | None = None) -> OutsideToolsSettings: ...
 @overload
 def typed_section(name: Literal['outside_names'], values: dict[str, Any] | None = None) -> OutsideNamesSettings: ...
@@ -1655,6 +1700,10 @@ def section_from(name: Literal['pattern_memory'], value: Any) -> PatternMemorySe
 def section_from(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_from(name: Literal['runs'], value: Any) -> RunsSettings: ...
+@overload
+def section_from(name: Literal['alerts'], value: Any) -> AlertsSettings: ...
+@overload
+def section_from(name: Literal['evidence_pictures'], value: Any) -> EvidencePicturesSettings: ...
 @overload
 def section_from(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload
@@ -1762,6 +1811,10 @@ def section_of(config: Any, name: Literal['store']) -> StoreSettings: ...
 @overload
 def section_of(config: Any, name: Literal['runs']) -> RunsSettings: ...
 @overload
+def section_of(config: Any, name: Literal['alerts']) -> AlertsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['evidence_pictures']) -> EvidencePicturesSettings: ...
+@overload
 def section_of(config: Any, name: Literal['outside_tools']) -> OutsideToolsSettings: ...
 @overload
 def section_of(config: Any, name: Literal['outside_names']) -> OutsideNamesSettings: ...
@@ -1867,6 +1920,10 @@ def section_types_only(name: Literal['pattern_memory'], value: Any) -> PatternMe
 def section_types_only(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_types_only(name: Literal['runs'], value: Any) -> RunsSettings: ...
+@overload
+def section_types_only(name: Literal['alerts'], value: Any) -> AlertsSettings: ...
+@overload
+def section_types_only(name: Literal['evidence_pictures'], value: Any) -> EvidencePicturesSettings: ...
 @overload
 def section_types_only(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload

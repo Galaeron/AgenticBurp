@@ -1550,6 +1550,46 @@ python -m harness.report_formats --target https://app.example.test/ --format jun
 - In a second DefectDojo import an issue keeps its number, title and description. An issue that
   was not proven at first gets a new entry once it is proven.
 
+### Alerts (off by default)
+
+`alerts` tells you in Slack, Discord or by mail that a run finished, that one stopped, or that
+an issue of `on_new_issue` severity or higher was newly proven. Set it up in `config.local.yaml`:
+
+```yaml
+alerts:
+  enabled: true
+  slack: {webhook_env: "HARNESS_SLACK_WEBHOOK"}     # the NAME of the variable, never the address
+  email: {server: "mail.example.test", sender: "harness@example.test", to: ["you@example.test"],
+          user: "harness", secret_file: "/etc/harness/mail-password"}
+```
+
+Then `python -m harness.alerts` sends one test message. The Settings tab shows what each channel
+sent and its last error.
+
+- A message holds the number of open proven issues by severity, each new one's class, severity and
+  issue number, the run's number and the address of the page on the harness's own machine. It never
+  holds evidence, a request or text of the target. `name_host: true` adds the host's name: the
+  service then learns who is tested.
+- Webhooks go over https to `hooks.slack.com`, `discord.com` or `discordapp.com` only. A redirect is
+  a failure. Mail goes to the named server and only after TLS. Proxy settings of the environment are
+  not used, so behind a proxy that must be used alerts do not arrive.
+- At most `max_per_hour` messages; the next one says how many were held back. A failure is tried
+  three times at most. No alert stops or delays a run. A server that is killed tells nothing.
+
+### Pictures of a proof, and recorded tool output
+
+`evidence_pictures.enabled: true` keeps a picture of the page that proved a reflected, DOM-based or
+stored XSS. The browser check takes it from the page it has loaded; nothing more is sent. Form fields,
+frames, canvases and the known secret values of the run's sessions are covered. There is no picture
+when a secret on the page cannot be covered, or when the page shows something else that looks like
+one. A secret drawn by a style sheet or inside an image is not recognised: look at a picture before
+you pass it on. `GET /findings/{ref}/evidence` names it as the `response_blob` of the event
+`browser.picture`; `GET /evidence/pictures/{digest}` serves it. It is deleted with the evidence.
+
+`python -m harness.terminal_recording --finding REF --out FOLDER` (or `--file RESULT.json`) makes
+asciinema v2 files from tool output that is already recorded. Only what the record holds can be
+shown, and some records keep the head of an output only. The times are not real.
+
 ### Starting a run from a recorded session
 
 Browse the application once, as each user you want to test with, and hand the recording over: **New run**, "From a

@@ -757,6 +757,7 @@ def _add_overview_route(srv: Any, router: APIRouter) -> None:
             "run_bounds": {"max_nodes": [1, 100], "step_budget": [1, 64], "max_chain_rounds": [0, 10],
                            "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]},
             # Read-only: no UI route can turn the switch on or change the acknowledgement.
+            "alerts": srv.alerts.status(),
             "unsafe_mode": unsafe,
             "unsafe_agent": {**unsafe_agent_view(srv, unsafe),
                              "shell_tools": await asyncio.to_thread(shell_tools_view, srv, unsafe)},

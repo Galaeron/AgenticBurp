@@ -1,7 +1,8 @@
-"""The assessment in other formats (harness/report_formats): one read route beside /report
-and /report/sarif, with the same token, scope parameters and stored findings. Sends nothing.
+"""The assessment in other formats (harness/report_formats), a read route beside /report and
+/report/sarif with the same token, scope parameters and stored findings, and the pictures of
+proofs (harness/proof_pictures). Sends nothing.
 
-build_router(srv, router) adds the route to `router` and reads per-process state through the
+build_router(srv, router) adds the routes to `router` and reads per-process state through the
 HarnessServer `srv` at request time."""
 from __future__ import annotations
 
@@ -37,7 +38,7 @@ def report_rows(base_url: str, host: str, host_note: str) -> list[dict]:
 
 
 def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
-    """The export route, bound to the HarnessServer `srv`, added to `router`."""
+    """The export and picture routes, bound to the HarnessServer `srv`, added to `router`."""
     router = APIRouter() if router is None else router
 
     @router.get("/report/export", response_class=Response)
@@ -66,4 +67,16 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         return Response(made.content, media_type=made.media_type, headers={
             "Content-Disposition": f'attachment; filename="{made.filename}"',
             "X-Content-Type-Options": "nosniff"})
+
+    @router.get("/evidence/pictures/{digest}", response_class=Response)
+    async def evidence_picture(digest: str, authorization: str | None = Header(default=None)):
+        """The picture of the page that proved a browser finding (`evidence_pictures`), by the
+        digest its evidence names as `response_blob` (GET /findings/{finding_ref}/evidence)."""
+        srv._require_auth(authorization)
+        srv._require_read_auth(authorization)
+        from harness import proof_pictures, store
+        data = await asyncio.to_thread(store.get_evidence_blob, digest) if len(digest) == 64 else None
+        if not data or not proof_pictures.is_picture(data):
+            raise HTTPException(status_code=404, detail="no picture with this digest")
+        return Response(data, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
     return router

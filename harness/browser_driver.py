@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol, TYPE_CHECKING, runtime_checkable
 from urllib.parse import urljoin, urlsplit
 
+from harness import proof_pictures
 from harness.model_key_env import without_model_keys
 from harness.run_context import ScopePolicy
 
@@ -133,6 +134,10 @@ class ExecutionObservation:
     # "selector: not clicked (why)", and the writes those clicks issued (held).
     clicks: list[str] = field(default_factory=list)
     held_writes: list[str] = field(default_factory=list)
+    # A picture of the page (proof_pictures.take), or why there is none. No fields: neither
+    # is part of what is recorded of a visit; proof_pictures.keep stores a proof's.
+    picture = b""
+    no_picture = ""
 
     def all_text(self) -> str:
         return "\n".join(self.dialogs + self.console + self.page_errors)
@@ -368,7 +373,7 @@ class PlaywrightDriver:
                                  label="browser_driver", obs=obs, run_context=run_context)
         call = _Visit(obs=obs, router=router, url=url, wait_ms=wait_ms, cancel=cancel,
                       observe_marker=observe_marker, timeout_ms=self.launch_timeout_ms,
-                      clicks=clicks)
+                      clicks=clicks, headers=headers, run_context=run_context)
         try:
             async with async_playwright() as p:
                 browser = await self._open_browser(p, router)
@@ -879,6 +884,8 @@ class _Visit:
     observe_marker: str
     timeout_ms: int
     clicks: Any = ()
+    headers: dict | None = None
+    run_context: Any = None
 
     async def deny_websocket(self, socket) -> None:
         self.obs.blocked_requests.append('WebSocket denied by browser proof policy')
@@ -923,6 +930,8 @@ class _Visit:
             obs.marker_present = bool(await page.locator('body').evaluate(
                 '(node, marker) => node.textContent.includes(marker) || node.innerHTML.includes(marker)',
                 self.observe_marker))
+        if (obs.dialogs or obs.console or obs.marker_present) and not obs.cancelled:
+            obs.picture, obs.no_picture = await proof_pictures.take(page, self.headers, self.run_context)
 
 
 @dataclass
