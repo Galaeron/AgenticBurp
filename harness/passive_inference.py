@@ -6,6 +6,7 @@ import math
 import time
 import asyncio
 
+from harness import backup_models
 from harness.effort import CallKind
 from harness.ollama_client import OllamaError, on_run
 
@@ -55,7 +56,7 @@ async def metered_passive_call(client, budget, *, kind=CallKind.AGENT_DISPATCH, 
         if not isinstance(receipt, dict):
             receipt = {"prompt_tokens": result.prompt_tokens, "completion_tokens": result.completion_tokens,
                        "completed": True, "usable": True, "outcome": "ok"}
-        settle_call(budget, kind, kwargs["model"], reserved, receipt,
+        settle_call(budget, kind, backup_models.answered_by(kwargs["model"]), reserved, receipt,
                     provider="ollama", elapsed_ms=(time.monotonic() - started) * 1000.0)
         reserved = 0
         return result

@@ -37,7 +37,9 @@ def _cancelled(args) -> bool:
 
 def _sweep_kwargs(args, disc, legs, budgets) -> dict:
     """The worklist sweep's arguments with the step budgets of one retry round."""
-    return dict(confirm_fn=legs._confirm, precondition_fn=legs._precondition,
+    set_for_run = {k: disc._worklist_kwargs[k] for k in ("workers", "steer") if k in disc._worklist_kwargs}
+    return dict(**set_for_run,
+                confirm_fn=legs._confirm, precondition_fn=legs._precondition,
                 max_nodes=budgets["max_nodes"], step_budget=budgets["step_budget"],
                 max_precondition_legs=budgets["max_precondition_legs"],
                 stop_on_confirm=args.stop_on_confirm,
@@ -566,7 +568,7 @@ class ChainFinishMixin:
     def _finish_result(self, args, disc, legs, wl, rounds_out, cov, *, health, chains, coverage,
                        final_report, server_errors, projection, dispositions,
                        experiment_final_pass) -> dict:
-        from harness import model_cost
+        from harness import model_cost, planted_secrets, run_steering
         return {
             "assessment": health,
             "findings": collect_result_findings(disc.state, args.base_url, [
@@ -622,5 +624,8 @@ class ChainFinishMixin:
                 args.run_context, legs._all_captured, disc._reviewed_captures, outcomes=wl.outcomes),
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
             **model_cost.result_of(args.run_context),
+            **run_steering.result_of(args.run_context), **planted_secrets.result_of(args.run_context),
+            **(disc._knowledge.finish(disc.state, roles=args.roles, captures=legs._all_captured, coverage=coverage)
+               if disc._knowledge is not None else {}),
             **disc._instr.result_blocks(),  # instrumentation + top-level costs
         }

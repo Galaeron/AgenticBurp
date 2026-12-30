@@ -109,6 +109,15 @@ class EngagementBoundsCallerTests(_BoundsCaller):
         _, sweeps = self._run({"investigation_seconds": 900, "max_precondition_legs": 40})
         self.assertEqual(sweeps[0]["max_precondition_legs"], 40)
 
+    def test_the_configured_workers_reach_every_sweep_and_one_says_nothing(self):
+        rounds = {"investigation_seconds": 900, "retry_rounds": {"enabled": True}}
+        _, sweeps = self._run(rounds)
+        self.assertEqual([s.get("workers") for s in sweeps], [None] * len(sweeps))
+        self.concurrency = {"max_parallel_iterative": 3}
+        _, sweeps = self._run(rounds)
+        self.assertGreater(len(sweeps), 1)
+        self.assertEqual([s.get("workers") for s in sweeps], [3] * len(sweeps))
+
     def test_discovery_probes_every_operation_by_default(self):
         builds, _ = self._run()
         self.assertEqual(builds[0]["max_endpoints"], 0)

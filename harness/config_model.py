@@ -105,6 +105,10 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.fixture_insecure_reason": Optional[StrictStr],
     "transport.session_probe": Optional[_SessionProbe],
     "ollama.own_hosts": list[StrictStr],
+    **{f"model_backups.{role}": list[StrictStr | dict[str, Any]]     # backup_settings.of_settings
+       for role in ("coordinator", "agents", "iterative", "helpers")},
+    "model_backups.off_machine_allowed": list[StrictStr],
+    "web_search.key_env": Optional[StrictStr],
     "ollama.api_key_env": Optional[StrictStr],
     "ollama.max_cost_usd": Optional[_Number],
     "ollama.price_per_million": Optional[dict[str, _Number]],
@@ -276,6 +280,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The unsafe agent's bash and browser tools (unsafe_agent.shell): off. On, they
     # also need a passing live egress proof recorded on this machine.
     "unsafe_agent.shell_tools": (StrictBool, False),
+    # Longer scripts the agent writes, on engagement.practice_targets only (unsafe_agent.tools_script): off.
+    # They run by the shell tools, so shell_tools must be on too.
+    "unsafe_agent.scripts": (StrictBool, False),
     # A second prompt that reviews an unsafe agent the harness measures as stuck
     # (unsafe_agent.supervisor): off. An empty model means the agent's own.
     "unsafe_agent.supervisor.enabled": (StrictBool, False),
@@ -473,10 +480,15 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
         typed = config_model(config_path).model_validate(_without_deprecated(cfg))
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
-    from harness import config_schema
+    from harness import backup_settings, client_name, config_schema
     result = config_schema.validate_config(cfg)
     if result.errors:
         raise ConfigError(result.errors)
+    try:
+        backup_settings.of_settings(typed)
+        client_name.client_id(cast(Any, typed).engagement.client)
+    except ValueError as e:
+        raise ConfigError([str(e)]) from None
     return typed
 
 

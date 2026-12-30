@@ -75,6 +75,7 @@ class ConcurrencySettings(BaseModel):
     max_parallel_agents: int
     max_concurrent_validations: int
     early_termination_batch_size: int
+    max_parallel_iterative: int
 
 
 class CoordinatorSettings(BaseModel):
@@ -154,6 +155,13 @@ class EngagementHiddenInputsSettings(BaseModel):
     vhosts: bool
 
 
+class EngagementKnowledgeSettings(BaseModel):
+    memory_dir: str
+    facts: bool
+    max_facts: int
+    questions: bool
+
+
 class EngagementLateHoursSettings(BaseModel):
     repeat_suppression: bool
     skip_untestable_shapes: bool
@@ -222,6 +230,10 @@ class EngagementSettings(BaseModel):
     server_errors: EngagementServerErrorsSettings
     experiments: EngagementExperimentsSettings
     access_expectations: list[dict[str, Any]]
+    client: str
+    knowledge: EngagementKnowledgeSettings
+    steering: bool
+    planted_secrets: bool
     driver_max_requests: int | None
     browser_bindings: list[dict[str, Any]] | None
     declared_workflows: list[Any] | None
@@ -258,6 +270,7 @@ class HarnessConfig(BaseModel):
     ollama: OllamaSettings
     prompt_budget: PromptBudgetSettings
     concurrency: ConcurrencySettings
+    model_backups: ModelBackupsSettings
     coordinator: CoordinatorSettings
     adaptive_respin: AdaptiveRespinSettings
     throttle: ThrottleSettings
@@ -267,6 +280,7 @@ class HarnessConfig(BaseModel):
     driver_capture: DriverCaptureSettings
     cross_site_poc: CrossSitePocSettings
     engagement: EngagementSettings
+    web_search: WebSearchSettings
     business_context: BusinessContextSettings
     retry_budget: RetryBudgetSettings
     agent_defaults: AgentDefaultsSettings
@@ -332,6 +346,14 @@ class MailSinkSettings(BaseModel):
     max_mails: int
     seconds_between_mails: int | float
     wait_seconds: int | float
+
+
+class ModelBackupsSettings(BaseModel):
+    coordinator: list[str | dict[str, Any]]
+    agents: list[str | dict[str, Any]]
+    iterative: list[str | dict[str, Any]]
+    helpers: list[str | dict[str, Any]]
+    off_machine_allowed: list[str]
 
 
 class ModelsSettings(BaseModel):
@@ -556,6 +578,7 @@ class UnsafeAgentLimitsSettings(BaseModel):
 class UnsafeAgentSettings(BaseModel):
     limits: UnsafeAgentLimitsSettings
     shell_tools: bool
+    scripts: bool
     supervisor: UnsafeAgentSupervisorSettings
 
 
@@ -1136,6 +1159,16 @@ class ValidatorsWriteIntegritySettings(BaseModel):
     allow_unrestorable_self_service_creates: bool
 
 
+class WebSearchSettings(BaseModel):
+    enabled: bool
+    url: str
+    key_env: str | None
+    key_header: str
+    max_questions: int
+    max_results: int
+    max_chars: int
+
+
 class WriteupsSettings(BaseModel):
     export_markdown: bool
     model_phrasing: bool
@@ -1152,6 +1185,8 @@ def typed_section(name: Literal['ollama'], values: dict[str, Any] | None = None)
 def typed_section(name: Literal['prompt_budget'], values: dict[str, Any] | None = None) -> PromptBudgetSettings: ...
 @overload
 def typed_section(name: Literal['concurrency'], values: dict[str, Any] | None = None) -> ConcurrencySettings: ...
+@overload
+def typed_section(name: Literal['model_backups'], values: dict[str, Any] | None = None) -> ModelBackupsSettings: ...
 @overload
 def typed_section(name: Literal['coordinator'], values: dict[str, Any] | None = None) -> CoordinatorSettings: ...
 @overload
@@ -1170,6 +1205,8 @@ def typed_section(name: Literal['driver_capture'], values: dict[str, Any] | None
 def typed_section(name: Literal['cross_site_poc'], values: dict[str, Any] | None = None) -> CrossSitePocSettings: ...
 @overload
 def typed_section(name: Literal['engagement'], values: dict[str, Any] | None = None) -> EngagementSettings: ...
+@overload
+def typed_section(name: Literal['web_search'], values: dict[str, Any] | None = None) -> WebSearchSettings: ...
 @overload
 def typed_section(name: Literal['business_context'], values: dict[str, Any] | None = None) -> BusinessContextSettings: ...
 @overload
@@ -1247,6 +1284,8 @@ def section_from(name: Literal['prompt_budget'], value: Any) -> PromptBudgetSett
 @overload
 def section_from(name: Literal['concurrency'], value: Any) -> ConcurrencySettings: ...
 @overload
+def section_from(name: Literal['model_backups'], value: Any) -> ModelBackupsSettings: ...
+@overload
 def section_from(name: Literal['coordinator'], value: Any) -> CoordinatorSettings: ...
 @overload
 def section_from(name: Literal['adaptive_respin'], value: Any) -> AdaptiveRespinSettings: ...
@@ -1264,6 +1303,8 @@ def section_from(name: Literal['driver_capture'], value: Any) -> DriverCaptureSe
 def section_from(name: Literal['cross_site_poc'], value: Any) -> CrossSitePocSettings: ...
 @overload
 def section_from(name: Literal['engagement'], value: Any) -> EngagementSettings: ...
+@overload
+def section_from(name: Literal['web_search'], value: Any) -> WebSearchSettings: ...
 @overload
 def section_from(name: Literal['business_context'], value: Any) -> BusinessContextSettings: ...
 @overload
@@ -1341,6 +1382,8 @@ def section_of(config: Any, name: Literal['prompt_budget']) -> PromptBudgetSetti
 @overload
 def section_of(config: Any, name: Literal['concurrency']) -> ConcurrencySettings: ...
 @overload
+def section_of(config: Any, name: Literal['model_backups']) -> ModelBackupsSettings: ...
+@overload
 def section_of(config: Any, name: Literal['coordinator']) -> CoordinatorSettings: ...
 @overload
 def section_of(config: Any, name: Literal['adaptive_respin']) -> AdaptiveRespinSettings: ...
@@ -1358,6 +1401,8 @@ def section_of(config: Any, name: Literal['driver_capture']) -> DriverCaptureSet
 def section_of(config: Any, name: Literal['cross_site_poc']) -> CrossSitePocSettings: ...
 @overload
 def section_of(config: Any, name: Literal['engagement']) -> EngagementSettings: ...
+@overload
+def section_of(config: Any, name: Literal['web_search']) -> WebSearchSettings: ...
 @overload
 def section_of(config: Any, name: Literal['business_context']) -> BusinessContextSettings: ...
 @overload
@@ -1435,6 +1480,8 @@ def section_types_only(name: Literal['prompt_budget'], value: Any) -> PromptBudg
 @overload
 def section_types_only(name: Literal['concurrency'], value: Any) -> ConcurrencySettings: ...
 @overload
+def section_types_only(name: Literal['model_backups'], value: Any) -> ModelBackupsSettings: ...
+@overload
 def section_types_only(name: Literal['coordinator'], value: Any) -> CoordinatorSettings: ...
 @overload
 def section_types_only(name: Literal['adaptive_respin'], value: Any) -> AdaptiveRespinSettings: ...
@@ -1452,6 +1499,8 @@ def section_types_only(name: Literal['driver_capture'], value: Any) -> DriverCap
 def section_types_only(name: Literal['cross_site_poc'], value: Any) -> CrossSitePocSettings: ...
 @overload
 def section_types_only(name: Literal['engagement'], value: Any) -> EngagementSettings: ...
+@overload
+def section_types_only(name: Literal['web_search'], value: Any) -> WebSearchSettings: ...
 @overload
 def section_types_only(name: Literal['business_context'], value: Any) -> BusinessContextSettings: ...
 @overload

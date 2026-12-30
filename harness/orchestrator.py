@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import uuid
 
-from harness import config_model, config_schema, fast_path, store
+from harness import backup_models, config_model, config_schema, fast_path, store, web_search
 from harness.agent_manager import AgentManager
 from harness.analysis_pipeline import AnalysisPipeline
 from harness.coordinator import Coordinator
@@ -206,6 +206,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             # ollama.api / max_output_tokens / reasoning_effort; unset => Ollama, unchanged
             **backend_options(ollama_cfg),
         )
+        web_search.of(self.settings)        # a search service that cannot be used stops the start
+        backup_models.attach(self.ollama, self.settings)    # model_backups; no list => unchanged
         
         # Configuration
         self.coordinator_model = self.settings.coordinator.model

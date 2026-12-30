@@ -57,7 +57,7 @@ from typing import Any
 
 from harness import lead_proof, leads, masked_values
 from harness.run_context import RunContext
-from harness.unsafe_agent import http_send, toolbox, tools_attack
+from harness.unsafe_agent import http_send, toolbox, tools_attack, tools_script
 from harness.unsafe_agent.admission import (CHECK, PROOF, Admission, AdmittedTransport, Step,
                                             current_step, step_scope)
 from harness.unsafe_agent.approvals import PROOF_AGENT
@@ -138,6 +138,7 @@ class Executor:
         self.callbacks: dict[str, str] = {}
         self.check_lock = asyncio.Lock()
         self.pool: Any = None                         # agents.AgentPool in mode auto
+        self.scripts: tools_script.Scripts | None = None    # set by the run (unsafe_agent.scripts)
         self.supervisor: Any = None                   # supervisor.Supervisor when it is on
         self.main = Track()
         self._tracks: dict[str, Track] = {}
@@ -215,6 +216,10 @@ class Executor:
     async def execute(self, tool: str, args: Any, ctx: StepContext | None = None) -> StepOutcome:
         ctx = ctx or StepContext()
         args = args if isinstance(args, dict) else {}
+        if tool == "script":    # judged, approved, run and charged as the bash command it is
+            outcome = await tools_script.execute(self, args, ctx)
+            self.traces.record(ctx.agent, tool, args, outcome.result)
+            return outcome
         step = Step(agent=ctx.agent, tool=tool, phase=ctx.fixed_phase,
                     kind=CHECK if tool == "run_check" else "call")
         refusal = await self._refusal(tool, args, ctx, step)
@@ -233,6 +238,13 @@ class Executor:
                 outcome = self._paused_by(tool, EnvironmentPause(SANDBOX_UNAVAILABLE, str(e)[:300]))
         self._decide(ctx, tool, str(outcome.result.get("refused") or ""))
         self.traces.record(ctx.agent, tool, args, outcome.result)
+        return outcome
+
+    def refuse(self, tool: str, why: str, ctx: StepContext) -> StepOutcome:
+        """A call that was refused before the gate saw it, accounted like every other."""
+        outcome = StepOutcome(tool, {"refused": why})
+        self._account(outcome, None, ctx)
+        self._decide(ctx, tool, why)
         return outcome
 
     def pause(self, cause: str, detail: str = "") -> None:
@@ -317,6 +329,8 @@ class Executor:
             if self.wave_runner is None:
                 return "refused: this run has no waves (single mode)"
         spec = toolbox.SPECS.get(tool)
+        if spec is not None and spec.script:
+            return tools_script.refusal(self)
         if spec is not None and spec.pool and self.pool is None:
             return "refused: this run has no sub-agents (mode auto has them)"
         return ""

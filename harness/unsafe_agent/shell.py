@@ -265,6 +265,7 @@ class AgentShell:
     check: Callable[[], str] | None = None
     image: str = AGENT_IMAGE
     timeout: float = COMMAND_TIMEOUT
+    max_chars: int = MAX_COMMAND_CHARS
     # Set by the run: whether it is paused or cancelled, and the proxy's path rules.
     stopped: Callable[[], bool] = lambda: False
     rules: list[dict] = field(default_factory=list)
@@ -304,8 +305,8 @@ class AgentShell:
             command = args.get("command")
             if not isinstance(command, str) or not command.strip():
                 raise ShellRefused("bash takes {\"command\": a non-empty shell command}")
-            if len(command) > MAX_COMMAND_CHARS:
-                raise ShellRefused(f"the command is longer than {MAX_COMMAND_CHARS} characters")
+            if len(command) > self.max_chars:
+                raise ShellRefused(f"the command is longer than {self.max_chars} characters")
             return ["bash", "-c", command], None, origin + "/"
         path = args.get("path")
         try:

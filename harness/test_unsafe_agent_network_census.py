@@ -62,6 +62,7 @@ CHANNELS = {
         "github_advisories.py": ["GitHubAdvisoryClient._lookup_network"],
         "mail_sink.py": ["Catcher.open"],           # the operator's mail catcher, read only
         "kev_check.py": ["KevClient._ensure_loaded"],
+        "web_search.py": ["WebSearch.ask"],         # the operator's search service, one masked question
         "package_registry_checks.py": ["PackageRegistryClient._check_npm",
                                        "PackageRegistryClient._check_pypi"],
         "leg_self_test.py": ["_reset", "_fixture_up"],              # its own loopback fixture

@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 
 from harness import evidence as evidence_mod
 from harness import oracle_framework, risk_allocator, security
+from harness.backup_settings import MARK
 from harness.effort import CallKind, EffortLedger
 from harness.engagement import normalize_path
 from harness.categories import canonicalize
@@ -125,6 +126,8 @@ class ReportFinding:
     proof_observed_result: str = ""
     proof_impact_facts: dict | None = None     # the proof's structured impact (cvss_profiles)
     confirmed_locations: list[str] = field(default_factory=list)
+    # What the findings behind this row say of a backup model (backup_models.label).
+    model_notes: list[str] = field(default_factory=list)
     # The higher severity an unproven collapsed member claims for a proven finding, or "".
     unconfirmed_claim: str = ""
 
@@ -169,6 +172,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
         tool_reported=bool(d.get("confirmed")) and evidence_mod.is_tool_reported(d),
         proof_observed_result=d.get("proof_observed_result", "") or "",
         proof_impact_facts=d.get("proof_impact_facts"),
+        model_notes=[d["model"]] if MARK in str(d.get("model") or "") else [],
         **finding_triage(d),
     )
 
@@ -347,6 +351,7 @@ def _collapse_duplicates(findings: list["ReportFinding"]) -> tuple[list["ReportF
             winner.confirmed_locations = confirmed_locations
             winner.member_ids = member_ids
             winner.principals = principals
+            winner.model_notes = cur.model_notes + [n for n in f.model_notes if n not in cur.model_notes]
             groups[k] = winner
     survivors = [groups[k] for k in order]
     return survivors, len(findings) - len(survivors)
@@ -660,6 +665,7 @@ def _finding_context_lines(f: ReportFinding, severity_options=None) -> list[str]
     if f.unconfirmed_claim:
         lines.append(f"**Unconfirmed claim:** an unproven observation of this issue claims severity "
                      f"{f.unconfirmed_claim}. That claim is not confirmed and does not set the severity.")
+    lines.extend(f"**Model:** {security.sanitize_text(note)}" for note in f.model_notes)
     basis_note = _basis_note(f.basis)
     if basis_note and f.basis != "derived":
         lines.append(f"> ⚠️ {basis_note}")

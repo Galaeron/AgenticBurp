@@ -984,6 +984,115 @@ blocking `POST /analyze`, which a client cannot stop: closing the connection lea
 analysis running. Routing to fewer agents (`coordinator.fail_open_mode:
 "curated"`) also cuts latency.
 
+### Several iterative agents, and backup models
+
+`concurrency.max_parallel_iterative` (1) is how many endpoints the iterative agent works on at
+once in a worklist sweep. More of them share the run's request budget, effort budget, pace,
+listed accounts and circuit breaker. An endpoint has one worker at a time, and while a check
+proves something no other agent sends, so a proof by delay and a write with its restore are not
+disturbed. One worker's failure ends its endpoint only. The order of the findings may differ.
+
+`model_backups.<role>` (`coordinator`, `agents`, `iterative`, `helpers`; all empty) ranks the
+models that are asked when the role's own does not answer:
+
+```yaml
+model_backups:
+  iterative:
+    - "second-model"                       # on ollama.base_url
+    - {model: "third-model", base_url: "http://127.0.0.1:8081"}
+  off_machine_allowed: []                  # backups that may take prompts off this machine
+```
+
+With `ollama.max_cost_usd` set, a backup off this machine whose server states no cost needs its own
+`price_per_million: {input: .., output: ..}`. Every entry is checked at the start.
+
+The own model is always asked first. A backup is asked for two reasons only: `not_reachable`
+(no connection, timeout, 5xx, unknown model, open breaker) and `limit` (429, no credit). A
+reply that cannot be read, a prompt that does not fit, a refused key and the run's own
+`ollama.max_cost_usd` are no reason. Every switch is an event of the run, stands in its handoff
+with time and reason, and is shown as **Model:** beside each finding it touched. A backup
+further out than the own model (this machine, then `own_hosts`, then any other server or a cloud
+model) is used only when `off_machine_allowed` names it and `ollama.allow_cloud_models` / `own_hosts` allow it too.
+A coordinator with a remote `provider` and the unsafe agent have no backups.
+
+### Memory, facts and questions
+
+`engagement.client` (empty = no memory) names whose application this is, as a short identifier
+such as `acme-2027`. The harness then keeps one file for that client alone
+(`engagement.knowledge.memory_dir`, else `harness/client-memory/`): the forms of the addresses,
+(known route words only; every other segment is a placeholder), the role words that reach them, the
+known products the answers name, and what was judged on which day
+with which version of the check. Never bodies, values, secrets or account names, and the host
+only as a digest. Another client's file is never opened; one put in this client's place is
+refused, and the result says so (`client_memory.refused`). What comes back is a hint: nothing
+is confirmed, skipped or sent because of it.
+
+```bash
+python -m harness.client_memory show acme-2027
+python -m harness.client_memory delete acme-2027
+```
+
+`engagement.knowledge.facts` gives the iterative agent a short list (`max_facts`) of what the
+run and the client's memory know on its endpoint: object, roles, parameters, findings (proven or
+only claimed), secrets found. `engagement.knowledge.questions` adds the threat-model step: the
+result's `threat_questions`, ranked, each with the endpoint, the reason and the catalog check that
+answers it. A question is never a finding. Both are off by default, use no model and send nothing.
+
+### Steering a run, web questions and planted secrets
+
+All three are off by default.
+
+`engagement.steering`: while an investigation runs, `POST /engagement/{host}/investigate/{job_id}/steer`
+(the server's token, like every route) takes one word: `{"word": "hint", "text": "..."}` for the
+iterative agents, for one endpoint with `"endpoint": "GET /api/orders/{id}"`; `first` takes an endpoint
+next; `leave_out` stops every further request to an address (what the run changed there is still put
+back); `stop_agent` ends one agent, by the number `GET` on the same path shows. A hint is a text for a
+model: it changes no scope, switch or limit, whatever it says.
+
+`web_search`: the iterative agent may ask your search service (`url`, answering `GET url?q=...` in
+JSON) a few general questions a run. The question passes the masking of `privacy` and is not sent at
+all when it holds an address or a path or names a host in scope, the client, an account or a route of
+the target. It can still tell the service which product and version you are looking at. The results are
+cut to `max_chars` and shown to the agent as data from outside. `key_env` names the environment
+variable with the key; it goes over https only.
+
+`engagement.planted_secrets`: you put a random value where only a flaw can read it.
+
+```bash
+python -m harness.planted_secrets new --host shop.test --kind file --where /etc/shop/flag --proves path_traversal
+```
+
+For an access-control class, `--not-for user` names the role or account that must not read it: only
+then does an address nobody altered count.
+
+The harness prints the value and its place and plants nothing itself. A value serves the next run on
+that host. Seen in an answer to an agent's request, it is proof once the harness has sent the request
+again, and the ordinary request of the endpoint and the pages without a login do not show it. A
+value that an ordinary address shows to the asking account, that anybody can read, or one a request of the run carried first, proves nothing, and
+`planted_secrets.settled` in the result says why.
+
+### Scripts an agent writes, and fuzzing a function
+
+`unsafe_agent.scripts` (off) gives the unsafe agent the tool `script`: a longer Python or shell
+script. It needs unsafe mode, `unsafe_agent.shell_tools`, and a target listed in
+`engagement.practice_targets`. The script runs as a bash command of the agent: the same container,
+proxy, rules, approvals, engagement limits and send budget. What it prints proves nothing. It may
+name requests to repeat, which then go through the gate as the agent's own `http_send`; the harness
+decides with a planted secret those requests showed, or with its own coded check, by sends of its
+own. The run's result keeps under `scripts` each script, what the proxy let through, the repeated
+requests and the decision. The proxy counts a script's requests but does not record their addresses.
+
+Fuzzing one pure function of a source folder, in the sandbox image without any network:
+
+```bash
+python -m harness.function_fuzz --source src --function shop.prices:parse --args str,int --rule "result >= 0" --expected ValueError
+```
+
+A crash, a call that does not end or a broken rule is an observation with the input that made it,
+never a finding. Needs Docker and the `harness/agent-shell:1` image.
+Python scripts and the fuzzer need the `python3` this image now holds: build an older image again
+([TOOL_SANDBOX.md](TOOL_SANDBOX.md)).
+
 ## 5. Data handling (important for client engagements)
 
 **What reaches a model.** Every model call (local Ollama, llama-server, and any

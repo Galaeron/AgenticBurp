@@ -246,6 +246,9 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                   constructs_client=False,
                   note="API probes run in a bounded invocation context; anonymous and garbage-token "
                        "controls use distinct executor session state."),
+    TransportSite("web_search.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT, owner="P48",
+                  note="One question to the search service web_search.url names; off by default, needs "
+                       "privacy.external_lookups, never names the target, follows no redirect."),
     TransportSite("iterative_agent.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="agents (T09/W-16)", constructs_client=False,
                   note="W-16: the agent's send->observe loop (_execute) now routes every "
@@ -381,6 +384,8 @@ def _site(module, function, category, reason, count=1):
 
 RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
     # ---- egress: public APIs, not the target ----
+    _site("web_search.py", "WebSearch.ask", RAW_EGRESS,
+          "one masked question to the search service the operator named (web_search.url)"),
     _site("github_advisories.py", "GitHubAdvisoryClient._lookup_network", RAW_EGRESS,
           "GitHub advisory API lookup; public egress."),
     _site("kev_check.py", "KevClient._ensure_loaded", RAW_EGRESS,

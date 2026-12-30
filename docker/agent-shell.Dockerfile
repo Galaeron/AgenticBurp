@@ -12,7 +12,7 @@
 # its own sandbox needs capabilities the container drops.
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash curl ca-certificates chromium \
+    && apt-get install -y --no-install-recommends bash curl ca-certificates chromium python3 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home --home-dir /home/runner runner
 ENV HOME=/home/runner

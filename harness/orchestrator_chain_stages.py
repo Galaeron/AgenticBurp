@@ -129,6 +129,7 @@ class DiscoveryOut(_StageOutput):
     _final_report: Any = UNSET
     _recrawl_cfg: dict = UNSET
     _worklist_kwargs: dict = UNSET
+    _knowledge: Any = UNSET     # run_knowledge.RunKnowledge, None while it is off
     _review_kwargs: dict = UNSET
     _review_stats: dict = UNSET
     _review_summary: Any = UNSET
