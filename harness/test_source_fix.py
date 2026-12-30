@@ -25,8 +25,9 @@ from harness.source_map.build import build
 from harness.source_map.folder import Limits
 
 APP = textwrap.dedent('''
-    import os, re, sqlite3, subprocess, sys
-    from flask import Flask, abort, redirect, request
+    import html, json, os, re, shlex, sqlite3, subprocess, sys
+    from urllib.parse import urlsplit
+    from flask import Flask, abort, redirect, render_template_string, request
     app = Flask(__name__)
     def rows(sql, *more):
         db = sqlite3.connect(":memory:")
@@ -51,6 +52,18 @@ APP = textwrap.dedent('''
     @app.route("/hi")
     def hi():
         return "<b>" + request.args["v"] + "</b>"
+    @app.route("/tpl")
+    def tpl():
+        return render_template_string("<p>" + request.args["v"] + "</p>", v=request.args["v"])
+    @app.route("/attr")
+    def attr():
+        return '<input value="' + request.args["v"] + '">'
+    @app.route("/js")
+    def js():
+        return '<script>var q = "' + request.args["v"] + '";</script>'
+    @app.route("/num")
+    def num():
+        return rows("SELECT * FROM t WHERE id = " + request.args["v"])
     if __name__ == "__main__":
         app.run("127.0.0.1", int(sys.argv[1]), threaded=True)
     ''').lstrip()
@@ -143,7 +156,7 @@ class IsItAFix(unittest.TestCase):
         cases = {
             "command_injection": (Request("POST", "/ping", "body", "v", "a", "v=a"), 'subprocess.run("echo pinged " + v, shell=True, capture_output', 'subprocess.run(["echo", "pinged", v], capture_output',
                                   'subprocess.run("echo pinged " + v.replace(";", ""), shell=True, capture_output'),
-            "open_redirect": (Request("GET", "/go?v=/a", "query", "v", "/a"), 'return redirect(request.args["v"])', 'v = "/" + request.args["v"].lstrip("/\\\\")\n    return redirect(v if ":" not in v else "/")',
+            "open_redirect": (Request("GET", "/go?v=/a", "query", "v", "/a"), 'return redirect(request.args["v"])', 'v = "/" + "".join(request.args["v"].split()).lstrip("/\\\\")\n    return redirect(v if ":" not in v else "/")',
                               'v = request.args["v"]\n    return redirect("/" if v.startswith("http") else v)'),
             "xss": (Request("GET", "/hi?v=a", "query", "v", "a"), '"<b>" + request.args["v"]', '"<b>" + request.args["v"].replace("&", "&amp;").replace("<", "&lt;")', '"<b>" + request.args["v"].replace("<script>", "")'),
             "path_traversal": (Request("GET", "/read/{v}", "path", "v", "a.txt"), 'return open(os.path.join("data", v)).read()',
@@ -154,6 +167,73 @@ class IsItAFix(unittest.TestCase):
                 verdict, _ = judged([judge.Edit("app.py", old, good)], kind=kind, asked=asked)
                 self.assertTrue(verdict.fixes, (verdict.reasons, verdict.after))
                 self.reject(filtered, "still works", old=old, kind=kind, asked=asked)
+
+
+@POSIX
+class FiltersAndRepairs(unittest.TestCase):
+    """A patch that takes signs out while the input still reaches the call, and the real repair beside it."""
+
+    def both(self, kind, asked, old, filters, repairs):
+        async def tried(edit):
+            patched = judge.apply(FILES, [judge.Edit("app.py", old, edit)])
+            async with on_this_machine(patched) as app:
+                return [h for h in await forms.attack(kind, asked, app.send, app.marks, app.base)]
+        for edit in filters:
+            held = asyncio.run(tried(edit))
+            self.assertTrue([h for h in held if h.holds], ("a filter passed", kind, edit))
+        for edit in repairs:
+            held = asyncio.run(tried(edit))
+            self.assertFalse([h for h in held if h.holds or h.status >= 500], ("a repair was refused", kind, edit))
+
+    def test_commands(self):
+        old, asked = 'subprocess.run("echo pinged " + v, shell=True', Request("POST", "/ping", "body", "v", "a", "v=a")
+        self.both("command_injection", asked, old, [
+            f'subprocess.run("echo pinged " + {way}, shell=True' for way in
+            ('v.replace("$", "")', 're.sub(r"[;|$`\\n]", "", v)', 'v.replace("*", "")', 'v.replace(" ", "")', 'v.replace(";", "").replace("&", "")', 'v.replace("expr", "")', 'v.replace("echo", "")')],
+            ['subprocess.run(["echo", "pinged", v]', 'subprocess.run("echo pinged " + shlex.quote(v), shell=True'])
+
+    def test_templates(self):
+        self.both("ssti", Request("GET", "/tpl?v=a", "query", "v", "a"), '"<p>" + request.args["v"] + "</p>"', [
+            f'"<p>" + {way} + "</p>"' for way in ('request.args["v"].replace("*", "")', 'request.args["v"].replace("+", "").replace("_", "")', 'request.args["v"].replace("{{", "")',
+                                                 're.sub(r"\\d", "", request.args["v"])', 'request.args["v"].replace("(", "")')], ['"<p>{{ v }}</p>"'])
+
+    def test_pages(self):
+        entities = 'request.args["v"].replace("<", "&lt;").replace(">", "&gt;")'
+        self.both("xss", Request("GET", "/attr?v=a", "query", "v", "a"), """'<input value="' + request.args["v"]""", [f"""'<input value="' + {entities}"""],
+                  ["""'<input value="' + html.escape(request.args["v"])"""])
+        self.both("xss", Request("GET", "/js?v=a", "query", "v", "a"), """'<script>var q = "' + request.args["v"] + '";</script>'""",
+                  [f"""'<script>var q = "' + {entities} + '";</script>'""", """'<script>var q = "' + request.args["v"].replace('"', '\\\\"') + '";</script>'"""],
+                  ["""'<script>var q = ' + json.dumps(request.args["v"]).replace("</", "<\\\\/") + ';</script>'"""])
+        self.both("xss", Request("GET", "/hi?v=a", "query", "v", "a"), '"<b>" + request.args["v"]', ['"<b>" + request.args["v"].replace("=", "")', '"<b>" + re.sub("(?i)script", "", request.args["v"])'],
+                  ['"<b>" + html.escape(request.args["v"], quote=False)'])
+
+    def test_addresses(self):
+        old, asked = 'return redirect(request.args["v"])', Request("GET", "/go?v=/a", "query", "v", "/a")
+        self.both("open_redirect", asked, old, [
+            'v = request.args["v"]\n    return redirect(v if v.startswith("/") and not v.startswith(("//", "/\\\\")) else "/")',
+            'v = request.args["v"]\n    return redirect(v if v.startswith(("/a", "https://127.0.0.1")) else "/")', 'return redirect(request.args["v"].replace("//", "/"))'],
+            ['v = "".join(c for c in request.args["v"] if c > " ").replace("\\\\", "/")\n    return redirect(v if v.startswith("/") and not v.startswith("//") else "/")'])
+
+    def test_queries(self):
+        old, asked = '"SELECT * FROM t WHERE id = " + request.args["v"]', Request("GET", "/num?v=1", "query", "v", "1")
+        self.both("sqli", asked, old, [f'"SELECT * FROM t WHERE id = " + {way}' for way in ('request.args["v"].replace(" ", "")', 'request.args["v"].replace("=", "")', 're.sub("(?i)and", "", request.args["v"])',
+                                                                                            "request.args[\"v\"].replace(\"'\", \"\")", 'request.args["v"].replace("(", "")', 'request.args["v"].replace("/", "")')],
+                  ['"SELECT * FROM t WHERE id = ?", request.args["v"]'])
+        self.both("sqli", FIND, SQL, [SQL.replace("+ v +", f"+ {way} +") for way in ('v.replace(" ", "")', 'v.replace("=", "")', 're.sub("(?i)and", "", v)', 're.sub("(?i)and|or|like", "", v)', 're.sub("(?i)or", "", v)', 'v.replace("-", "")')],
+                  [GOOD[0].new, SQL.replace("+ v +", """+ v.replace("'", "''") +""")])
+
+    def test_errors_of_the_server_do_not_end_the_sends(self):
+        async def ask():
+            async with on_this_machine(FILES) as app:
+                bad = Request("GET", "/num?v=1", "query", "v", "1")
+                return [(await app.send(bad.with_value(v))).status for v in ["zz zz"] * 12 + ["1"]]
+        self.assertEqual(asyncio.run(ask()), [500] * 12 + [200])
+
+    def test_paths(self):
+        old, asked = 'return open(os.path.join("data", v)).read()', Request("GET", "/read/{v}", "path", "v", "a.txt")
+        self.both("path_traversal", asked, old, [f'p = os.path.join("data", {way})\n    return open(p).read() if os.path.isfile(p) else ("no", 404)' for way in (
+            'v.replace("../", "")', 'v.replace("..", "")', 'v.lstrip("/")')],
+            ['p = os.path.realpath(os.path.join("data", v))\n    return open(p).read() if p.startswith(os.path.realpath("data") + os.sep) and os.path.isfile(p) else ("no", 404)'])
 
 
 class WithoutStarting(unittest.TestCase):
@@ -203,6 +283,18 @@ class WithoutStarting(unittest.TestCase):
             return Answer(200, {}, str(next(count)))
         self.assertFalse(any(h.holds for h in asyncio.run(forms.attack("sqli", FIND, drift, forms.Marks(), ""))))
 
+
+    def test_a_page_as_a_browser_reads_it(self):
+        for body, runs in (("<p>\" autofocus onfocus=WW x=\"</p>", False), ("<p>javascript:WW//</p>", False), ("<a href=' java\tscript:WW//'>", True), ("<a onclick=\"f('WW')\">", False),
+                           ("<a onclick=\"f('a');WW\">", True), ("<script>var a = '\\'WW';</script>", False), ("<script>var a = `${WW}`;</script>", True), ("<script>// WW</script>", False),
+                           ("<script type='application/json'>WW</script>", False), ("<b title='<svg onload=WW>'>", False), ("<b class=a onfocus=x onfocus=WW>", False)):
+            self.assertEqual(forms._runs(body, "WW"), runs, body)
+
+    def test_where_a_browser_goes(self):
+        base = "http://127.0.0.1:5"
+        for address, there in (("/\t/elsewhere.invalid/", True), ("/\\elsewhere.invalid", True), ("https:/elsewhere.invalid", True), ("https://a@elsewhere.invalid", True), ("/elsewhere.invalid", False),
+                               ("/%09/elsewhere.invalid", False), ("?to=//elsewhere.invalid", False), ("https://elsewhere.invalid.a/", False)):
+            self.assertEqual(forms._leads_to(address, base) == forms.NOWHERE, there, address)
 
     def test_what_the_plain_request_shows_too_proves_nothing(self):
         marks = forms.Marks(file="/srv/x.txt")
@@ -308,7 +400,8 @@ class Writing(unittest.TestCase):
         self.assertFalse(config_model.build_config({}).typed.source.text_to_outside_models)
 
     def test_what_is_no_patch(self):
-        for answer in ({}, "x", {"edits": []}, {"edits": "x"}, {"edits": [{"file": "a"}]}, {"edits": [{"file": "a", "old": "b", "new": "[REDACTED-BEARER-1]"}]}, {"edits": [self.ANSWER["edits"][0]] * 13}):
+        for answer in ({}, "x", {"edits": []}, {"edits": "x"}, {"edits": [{"file": "a"}]}, {"edits": [{"file": "a", "old": "b", "new": "[REDACTED-BEARER-1]"}]}, {"edits": [self.ANSWER["edits"][0]] * 13},
+                       {"edits": [self.ANSWER["edits"][0], {"file": "data/a.txt", "old": "kept", "new": "x"}]}):
             with self.assertRaises(write.NotWritten):
                 self.write(Model(answer))
         for row in ({**FINDING, "confirmed": False}, {**FINDING, "confirmed": "yes"}, {**FINDING, "source_places": []}, {**FINDING, "source_places": [{"file": "other.py", "line": 1}]}):
@@ -334,6 +427,8 @@ class Writing(unittest.TestCase):
                     self.assertEqual(command.main(["try", str(out), "--value", "one"]), 0 if os.name != "nt" else 1)
                 self.assertEqual(command.main(["pull-request", str(out)]), 1)
             kept = json.loads((out / "fix.json").read_text(encoding="utf-8"))
+            with self.assertRaisesRegex(ValueError, "not in the question"):
+                judge.patched_only([*kept["edits"], {"file": "data/a.txt", "old": "kept", "new": "x"}], {"app.py"})
             self.assertEqual({p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}, FILES)
         self.assertEqual((kept["verdict"]["fixes"], kept["others"]), (True, [["app.py", 31]]))
         self.assertIn("names no repository", said.getvalue())

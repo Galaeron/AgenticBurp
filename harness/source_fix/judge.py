@@ -151,17 +151,19 @@ async def judge(kind: str, asked: Request, files: dict[str, bytes], edits: list[
         out.reasons.append(f"{'the patched application' if out.before else 'not known: the application'} did not start: {exc}")
         return out, text
     out.tests = "pass" if passed else "fail after the patch"
-    out.reasons.extend(_against(plain, after, out, bool(passed)))
+    out.reasons.extend(_against(kind, plain, after, out, bool(passed)))
     out.fixes = not out.reasons
     return out, text
 
 
-def _against(plain: Answer, after: Answer, out: Verdict, passed: bool) -> list[str]:
+def _against(kind: str, plain: Answer, after: Answer, out: Verdict, passed: bool) -> list[str]:
     why = []
     held, worked = [h.form for h in out.after if h.holds], {h.form for h in out.before if h.holds}
     if held:
         why.append(f"the attack still works in another form: {', '.join(held)}" if not worked & set(held) else f"the attack still works: {', '.join(held)}")
-    if broken := [h.form for h in out.after if h.status >= 500 or not h.status]:
+    # An error it had before is not the patch's: a server may refuse a new line in a header. An error of a query still says that signs reach it.
+    could = {h.form for h in out.before if 0 < h.status < 500 or kind == "sqli"}
+    if broken := [h.form for h in out.after if (h.status >= 500 or not h.status) and h.form in could]:
         why.append(f"it answers an attack with an error of the server: {', '.join(broken)}")
     if not _alike(plain, after):
         why.append(f"the plain request is answered otherwise than before (status {plain.status}, now {after.status})")
@@ -170,10 +172,12 @@ def _against(plain: Answer, after: Answer, out: Verdict, passed: bool) -> list[s
     return why
 
 
-def patched_only(edits: Any) -> list[Edit]:
-    """The edits of a stored fix. ValueError when they are something else."""
+def patched_only(edits: Any, shown_files: set[str]) -> list[Edit]:
+    """The edits of a stored fix. ValueError when they are something else, or name a file the model was not shown."""
     if not isinstance(edits, list) or not all(isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("file", "old", "new")) for e in edits):
         raise ValueError("the fix holds no edits")
+    if any(e["file"] not in shown_files for e in edits):
+        raise ValueError("the fix changes a file that was not in the question")
     return [Edit(e["file"], e["old"], e["new"]) for e in edits]
 
 

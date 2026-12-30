@@ -88,6 +88,9 @@ def archive(files: dict[str, bytes], planted: dict[str, bytes]) -> bytes:
     return buffer.getvalue()
 
 
+SENDS = 2000        # the most requests of one try
+
+
 class Served(Tried):
     """An application that answers at `base`, an address of ours on this machine. Its sends are a run's, bound to that address."""
 
@@ -114,8 +117,9 @@ class Served(Tried):
 
 @contextlib.asynccontextmanager
 async def served(base: str, marks: Marks, tests: Callable[[], bool | None], ready_seconds: float) -> AsyncIterator[Served]:
-    async with RunContext.create(run_id=f"fix-{uuid.uuid4().hex[:8]}", allowed_hosts=["127.0.0.1"], config={},
-                                 gate_config={"active_enabled": True, "allow_mutating_replay": True}, max_requests=2000) as run:
+    # An attack may end in an error of the server; the run must not stop asking the route for that, or the forms after it would look defused.
+    async with RunContext.create(run_id=f"fix-{uuid.uuid4().hex[:8]}", allowed_hosts=["127.0.0.1"], config={"transport": {"route_5xx_threshold": SENDS}},
+                                 gate_config={"active_enabled": True, "allow_mutating_replay": True}, max_requests=SENDS) as run:
         app = Served(base, marks, run, tests)
         await app.ready(ready_seconds)
         yield app

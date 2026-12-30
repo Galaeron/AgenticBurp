@@ -91,7 +91,7 @@ async def _try(args: argparse.Namespace, settings: Any) -> int:
     print(f"In a container without a network, on a copy:\n{sandbox.shown_commands(commands)}")
     asked = request_of(kept["finding"], body=args.body, headers=args.header, value=args.value)
     files = sandbox.read_copy(_folder(settings), _limits(settings))
-    verdict, text = await judge.judge(kept["kind"], asked, files, judge.patched_only(kept["edits"]), lambda copy: sandbox.in_containers(copy, commands), _limits(settings))
+    verdict, text = await judge.judge(kept["kind"], asked, files, judge.patched_only(kept["edits"], {file for file, _ in places(kept["finding"])}), lambda copy: sandbox.in_containers(copy, commands), _limits(settings))
     kept.update(verdict=verdict.to_dict(), diff=text)
     place.write_text(json.dumps(kept, indent=1), encoding="utf-8")
     print("It is a fix: " + f"{len(verdict.after)} forms were tried, none works after it, and the plain request and the tests are as before." if verdict.fixes

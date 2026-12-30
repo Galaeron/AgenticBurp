@@ -75,8 +75,9 @@ def ask_for(finding: Finding, files: dict[str, bytes]) -> tuple[str, str]:
     return prompts.section("source_fix.md", "system"), question
 
 
-def edits_of(answer: Any, files: dict[str, bytes]) -> tuple[list[Edit], str]:
-    """The edits of the model's answer. A placeholder of the redaction in one would destroy what stood there, so it is refused."""
+def edits_of(answer: Any, shown_files: set[str]) -> tuple[list[Edit], str]:
+    """The edits of the model's answer. They stay in the files it was shown: a comment in the source could talk it into another one, such as
+    a start script, and a reader can miss that. A placeholder of the redaction in one would destroy what stood there, so it is refused."""
     if isinstance(answer, str):
         try:
             answer = json.loads(answer)
@@ -91,6 +92,8 @@ def edits_of(answer: Any, files: dict[str, bytes]) -> tuple[list[Edit], str]:
             raise NotWritten("an edit of the model is not what was asked for")
         if "[REDACTED" in row["old"] + row["new"]:
             raise NotWritten("the patch would write a placeholder over a secret of the source")
+        if row["file"] not in shown_files:
+            raise NotWritten(f"the patch changes a file that was not in the question: {shown(row['file'])}")
         out.append(Edit(row["file"], row["old"], row["new"]))
     return out, str(answer.get("why") or "")[:300]
 
@@ -105,7 +108,7 @@ async def write(finding: Finding, files: dict[str, bytes], client: Any, model: s
         answer = await client.chat_json(model, system, question)
     except Exception as exc:  # boundary: a model that fails gives no patch
         raise NotWritten(f"the model gave no answer ({type(exc).__name__})") from None
-    return edits_of(answer, files)
+    return edits_of(answer, {file for file, _ in finding.places if file in files})
 
 
 __all__ = ["Finding", "NotWritten", "ask_for", "edits_of", "excerpt", "write"]

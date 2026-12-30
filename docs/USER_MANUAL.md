@@ -1580,8 +1580,8 @@ source:
 2. `python -m harness.source_fix try fixes/1` runs your commands in a container **without a network**, on a copy, once before and once after the patch. The image is
    yours and has to hold everything the commands need. Build `harness/egress-proxy:1` first; its container carries the requests. For a finding that is
    no GET give the plain body (`--body 'name=a&n=1'`), and `--value` for a plain value the application answers.
-   It is a fix only when the attack worked before, none of five to seven other forms of it works after, the plain request is answered as before, no
-   attack is answered with an error of the server, and your tests pass before and after. A patch that changes a test or takes a route away is refused.
+   It is a fix only when the attack worked before, none of its 7 to 17 forms, which share no sign a filter could take out, works after, the plain request is answered as before, no
+   attack is answered with an error of the server, and your tests pass before and after. A patch that changes a test, takes a route away or edits a file the model was not shown is refused.
    Known are SQL and command injection, template and code injection, path traversal, open redirect and XSS that the answer shows. For other classes, and without
    `source.test`, the answer is "not known".
 3. `python -m harness.source_fix pull-request fixes/1` shows title, text and diff, says whether the repository is public, and asks you to type `yes` at the terminal. Then your
