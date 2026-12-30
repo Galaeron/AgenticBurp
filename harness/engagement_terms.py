@@ -36,8 +36,8 @@ none, and every key defaults to "no constraint") holds:
                         (OUTSIDE_SERVICES), which then know who is tested; empty: none.
   audit_targets         what validators.setting_audit may ask with an account of the client's, each
                         as kind:name: aws:<account number>, azure:<subscription>, entra:<tenant>,
-                        gcp:<project>, kubernetes:https://<host>:<port>, docker:<path of a socket>,
-                        network:<range>; empty: nothing is asked.
+                        gcp:<project>, kubernetes:https://<host>:<port>, docker:<path of a socket>;
+                        empty: nothing is asked.
   target / operator     who agreed to what; recorded, not enforced here.
 
 The terms are parsed strictly (`from_section` raises TermsError naming each problem;
@@ -58,7 +58,6 @@ from __future__ import annotations
 import collections
 import contextvars
 import datetime as _dt
-import ipaddress
 import logging
 import re
 import threading
@@ -84,7 +83,6 @@ OUTSIDE_SERVICES: frozenset[str] = frozenset({"certificate_logs", "dns", "web_ar
 _GUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _AUDIT_TARGETS = {"aws": re.compile(r"\d{12}\Z"), "azure": re.compile(_GUID + r"\Z"), "entra": re.compile(_GUID + r"\Z"),
                   "gcp": re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]\Z"), "docker": re.compile(r"/[\w./-]{1,200}\Z")}
-MAX_NETWORK_ADDRESSES = 65536
 
 _OFFSET = re.compile(r"([+-])(\d{2}):(\d{2})\Z")
 _HOURS = re.compile(r"(\d{2}):(\d{2})-(\d{2}):(\d{2})\Z")
@@ -173,13 +171,6 @@ def audit_target(entry: str) -> tuple[str, str] | None:
                 or scope_lock.is_protected_host(parsed.host):
             return None
         return kind, f"https://{f'[{parsed.host}]' if ':' in parsed.host else parsed.host}:{parsed.port}"
-    if kind == "network":
-        try:
-            network = ipaddress.ip_network(name)
-        except ValueError:
-            return None
-        usable = network.num_addresses <= MAX_NETWORK_ADDRESSES and not (network.is_multicast or network.is_link_local)
-        return (kind, str(network)) if usable else None
     return None
 
 
@@ -331,7 +322,7 @@ class EngagementTerms:
         for entry in _str_list("audit_targets", values.get("audit_targets"), problems):
             if (named := audit_target(entry)) is None:
                 problems.append(f"engagement_terms.audit_targets entry {entry!r} is not kind:name (aws, azure, entra, gcp, "
-                                "kubernetes, docker or network; a network of at most 65536 addresses)")
+                                "kubernetes or docker)")
             else:
                 audits.append(named)
         forbidden = _str_list("forbidden_tool_categories",

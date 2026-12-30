@@ -499,11 +499,10 @@ class InsideAnEngagement(unittest.TestCase):
 
     def test_terms(self):
         named = engagement_terms.EngagementTerms.from_mapping({"audit_targets": [
-            f"aws:{A}", f"azure:{S}", f"gcp:{P}", "kubernetes:https://k8s.client.example:6443", "docker:/run/docker.sock",
-            "network:10.1.0.0/24"]}).audit_targets
-        self.assertEqual(named[3:], (("kubernetes", "https://k8s.client.example:6443"), ("docker", "/run/docker.sock"), ("network", "10.1.0.0/24")))
-        for bad in ("aws:12", A, "gcp:X", "azure:1", "kubernetes:http://x:1", "kubernetes:https://x.gov:6443", "network:10.0.0.0/8",
-                    "network:10.0.0.1/24", "docker:run", "oracle:x", "kubernetes:https://x/api"):
+            f"aws:{A}", f"azure:{S}", f"gcp:{P}", "kubernetes:https://k8s.client.example:6443", "docker:/run/docker.sock"]}).audit_targets
+        self.assertEqual(named[3:], (("kubernetes", "https://k8s.client.example:6443"), ("docker", "/run/docker.sock")))
+        for bad in ("aws:12", A, "gcp:X", "azure:1", "kubernetes:http://x:1", "kubernetes:https://x.gov:6443",
+                    "network:10.0.0.0/24", "docker:run", "oracle:x", "kubernetes:https://x/api"):
             with self.assertRaises(engagement_terms.TermsError, msg=bad):
                 engagement_terms.EngagementTerms.from_mapping({"audit_targets": [bad]})
 
