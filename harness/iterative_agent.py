@@ -440,6 +440,7 @@ class IterativeAgent:
         # fitted to (iterative_budget.fit); None (a caller that opted out) sends it unfitted.
         self.prompt_budget = prompt_budget
         self.model = model
+        self.facts: list[str] = []      # what the run already knows (run_knowledge); shown fenced
         self.allowed_hosts = allowed_hosts or []
         self.temperature = temperature
         self.max_steps = max_steps
@@ -788,6 +789,9 @@ class _AgentLoop:
                 f"{_excerpt(exchange.response_body or '', min(_RESP_HEAD_CHARS, shape.baseline_chars or _RESP_HEAD_CHARS))}\n"
                 f"MUTABLE PARAMETERS: {json.dumps(agent._mutable_params(exchange))}"),
         ]
+        if agent.facts:
+            self.history += ["WHAT THE HARNESS ALREADY KNOWS (hints to check anew, not proof; names from the target, fenced):",
+                             fence.wrap("\n".join(agent.facts))]
         self.tally = iterative_budget.FitTally()
         if request_body_is_placeholder(exchange):
             self.history.append(

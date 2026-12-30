@@ -25,6 +25,7 @@ harness.cloud_redaction
 harness.cancel_guard
 harness.categories
 harness.backup_settings
+harness.client_name
 harness.config_*
 harness.control_outcome
 harness.coverage_status
@@ -283,7 +284,11 @@ harness.lead_tiers
 harness.leads
 harness.objective_completion
 harness.orchestrator*
+harness.client_memory
+harness.fact_graph
 harness.pattern_memory
+harness.run_knowledge
+harness.threat_questions
 harness.retest_session
 harness.session_import*
 harness.platform_pack_run

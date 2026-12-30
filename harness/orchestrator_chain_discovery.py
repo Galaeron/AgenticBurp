@@ -11,6 +11,7 @@ import time
 from harness.orchestrator_chain_stages import DiscoveryOut, EngagementArgs
 from harness import run_context as _run_context_mod
 from harness import run_journal
+from harness import run_knowledge
 from harness import scanner_overlap
 from harness.execution_registry import ExecutionRegistry
 from harness.models import HttpExchange
@@ -237,6 +238,7 @@ class ChainDiscoveryMixin:
             disc._worklist_kwargs["iterative_guard"] = disc._iterative_guard
         disc._worklist_kwargs["scanner_overlap_appendix"] = scanner_overlap.enabled(
             getattr(args.run_context, "config", None))
+        disc._knowledge = run_knowledge.of(self.settings, args.base_url, getattr(self, "validator_registry", None))
         if self.settings.concurrency.max_parallel_iterative > 1:
             disc._worklist_kwargs["workers"] = self.settings.concurrency.max_parallel_iterative
         # The shape-driven legs one sweep may attempt: by default no count bound when

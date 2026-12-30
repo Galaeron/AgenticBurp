@@ -624,5 +624,7 @@ class ChainFinishMixin:
                 args.run_context, legs._all_captured, disc._reviewed_captures, outcomes=wl.outcomes),
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
             **model_cost.result_of(args.run_context),
+            **(disc._knowledge.finish(disc.state, roles=args.roles, captures=legs._all_captured, coverage=coverage)
+               if disc._knowledge is not None else {}),
             **disc._instr.result_blocks(),  # instrumentation + top-level costs
         }

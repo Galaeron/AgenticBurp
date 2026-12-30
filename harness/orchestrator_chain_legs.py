@@ -394,9 +394,11 @@ class _EngagementLegs:
     async def probe(self, exchange, hypothesis, specialty, sb):
         # Forward THIS engagement's run_context so the iterative
         # probe's sends spend the run's budget/transport, not a throwaway one.
+        known = self.disc._knowledge.facts(self.disc.state, exchange) if self.disc._knowledge is not None else []
         return await self.orch.run_active_probe(exchange, hypothesis, specialty,
                                                 step_budget=sb, run_context=self.args.run_context,
-                                                deadline=self.disc._investigation_deadline)
+                                                deadline=self.disc._investigation_deadline,
+                                                **({"facts": known} if known else {}))
 
     def principal_for(self, exchange) -> str:
         """Best-effort identity label for the case: the role whose headers

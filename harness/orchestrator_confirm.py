@@ -422,6 +422,7 @@ class ConfirmMixin:
         on_step=None,
         run_context=None,
         deadline: float | None = None,
+        facts: list[str] | None = None,
     ) -> dict:
         """Drive the iterative agent (F4) against one captured exchange, then integrate its
         result through F2 (pivot_memory): hold the findings as unconfirmed, build
@@ -432,7 +433,7 @@ class ConfirmMixin:
         mode than the passive pipeline. Mutating steps remain gated by the safety gate on
         top of that flag; scope is enforced against allowed_hosts inside the agent.
         `deadline` (a time.monotonic() value) is the owning run's: the agent's model-retry
-        waits stop short of it."""
+        waits stop short of it. `facts`: what the run knows on this endpoint (run_knowledge)."""
         if not self.iterative_agent_enabled:
             raise RuntimeError(
                 "iterative agent is disabled (set iterative_agent.enabled in config.yaml)")
@@ -460,6 +461,7 @@ class ConfirmMixin:
             # The window the passive agents fit to.
             prompt_budget=prompt_budget.for_run(self.config),
         )
+        agent.facts = list(facts or [])
 
         # Publish each step to the live feed (V1), and still call any caller-
         # supplied on_step so both a UI poller and a direct subscriber see it.
@@ -470,12 +472,8 @@ class ConfirmMixin:
 
         try:
             with backup_models.watch() as switches:
-                result = await agent.run(
-                    exchange, hypothesis, specialty,
-                    step_budget=effective_budget,
-                    effort_budget=self.effort_budget,
-                    on_step=_feed_step,
-                )
+                result = await agent.run(exchange, hypothesis, specialty, step_budget=effective_budget,
+                                         effort_budget=self.effort_budget, on_step=_feed_step)
             chosen_model = backup_models.label(chosen_model, switches)
             async def _review(findings, plans):
                 await self._review_iterative_findings(

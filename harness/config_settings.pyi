@@ -155,6 +155,13 @@ class EngagementHiddenInputsSettings(BaseModel):
     vhosts: bool
 
 
+class EngagementKnowledgeSettings(BaseModel):
+    memory_dir: str
+    facts: bool
+    max_facts: int
+    questions: bool
+
+
 class EngagementLateHoursSettings(BaseModel):
     repeat_suppression: bool
     skip_untestable_shapes: bool
@@ -223,6 +230,8 @@ class EngagementSettings(BaseModel):
     server_errors: EngagementServerErrorsSettings
     experiments: EngagementExperimentsSettings
     access_expectations: list[dict[str, Any]]
+    client: str
+    knowledge: EngagementKnowledgeSettings
     driver_max_requests: int | None
     browser_bindings: list[dict[str, Any]] | None
     declared_workflows: list[Any] | None

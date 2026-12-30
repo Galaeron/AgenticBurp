@@ -966,6 +966,17 @@ engagement:
 #     "app.example.test": ["/admin/**", "GET /api/account/*"]
 #     "127.0.0.1:8080": ["/reports/*"]
 
+  # Which client this work is for: a short identifier (acme-2027), empty = no memory. The harness
+  # then keeps, in one file for that client alone, address forms, role words, products and what was
+  # judged with which version of a check (harness/client_memory.py: show, delete). Hints only.
+  client: ""
+  # What the run knows, for the agents (docs/USER_MANUAL.md, "Memory, facts and questions").
+  knowledge:
+    memory_dir: ""      # "" = harness/client-memory
+    facts: false        # the iterative agent reads a short list of facts on its endpoint
+    max_facts: 12
+    questions: false    # the threat-model step: a ranked list of questions, each with its check
+
 # P2-1: business-context planning agent. When on, investigate_engagement runs
 # ONE application-context pass that builds an Application Semantic Model (apparent
 # roles + privilege order, business objects, ordered value-bearing workflows,

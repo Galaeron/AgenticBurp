@@ -69,4 +69,5 @@ live-*-pytest-tmp/
 
 # Pattern memory (local run data; the negatives file names target hosts).
 harness/pattern_memory.jsonl
+harness/client-memory/
 harness/pattern_memory.negatives.jsonl

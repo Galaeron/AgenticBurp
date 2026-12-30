@@ -1012,6 +1012,28 @@ machine is replaced by one elsewhere (your own server included) only when
 `off_machine_allowed` names that model and `ollama.allow_cloud_models` / `own_hosts` allow it too.
 A coordinator with a remote `provider` has no backups.
 
+### Memory, facts and questions
+
+`engagement.client` (empty = no memory) names whose application this is, as a short identifier
+such as `acme-2027`. The harness then keeps one file for that client alone
+(`engagement.knowledge.memory_dir`, else `harness/client-memory/`): the forms of the addresses,
+the role words that reach them, the products the answers name, and what was judged on which day
+with which version of the check. Never bodies, values, secrets or account names, and the host
+only as a digest. Another client's file is never opened; one put in this client's place is
+refused, and the result says so (`client_memory.refused`). What comes back is a hint: nothing
+is confirmed, skipped or sent because of it.
+
+```bash
+python -m harness.client_memory show acme-2027
+python -m harness.client_memory delete acme-2027
+```
+
+`engagement.knowledge.facts` gives the iterative agent a short list (`max_facts`) of what the
+run and the client's memory know on its endpoint: object, roles, parameters, findings (proven or
+only claimed), secrets found. `engagement.knowledge.questions` adds the threat-model step: the
+result's `threat_questions`, ranked, each with the endpoint, the reason and the catalog check that
+answers it. A question is never a finding. Both are off by default, use no model and send nothing.
+
 ## 5. Data handling (important for client engagements)
 
 **What reaches a model.** Every model call (local Ollama, llama-server, and any
