@@ -27,8 +27,8 @@ Branch `claude/r9c-offline-files`, from `f634a3a`. Two repairs, P33 and P45 are 
 - Android: NewPipe 0.27.2 against androguard: the same exported parts, 1,041 packed XML files read, none of 84,533 texts of the code
   missing. The same app in the form of a bundle (aapt2 convert): the same seven findings. iOS: UTM SE 4.5.4 (217 MB).
 - Solidity: OpenZeppelin 4.9.6 (no false finding), Uniswap v2 core.
-- Programs: 1,210 of this machine against readelf (NX, PIE, RELRO, canary): 37 differ; the 24 looked at are files without a canary
-  and without libc, where nothing is said on purpose. 57 Windows and Mac files against lief: none differs.
+- Programs: 1,210 of this machine against readelf (NX, PIE, RELRO, canary): 37 differ, all in the canary only: files
+  without one whose table of strings does not name libc, where nothing is said on purpose. 57 Windows and Mac files against lief: none differs.
 - SquashFS from mksquashfs with gzip, xz, zstd, not packed, without fragments: every file and link the same. The Home Assistant image
   (240 MB): read; its kernel (LZO) and EROFS part are not, and the report names them.
 - Captures of real libraries on loopback, as pcap and pcapng: pymodbus, python-snap7, asyncua, pyftpdlib, http.server, dnp3-python, bacpypes3 (packets).
