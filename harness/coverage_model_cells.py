@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 from urllib.parse import parse_qsl
 
+from harness import message_inputs
 from harness.route_templates import (PAGE, SEGMENT, route_params_of_template,
                                      route_segments_of_template)
 
@@ -348,6 +349,11 @@ def derive_input_cases(*, query: str = "", body: str = "", content_type: str = "
     ct = (content_type or "").lower()
     stripped = body.strip()
     looks_json = "json" in ct or (stripped[:1] in "{[" if stripped else False)
+    fields = message_inputs.field_names(body, ct) if stripped else None     # a SOAP or gRPC-web message
+    for name in fields or ():
+        _add(CaseKey("body_form", name, 0, workflow_state_id, name))
+    if fields is not None:
+        stripped = ""
     if stripped and looks_json:
         try:
             parsed = json.loads(body)

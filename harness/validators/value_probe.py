@@ -126,7 +126,10 @@ class Probe:
         """The answer to the request with `value` in the input."""
         if self.sent >= self.limit:
             raise Stop(f"the limit of {self.limit} requests an input was reached")
-        return await self._send(*self.leg.shaped(self, value))
+        return await self._valued(value)
+
+    async def _valued(self, value: str) -> Any:
+        return await self.leg.watched(self, value, lambda: self._send(*self.leg.shaped(self, value)))
 
     async def _send(self, url: str, body: str, restore_ref: str = "") -> Any:
         from harness.run_context import TypedRequest
@@ -152,7 +155,7 @@ class Probe:
 
     async def _again(self, value: str) -> Any:
         """One request of the closing repeats, outside the limit."""
-        return await self._send(*self.leg.shaped(self, value))
+        return await self._valued(value)
 
     async def captured(self) -> Any:
         """The captured request; for a write, what puts its value back."""
@@ -237,6 +240,10 @@ class ValueProbeValidator(Validator):
     def shaped(self, probe: Probe, value: str) -> tuple[str, str]:
         """The captured request (address, body) with `value` in the probe's input."""
         return mutate(probe.exchange, probe.loc, probe.param, value)
+
+    async def watched(self, probe: Probe, value: str, send: Callable[[], Awaitable[Any]]) -> Any:
+        """The answer that is judged for `value`: that of the request itself, or what another page shows of it."""
+        return await send()
 
     def write_room(self, finding: Finding) -> int:
         """The writes one input may take, its closing repeats and the captured request included."""

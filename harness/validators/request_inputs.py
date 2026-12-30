@@ -17,9 +17,8 @@ from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qsl
 
-from harness import message_settings, socket_messages
+from harness import grpc_web_body, message_settings, soap_body, socket_messages
 from harness.models import HttpExchange
-from . import grpc_web_body, soap_body
 from .sqlmap_params import _content_type_of, _looks_like_json, _mutate_form_param
 
 _MAX_DEPTH = 8

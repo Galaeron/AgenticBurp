@@ -98,6 +98,8 @@ or no-leg classes) or return a passive "held" audit:
   judged; `inconclusive` for the observation that only the author exports), `mail_command`, `format_string` (as `code_eval`)
 - `upload_photo`, `upload_two_kinds`, `upload_active`, `upload_tools` (never `control_held`; `not_run` when nothing could be judged)
 - `remote_include`, `reach_metadata`, `reach_services`, `reach_protocols`, `reach_filter` (as `code_eval`)
+- `xml_value`, `stream_event` (as `code_eval`; a stream that had not ended leaves a negative `inconclusive`), `soap_action` (never
+  `control_held`; `not_run` when nothing could be judged)
 - `upload_settings`, `upload_archive`, `upload_race` (the same)
 - `reset_flow` (never `control_held`; `partial_coverage` for a lead, or when headers or the plain flow were not tested
   for want of mails; `not_run` when it is undecided)

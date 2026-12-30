@@ -15,6 +15,7 @@ from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.socket_server import SocketServer
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.validators.inband_injection_validator import InbandInjectionValidator
+from harness.validators.security_headers_validator import audit_security_headers
 
 setUpModule, tearDownModule = module_temp_store()
 ON = MessageSettings(websocket=True, read_messages=frozenset({"getOrder"}), connection_seconds=5.0)
@@ -38,6 +39,12 @@ def imported(base, path, messages, headers=(), on=True):
 
 class RecordingTests(unittest.TestCase):
     BASE = "http://127.0.0.1:9"
+
+    def test_a_message_is_not_judged_by_the_headers_it_cannot_have(self):
+        with message_settings.bound(ON):
+            [message] = imported(self.BASE, "/live", [("send", {"type": "getOrder", "id": 7}), ("receive", {"type": "order"})], OWNER)
+        self.assertEqual(audit_security_headers(message)["verdict"], "skip")
+        self.assertEqual(audit_security_headers(message.model_copy(update={"url": self.BASE + "/page"}))["verdict"], "fail")
 
     def read(self, *args, **kw):
         with message_settings.bound(ON):

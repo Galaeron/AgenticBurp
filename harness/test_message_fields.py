@@ -17,7 +17,8 @@ from harness.test_default_history_caller import _config, _RecordingModel
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
 from harness.testing_fixtures.stream_server import StreamServer
-from harness.validators import request_inputs, soap_body
+from harness import soap_body
+from harness.validators import request_inputs
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.validators.inband_injection_validator import InbandInjectionValidator
 

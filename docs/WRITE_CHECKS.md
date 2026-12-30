@@ -868,6 +868,17 @@ captured write is sent as often as the check's entry in `mutating_ceiling_by_che
 the captured request once), 20 the most. What a POST stored stays, and the result says so;
 a PUT or PATCH ends with the captured value. Tests: `harness/test_ssrf_reach.py`, `harness/test_ssrf_reach_ways.py`.
 
+Checks of messages (`validators.message_checks`, off):
+
+| Check | Writes of one verdict | What stays |
+|---|---|---|
+| `soap_action` | at most 10 to look (each operation once an account, then crossed), then 5 a side: 20 | nothing: only operations whose names say that they read, or that `messages.read_messages` lists |
+| `xml_value` | at most 5, then 5 a side, and the captured request once: 16 | a PUT or PATCH ends with the captured values; what a POST stored stays, and the result says so |
+| `stream_event` | on a captured write the same 16; on a captured stream it only reads (at most 12, then 8 a side and the captured request) | what a POST stored; each event reached everybody who listened, and held two random words |
+
+Each needs its own entry in `mutating_ceiling_by_check` with that number at least. Tests: `harness/test_message_checks.py`,
+`harness/test_message_checks_drive.py`, `harness/test_clean_twin_protocols.py`.
+
 Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
 `harness/test_upload_depth_practice.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`, `harness/test_remote_include.py`,
 `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,

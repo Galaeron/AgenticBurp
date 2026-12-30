@@ -54,6 +54,7 @@ class _Reader:
     def __init__(self, raw: bytes) -> None:
         self.raw, self.open, self.values, self.left = raw, [], [], set[str]()       # type: ignore[var-annotated]
         self.soap = ""
+        self.first: tuple[str, str, int, int] | None = None      # the element of the operation: namespace, name, its start, its end tag
         self.parser = parser = expat.ParserCreate("utf-8", " ")
         parser.StartElementHandler, parser.EndElementHandler = self._start, self._end
         parser.CharacterDataHandler = self._text
@@ -82,6 +83,8 @@ class _Reader:
             number = above.children[local]
             if self._inside():
                 path = (*above.path, local) if number == 1 else (*above.path, local, str(number))
+        if len(self.open) == 2 and self._inside() and self.first is None:
+            self.first = space, local, self.parser.CurrentByteIndex, -1
         self.open.append(_Element(local, self.parser.CurrentByteIndex, path=path))
         if path and any(" " not in key for key in attributes):
             self.left.add("attributes of the SOAP body")
@@ -95,6 +98,8 @@ class _Reader:
 
     def _end(self, _name: str) -> None:
         element = self.open.pop()
+        if self.first is not None and self.first[3] < 0 and element.start == self.first[2]:
+            self.first = *self.first[:3], self.parser.CurrentByteIndex
         if element.children or not self.open:
             return
         text = "".join(element.text)
@@ -140,6 +145,49 @@ def value(body: str, name: str) -> str | None:
     return found.text if found else None
 
 
+@dataclass(frozen=True)
+class Operation:
+    """The first element of the soap:Body: what a request asks for, or what an answer is."""
+    space: str
+    name: str
+    values: tuple[tuple[tuple[str, ...], str], ...]     # (names below the operation, text) of each field that has a text
+
+    @property
+    def is_fault(self) -> bool:
+        return self.name == "Fault" and self.space in _ENVELOPES
+
+
+def operation(body: str) -> Operation | None:
+    if len(body) > _MAX_CHARS or not is_soap(body):
+        return None
+    try:
+        reader = _Reader(body.encode("utf-8", "replace"))
+    except _Unreadable:
+        return None
+    if reader.first is None:
+        return None
+    return Operation(*reader.first[:2], tuple((tuple(s for s in v.path[1:] if not s.isdigit()), v.text) for v in reader.values if v.text.strip()))
+
+
+def renamed(body: str, name: str) -> str | None:
+    """`body` with its operation called `name`, in the same namespace and with the same fields."""
+    raw = body.encode("utf-8", "replace")
+    try:
+        first = _Reader(raw).first
+    except _Unreadable:
+        return None
+    if first is None:
+        return None
+    _, old, start, end = first
+    tag = re.compile(rb"(</?(?:[^\s:/>]+:)?)" + re.escape(old.encode()) + rb"(?=[\s/>])")
+    opening = tag.match(raw, start)
+    if opening is None:
+        return None
+    closing = tag.match(raw, end)       # none for <operation/>
+    tail = raw[opening.end():] if closing is None else raw[opening.end():end] + closing[1] + name.encode() + raw[closing.end():]
+    return (raw[:start] + opening[1] + name.encode() + tail).decode("utf-8", "replace")
+
+
 def mutate(body: str, name: str, new: Any) -> str | None:
     """`body` with the input `name` set to the text of `new`; None when there is no such input or XML cannot carry the text."""
     if isinstance(new, (dict, list)) or new is None or _NOT_XML.search(text := str(new)):
@@ -155,4 +203,4 @@ def mutate(body: str, name: str, new: Any) -> str | None:
     return changed.decode("utf-8", "replace")
 
 
-__all__ = ["inputs", "is_soap", "mutate", "value"]
+__all__ = ["Operation", "inputs", "is_soap", "mutate", "operation", "renamed", "value"]

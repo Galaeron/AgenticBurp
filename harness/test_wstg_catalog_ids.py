@@ -204,6 +204,9 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-SSRF-SERVICES-01": ("internal_service_reach", "reach_services"),
     "AV-SSRF-PROTOCOLS-01": ("fetch_protocol_reach", "reach_protocols"),
     "AV-SSRF-FILTER-01": ("fetch_filter_bypass", "reach_filter"),
+    "AV-SOAP-ACTION-01": ("soap_action_mismatch", "soap_action"),
+    "AV-XML-VALUE-01": ("xml_value_injection", "xml_value"),
+    "AV-STREAM-EVENT-01": ("stream_event_injection", "stream_event"),
     "AV-REMOTE-INCLUDE-01": ("remote_file_inclusion", "remote_include"),
     "AV-UPLOAD-SETTINGS-01": ("upload_server_settings", "upload_settings"),
     "AV-UPLOAD-ARCHIVE-01": ("archive_path_traversal", "upload_archive"),
@@ -485,7 +488,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 144)
+        self.assertEqual(rep["totals"]["requirements"], 147)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

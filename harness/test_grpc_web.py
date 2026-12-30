@@ -17,7 +17,8 @@ from harness.run_context_requests import bind_case
 from harness.test_default_history_caller import _config
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.loopback_app import LoopbackApp
-from harness.validators import grpc_web_body, request_inputs
+from harness import grpc_web_body
+from harness.validators import request_inputs
 from harness.validators.inband_injection_validator import InbandInjectionValidator
 
 setUpModule, tearDownModule = module_temp_store()

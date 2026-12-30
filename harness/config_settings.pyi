@@ -773,6 +773,16 @@ class ValidatorsMailHeaderSettings(BaseModel):
     own_forms: list[Any]
 
 
+class ValidatorsMessageChecksSettings(BaseModel):
+    soap_action: bool
+    xml_value: bool
+    stream_event: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    enabled: bool | None
+
+
 class ValidatorsMessagesSettings(BaseModel):
     soap: bool
     event_streams: bool
@@ -957,6 +967,7 @@ class ValidatorsSettings(BaseModel):
     mail_command: ValidatorsMailCommandSettings
     export_formula: ValidatorsExportFormulaSettings
     messages: ValidatorsMessagesSettings
+    message_checks: ValidatorsMessageChecksSettings
     ssrf: ValidatorsSsrfSettings
     upload_depth: ValidatorsUploadDepthSettings
     format_string: ValidatorsFormatStringSettings
@@ -1540,6 +1551,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['mail_comman
 def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['messages']) -> ValidatorsMessagesSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['message_checks']) -> ValidatorsMessageChecksSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['ssrf']) -> ValidatorsSsrfSettings: ...
 @overload

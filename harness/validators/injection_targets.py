@@ -198,6 +198,8 @@ PER_PARAMETER_LOCATIONS = {
     "reach_services": frozenset({"query", "body_form", "body_json"}),
     "reach_protocols": frozenset({"query", "body_form", "body_json"}),
     "reach_filter": frozenset({"query", "body_form", "body_json"}),
+    "xml_value": frozenset({"body_form", "body_json"}),
+    "stream_event": frozenset({"query", "body_form", "body_json"}),
 }
 # Legs whose request-level attempt also tests an input that no parameter case
 # names, by the case location that input has: path traversal injects into the

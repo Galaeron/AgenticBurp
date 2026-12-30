@@ -95,6 +95,8 @@ The validators are registered in `ValidatorRegistry.__init__()`, each togglable.
 - **What a server-side fetch reaches** (all default OFF, `validators.ssrf`), on an input for which ssrf saw a call: reach_metadata (one
   harmless field of a cloud's metadata service), reach_services (internal services), reach_protocols (file:, gopher:, dict:, ftp:),
   reach_filter (a way round the filter)
+- **Messages** (all default OFF, `validators.message_checks`): soap_action (the SOAPAction names one operation and the body another), xml_value (a
+  value that ends its XML element and adds one), stream_event (a line break that makes an event of its own in a stream)
 - **Finished flows:** oauth_flow (OAuth codes redeemed the wrong way, with accounts the run owns; switched on by `validators.oauth.complete_flows`, default OFF)
 - **One input read two ways:** type_confusion (a JSON value of another type), repeated_parameters (one name sent twice); both default OFF
 - **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint), browser_messages (messages from other windows, moved requests, redirects by script; default OFF), client_injection (templates, prototypes, clobbered names, markup without script; default OFF), browser_isolation (what another website can click, read or tell; default OFF), browser_storage (credentials and account pages the browser keeps, script policy, service worker; default OFF)

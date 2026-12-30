@@ -194,10 +194,12 @@ The profile defaults, and the score of the "if confirmed" vector:
 | session_expiry | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | session_fixation | L | N | R | U | H/H/N | L/L/N | 8.1 high |
 | session_timeout | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| soap_action_mismatch | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
 | sqli | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | ssrf | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | ssti | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | stored_credential | H | N | R | U | L/L/N | L/L/N | 4.2 medium |
+| stream_event_injection | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
 | two_kind_upload | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
@@ -208,6 +210,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | web_messaging | L | N | R | U | L/L/N | L/N/N | 5.4 medium |
 | websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |
 | workflow_circumvention | L | L | N | U | L/H/N | N/L/N | 7.1 high |
+| xml_value_injection | L | L | N | U | N/L/N | N/L/N | 4.3 medium |
 | xpath_injection | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | xxe | L | N | N | U | H/N/L | L/N/N | 8.2 high |

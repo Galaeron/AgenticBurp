@@ -40,6 +40,9 @@ harness.evidence
 harness.evidence_audit
 harness.event_streams
 harness.grpc_web
+harness.grpc_web_body
+harness.message_inputs
+harness.soap_body
 harness.socket_messages
 harness.evidence_redaction
 harness.masked_values

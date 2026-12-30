@@ -99,6 +99,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "active_upload", "file_tool_fetch", "remote_file_inclusion",
     # P24, what an SSRF reaches (validators.ssrf):
     "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
+    # P25, checks of messages (validators.message_checks):
+    "soap_action_mismatch", "xml_value_injection", "stream_event_injection",
     "upload_server_settings", "archive_path_traversal", "upload_race",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
@@ -418,6 +420,10 @@ _SYNONYMS: dict[str, str] = {
     "fetch protocol reach": "fetch_protocol_reach",
     "fetch_filter_bypass": "fetch_filter_bypass",
     "fetch filter bypass": "fetch_filter_bypass",
+    # validators.message_checks (P25)
+    "soap_action_mismatch": "soap_action_mismatch", "soap action mismatch": "soap_action_mismatch",
+    "xml_value_injection": "xml_value_injection", "xml value injection": "xml_value_injection",
+    "stream_event_injection": "stream_event_injection", "stream event injection": "stream_event_injection",
     "active_upload": "active_upload",
     "active upload": "active_upload",
     "executable_upload": "active_upload",

@@ -127,6 +127,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "password_checks",
     # mails are matched to the request they follow; an export is read back after each object of the run
     "mail_header", "export_formula",
+    # a value is read back after it was written, or heard in a stream that others write to as well
+    "xml_value", "stream_event",
     # files of the run in one collection: one check at a time
     "upload_two_kinds",
     "upload_photo",
@@ -140,7 +142,7 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
 _SHARED_LEG_CONFIRMATIONS = frozenset({
     "cross_identity", "jwt_forge", "ssrf", "ssti", "command_injection", "path_traversal",
     "jndi_injection", "query_injection", "code_eval", "format_string", "argument_option", "page_directives", "remote_include",
-    "reach_metadata", "reach_services", "reach_protocols", "reach_filter", "authz_reads", "graphql_authz",
+    "reach_metadata", "reach_services", "reach_protocols", "reach_filter", "soap_action", "authz_reads", "graphql_authz",
     "inband_injection", "access_bypass", "graphql", "type_confusion", "repeated_parameters",
     "open_redirect", "csp", "cors", "nosql", "header_injection", "listing_exposure",
     "filter_bypass", "metrics_exposure", "sensitive_file", "well_known",

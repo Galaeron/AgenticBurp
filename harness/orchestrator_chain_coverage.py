@@ -47,6 +47,7 @@ _REGISTRY_LEGS = ("sqlmap", "csp", "cors", "header_injection", "http_request_smu
                   "mail_header", "mail_command", "export_formula", "format_string",
                   "upload_photo", "upload_two_kinds", "upload_active", "upload_tools", "remote_include",
                   "reach_metadata", "reach_services", "reach_protocols", "reach_filter",
+                  "soap_action", "xml_value", "stream_event",
                   "browser_storage",
                   "upload_settings", "upload_archive", "upload_race")
 

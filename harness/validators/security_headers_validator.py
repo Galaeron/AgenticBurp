@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from harness import socket_messages
 from .base import Validator, ValidationResult, header_fingerprint
 from . import effects as fx
 
@@ -74,6 +75,8 @@ def audit_security_headers(exchange: "HttpExchange") -> dict:
     fingerprint = header_fingerprint(nosniff, referrer)
     def skip(reason):
         return {"verdict": "skip", "reason": reason, "failures": [], "fingerprint": ""}
+    if socket_messages.is_message(getattr(exchange, "url", "") or ""):
+        return skip("a WebSocket message has no headers of its own")
     if not isinstance(status, int):
         return skip("no captured response for this request")
     if not 200 <= status < 300:

@@ -361,6 +361,9 @@ def _seed_exchange(base_url: str, node: dict, headers: dict, id_fill: str,
     merged = dict(headers or {})
     if ctype and not any((k or "").lower() == "content-type" for k in merged):
         merged["Content-Type"] = ctype
+    for name, value in ((template or {}).get("protocol_headers") or {}).items():       # of a SOAP or gRPC-web message (message_inputs)
+        if not any((k or "").lower() == name.lower() for k in merged):
+            merged[name] = value
 
     return HttpExchange(
         url=url, method=node.get("method", "GET"),

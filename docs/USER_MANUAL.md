@@ -688,6 +688,28 @@ These switches are no checks. They let the existing checks read and change more 
   answer as text, a line for each field.
 - Proofs by delay and synchronised bursts read a gRPC-web answer as it came.
 
+Three checks look for flaws of these messages alone:
+
+```yaml
+validators:
+  message_checks: {soap_action: true, xml_value: true, stream_event: true}
+  mutating_ceiling_by_check: {soap_action: 20, xml_value: 16, stream_event: 16}
+```
+
+| Switch | What it asks | What proves it |
+|---|---|---|
+| `soap_action` | Does an account get a SOAP operation it is refused by sending the action of one it may use, or the reverse (CWE-436)? | the refused operation's own answer, known by its fields, every time with action and body crossed and never with both agreed |
+| `xml_value` | Is a value written into an XML document without escaping (CWE-91)? | a random word of ours comes back as the whole value of another field, and the same text escaped stays within its own |
+| `stream_event` | Does a line break in a value end an event and begin another (CWE-93)? | an event with a random type and a random word arrives, and the same text with spaces arrives inside an event of the application |
+
+- `soap_action` needs `messages.soap` and two captured operations of one address whose names say that they only read (`get...`, `list...`, or
+  a name in `messages.read_messages`), one of them refused to an account of the run. Capture the refused one too, best as the
+  account that may use it: then its answer is known. It never sends an operation that writes.
+- `xml_value` changes free text fields of a captured write, never credentials, names of persons or contact data. It reads the value in
+  the answer, or with a GET of the same address.
+- `stream_event` needs `messages.event_streams`. For a write it also needs a captured stream of the same origin. Everybody who listens to
+  that stream gets the test events.
+
 ### The password-reset flow, with a mailbox of the run (off by default)
 
 ```yaml

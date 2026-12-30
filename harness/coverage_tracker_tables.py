@@ -350,6 +350,8 @@ _LEG_CONFIRMATIONS = {
     "remote_include",
     # validators.ssrf (P24): only where ssrf saw a call in the same run.
     "reach_metadata", "reach_services", "reach_protocols", "reach_filter",
+    # validators.message_checks (P25). A write needs the write gate and a ceiling entry of the check's own.
+    "soap_action", "xml_value", "stream_event",
     "upload_settings", "upload_archive", "upload_race",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
