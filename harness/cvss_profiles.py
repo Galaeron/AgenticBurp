@@ -243,6 +243,11 @@ PROFILES: dict[str, Profile] = {
     "two_kind_upload": _p("L", "L", "N", _LLN, ui="R", s="C"),
     "active_upload": _p("H", "H", "H", _LLN, pr="L", note="a harmless sum proved it; the same way runs any program"),
     "file_tool_fetch": _p("L", "N", "N", _LNN, pr="L", note="a call to our own listener proved it, not what else can be reached"),
+    # P24, validators.ssrf.
+    "cloud_metadata_read": _p("H", "N", "N", ("H", "N", "N"), note="a harmless field proved it; the same service hands out the machine's credentials"),
+    "internal_service_reach": _p("L", "L", "N", _LNN, note="a page or greeting proved it, not what the service lets do"),
+    "fetch_protocol_reach": _p("H", "N", "N", _LNN, note="one harmless file or our own port proved it"),
+    "fetch_filter_bypass": _p("L", "N", "N", _LNN, note="the target's own front page proved it"),
     "remote_file_inclusion": _p("H", "H", "H", _LLN, note="a harmless sum proved it; the same way runs any program"),
     "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
     "upload_server_settings": _p("H", "H", "N", _NLN,

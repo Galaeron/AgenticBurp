@@ -252,6 +252,7 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "two_kind_upload",
         "photo_location",
         "active_upload", "file_tool_fetch", "remote_file_inclusion",
+        "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
         "upload_server_settings", "archive_path_traversal", "upload_race",
         # Finished OAuth flows: standalone classes, no chain rule yet.
         "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",

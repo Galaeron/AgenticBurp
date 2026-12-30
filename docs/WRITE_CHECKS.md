@@ -863,6 +863,10 @@ All are off by default, each behind its own switch, and need `active_enabled`, `
 - `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards. An entry
   that was sent and not found again is named with the words "if the application unpacked it".
 
+What an SSRF reaches (`validators.ssrf`, off): `reach_metadata`, `reach_services`, `reach_protocols` and `reach_filter` only read. A
+captured write is sent as often as the check's entry in `mutating_ceiling_by_check` leaves: 15 is the least (4, then 5 a side, and
+the captured request once), 20 the most. What a POST stored stays, and the result says so. Tests: `harness/test_ssrf_reach.py`.
+
 Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
 `harness/test_upload_depth_practice.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`, `harness/test_remote_include.py`,
 `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,

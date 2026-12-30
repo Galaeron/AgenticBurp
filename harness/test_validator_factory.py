@@ -80,6 +80,7 @@ class FactoryTest(unittest.TestCase):
                   "upload_photo",
                   "upload_two_kinds",
                   "upload_active", "upload_tools", "remote_include",
+                  "reach_metadata", "reach_services", "reach_protocols", "reach_filter",
                   "upload_settings", "upload_archive", "upload_race",
                   "browser_storage"}
         self.assertEqual(list(reg.validators), [n for n in SPECS if n not in opt_in])

@@ -22,7 +22,7 @@ from urllib.parse import urlsplit, parse_qsl, quote
 import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle, guardrails
+from harness import global_throttle, guardrails, reach_addresses
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
@@ -306,6 +306,7 @@ class SsrfValidator(Validator):
         if reply is None and run.unsent[-1][0] != "delivered":
             return None  # never reached the target: no callback to wait for
         if await run.collab.wait_for_hit(token, timeout=self.timeout):
+            reach_addresses.note_fetched(self.run_context, run.exchange, loc, param)
             return await self._oob_confirmed(run, loc, param, reply)
         if reply is None:
             kind, why = run.unsent[-1]

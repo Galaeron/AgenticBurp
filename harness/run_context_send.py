@@ -29,7 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
-                     practice_targets, private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
+                     practice_targets, private_sends, reach_addresses, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
 from harness.run_context_scope import ScopePolicy
@@ -307,6 +307,10 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
                            guardrail=_guardrails.make("policy_other", reason=masked))
     # 1a. practice targets -- a check that may run there only is asked at every send, redirects included.
     if why := practice_targets.send_refusal(ctx, capability, url):
+        return call.refuse(transport, "blocked", url, "blocked", why, guardrail=_guardrails.make("policy_other", reason=why))
+    # 1a. an address inside the request: never one of a cloud's credentials, and for the checks of what an SSRF
+    #     reaches only one of a fixed list.
+    if why := reach_addresses.refusal(ctx, capability, url, headers, body):
         return call.refuse(transport, "blocked", url, "blocked", why, guardrail=_guardrails.make("policy_other", reason=why))
     # 1b. withheld values -- a request built from a sanitised capture gets the session's
     #     live values; one whose withheld field the session has no value for is not sent.

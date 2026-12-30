@@ -378,6 +378,11 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.upload_depth.remote_include",
     "validators.upload_depth.archive_paths",
     "validators.upload_depth.upload_race",
+    # What an SSRF reaches: requests the target makes to itself, its cloud and its network.
+    "validators.ssrf.cloud_metadata",
+    "validators.ssrf.internal_services",
+    "validators.ssrf.other_protocols",
+    "validators.ssrf.filter_ways",
     # It tries passwords for the accounts the engagement terms list.
     "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.

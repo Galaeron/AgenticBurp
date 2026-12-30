@@ -239,6 +239,7 @@ class EngagementTermsSettings(BaseModel):
     max_phase: str | None
     target: str | None
     operator: str | None
+    internal_addresses: list[str]
     one_session_per_account: bool
     password_accounts: list[dict[str, str]]
 
@@ -941,6 +942,7 @@ class ValidatorsSettings(BaseModel):
     mail_header: ValidatorsMailHeaderSettings
     mail_command: ValidatorsMailCommandSettings
     export_formula: ValidatorsExportFormulaSettings
+    ssrf: ValidatorsSsrfSettings
     upload_depth: ValidatorsUploadDepthSettings
     format_string: ValidatorsFormatStringSettings
     plan_dispatch_max: int | None
@@ -958,6 +960,17 @@ class ValidatorsSqlmapSettings(BaseModel):
     create_endpoint_max_requests: int
     endpoint_family_seconds: int
     container_image: str | None
+
+
+class ValidatorsSsrfSettings(BaseModel):
+    cloud_metadata: bool
+    internal_services: bool
+    other_protocols: bool
+    filter_ways: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    enabled: bool | None
 
 
 class ValidatorsSstiSettings(BaseModel):
@@ -1510,6 +1523,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['mail_header
 def validator_section(validators: ValidatorsSettings, name: Literal['mail_command']) -> ValidatorsMailCommandSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['ssrf']) -> ValidatorsSsrfSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['upload_depth']) -> ValidatorsUploadDepthSettings: ...
 @overload

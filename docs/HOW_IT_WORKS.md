@@ -90,7 +90,8 @@ The validators are registered in `ValidatorRegistry.__init__()`, each togglable.
   export_formula (a formula in an exported table), format_string (all default OFF)
 - **What an uploaded file really does** (all default OFF, `validators.upload_depth`): upload_photo (the place in a picture), upload_two_kinds
   (a picture that is also a page, in the browser); on practice targets only: upload_active (a file the server runs), upload_tools (a
-  picture tool that fetches an address), remote_include (a page included from our listener), upload_settings (a settings file for one
+  picture tool that fetches an address), remote_include (a page included from our listener); where ssrf saw a call:
+  reach_metadata, reach_services, reach_protocols, reach_filter (what a server-side fetch reaches), upload_settings (a settings file for one
   folder), upload_archive (an archive entry that leaves its folder), upload_race (a forbidden file that is served for a moment)
 - **Finished flows:** oauth_flow (OAuth codes redeemed the wrong way, with accounts the run owns; switched on by `validators.oauth.complete_flows`, default OFF)
 - **One input read two ways:** type_confusion (a JSON value of another type), repeated_parameters (one name sent twice); both default OFF

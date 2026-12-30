@@ -126,7 +126,7 @@ class Probe:
         """The answer to the request with `value` in the input."""
         if self.sent >= self.limit:
             raise Stop(f"the limit of {self.limit} requests an input was reached")
-        return await self._send(*mutate(self.exchange, self.loc, self.param, value))
+        return await self._send(*self.leg.shaped(self, value))
 
     async def _send(self, url: str, body: str, restore_ref: str = "") -> Any:
         from harness.run_context import TypedRequest
@@ -135,7 +135,7 @@ class Probe:
         session_ref, headers = bind_session(run, replay_headers(self.exchange))
         await global_throttle.acquire(run)
         out = await run.target_transport().execute(
-            TypedRequest(self.method, url, headers=headers, body=body or None, restore_ref=restore_ref),
+            TypedRequest(self.method, url, headers=headers, body=body or None, restore_ref=restore_ref, answer_note=self.leg.answer_note),
             capability=self.leg.name, session_ref=session_ref, case_ref=self.finding.finding_id or "",
             max_redirects=0, allow_cancelled_cleanup=bool(restore_ref))
         if not out.executed:
@@ -152,7 +152,7 @@ class Probe:
 
     async def _again(self, value: str) -> Any:
         """One request of the closing repeats, outside the limit."""
-        return await self._send(*mutate(self.exchange, self.loc, self.param, value))
+        return await self._send(*self.leg.shaped(self, value))
 
     async def captured(self) -> Any:
         """The captured request; for a write, what puts its value back."""
@@ -161,10 +161,10 @@ class Probe:
 
     @property
     def repeats(self) -> int:
-        return READ_REPEATS if self.read_only else WRITE_REPEATS
+        return READ_REPEATS if self.read_only else self.leg.write_repeats
 
     async def proves(self, attack: Callable[[], tuple[str, Callable[[Any], bool]]],
-                     *controls: Callable[[], tuple[str, Callable[[Any], bool]]]) -> bool:
+                     *controls: Callable[[], tuple[str, Callable[[Any], bool]]], order: list[bool] | None = None) -> bool:
         """Whether every answer is its own side's, in a random order. Each side makes a fresh
         (value, test of its answer) for every request; several controls take turns."""
         turns = [side for _ in range(self.repeats) for side in controls][:self.repeats]
@@ -180,7 +180,7 @@ class Probe:
 
         def controlling() -> Awaitable[bool | None]:
             return one(next(left))
-        return await follows(attacking, controlling, self.repeats) is True
+        return await follows(attacking, controlling, self.repeats, order) is True
 
     # -- calls to our listener ---------------------------------------------------
     async def called(self, listener: Any, make: Callable[[str], str], *,
@@ -206,6 +206,10 @@ class ValueProbeValidator(Validator):
     TITLE = ""
     SEVERITY = "high"
     IMPACT: dict | None = None
+    writes_needed = WRITES_NEEDED       # of one input of a write
+    write_repeats = WRITE_REPEATS
+    # What evidence keeps of an answer instead of its body (TypedRequest.answer_note); None: all of it.
+    answer_note: Callable[[int, str], str] | None = None
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 5.0, run_context: Any = None,
                  collaborator: Any = None, oob_callbacks_enabled: bool = True,
@@ -229,6 +233,14 @@ class ValueProbeValidator(Validator):
     @abstractmethod
     async def examine(self, probe: Probe) -> Case:
         """What one input gives."""
+
+    def shaped(self, probe: Probe, value: str) -> tuple[str, str]:
+        """The captured request (address, body) with `value` in the probe's input."""
+        return mutate(probe.exchange, probe.loc, probe.param, value)
+
+    def write_room(self, finding: Finding) -> int:
+        """The writes one input may take, its closing repeats and the captured request included."""
+        return self.writes_needed
 
     # -- routing -----------------------------------------------------------------
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
@@ -319,16 +331,16 @@ class ValueProbeValidator(Validator):
             left, used, _ = self.run_context.gate.mutating_headroom(finding.finding_id or "", self.name)
         except Exception:  # boundary: an unreadable gate counts as no headroom, so nothing is sent
             left, used = 0, 0
-        if entry and left >= WRITES_NEEDED:
+        if entry and left >= self.writes_needed:
             return "", None
-        limit = guardrails.finding_limit(self.run_context.gate, finding.finding_id, self.name, WRITES_NEEDED)
+        limit = guardrails.finding_limit(self.run_context.gate, finding.finding_id, self.name, self.writes_needed)
         if entry and limit:
-            return f"one input of a write needs {WRITES_NEEDED} requests, and {limit.reason}", limit.to_dict()
-        why = (f"one input of a write needs {WRITES_NEEDED} requests; "
+            return f"one input of a write needs {self.writes_needed} requests, and {limit.reason}", limit.to_dict()
+        why = (f"one input of a write needs {self.writes_needed} requests; "
                + (f"the ceiling leaves {left}" if entry else "the check has no ceiling of its own")
                + f" (validators.mutating_ceiling_by_check.{self.name})")
         code = "ceiling_missing" if not entry else "ceiling_reached" if used else "ceiling_too_low"
-        return why, guardrails.make(code, check=self.name, required=WRITES_NEEDED, reason=why).to_dict()
+        return why, guardrails.make(code, check=self.name, required=self.writes_needed, reason=why).to_dict()
 
     async def _cases(self, finding: Finding, exchange: HttpExchange, targets: Sequence[tuple[str, str]],
                      read_only: bool) -> tuple[list[tuple[Probe, Case]], str, dict | None]:
@@ -339,7 +351,8 @@ class ValueProbeValidator(Validator):
         cases: list[tuple[Probe, Case]] = []
         for loc, param in targets:
             key = (self.name, (exchange.method or "GET").upper(), exchange.url.partition("?")[0], loc, param, session)
-            probe = Probe(self, finding, exchange, loc, param, read_only, self.max_requests)
+            probe = Probe(self, finding, exchange, loc, param, read_only,
+                          self.max_requests if read_only else min(self.max_requests, self.write_room(finding) - 2 * self.write_repeats - 1))
             known = done.get(key)
             if known is not None and known.kind != CONFIRMED:
                 cases.append((probe, known))        # asked before in this run: its answer stands

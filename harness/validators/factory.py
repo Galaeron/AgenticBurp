@@ -125,9 +125,13 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
 UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds", "upload_active": "active_content",
                 "upload_tools": "file_tools", "remote_include": "remote_include",
                 "upload_settings": "server_settings", "upload_archive": "archive_paths", "upload_race": "upload_race"}
+# leg -> its switch in validators.ssrf.
+SSRF_REACH = {"reach_metadata": "cloud_metadata", "reach_services": "internal_services",
+              "reach_protocols": "other_protocols", "reach_filter": "filter_ways"}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
-                    **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
+                    **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()},
+                    **{leg: ("ssrf", switch) for leg, switch in SSRF_REACH.items()}}
 
 
 def _session_identity(_section, factory) -> dict:
@@ -143,6 +147,12 @@ def _upload_depth(_section, factory) -> dict:
 def _upload_tools(section, factory) -> dict:
     oob = _oob(section, factory)
     return {**_upload_depth(section, factory), "collaborator": oob["collaborator"], "oob_callbacks_enabled": oob["oob_callbacks_enabled"]}
+
+
+def _ssrf_reach(section, factory) -> dict:
+    limits = factory.section("ssrf")
+    return {**_oob(section, factory), "timeout": _t(limits, 5.0),
+            "max_requests_per_input": int(setting(limits, "max_requests_per_input", 40)), "max_inputs": int(setting(limits, "max_inputs", 20))}
 
 
 def _password_checks(section, factory) -> dict:
@@ -230,6 +240,11 @@ SPECS: dict[str, _Spec] = {
         "execution_proof": s.execution_proof is True}),
     "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _jwt_forge),
     "ssrf": (".ssrf_validator:SsrfValidator", _oob),
+    # P24, what an SSRF reaches; each has its switch in validators.ssrf. Default off. After ssrf, whose call they need.
+    "reach_metadata": (".reach_metadata_validator:ReachMetadataValidator", _ssrf_reach),
+    "reach_services": (".reach_services_validator:ReachServicesValidator", _ssrf_reach),
+    "reach_protocols": (".reach_protocols_validator:ReachProtocolsValidator", _ssrf_reach),
+    "reach_filter": (".reach_filter_validator:ReachFilterValidator", _ssrf_reach),
     "xxe": (".xxe_validator:XxeValidator", _oob),
     "command_injection": (".command_injection_validator:CommandInjectionValidator",
                           lambda s, f: {**_oob(s, f), "timing": _timing(f)}),

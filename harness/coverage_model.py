@@ -42,6 +42,7 @@ from harness.coverage_model_catalog_identity import (  # noqa: F401
 )
 from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F401
 from harness.coverage_model_catalog_storage import STORAGE_ROWS  # noqa: F401
+from harness.coverage_model_catalog_reach import REACH_ROWS  # noqa: F401
 from harness.coverage_model_catalog_uploads import UPLOAD_ROWS  # noqa: F401
 from harness.coverage_model_catalog_oauth import (  # noqa: F401
     OAUTH_ROWS, _CLIENT, _CONTROLS, _SERVER, _row,

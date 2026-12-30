@@ -25,6 +25,7 @@ operating_profile: "none"
 #   daily_hours: "08:00-18:00"
 #   timezone: "+01:00"              # "UTC" (default) or a fixed offset
 #   excluded_hosts: ["pay.example.com"]
+#   internal_addresses: ["10.0.0.5"]   # validators.ssrf.internal_services may ask these through the target
 #   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
 #   max_phase: "scanning"           # "recon", "scanning" or "exploitation"
 # transport:
@@ -1826,6 +1827,18 @@ validators:
   # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
   export_formula:
     enabled: false
+  # What a confirmed SSRF reaches (CWE-918). Each check has its switch; all are off. They run only on an input for which the ssrf
+  # check saw a call to our listener in the same run. The addresses are a fixed list in the code (harness/reach_addresses.py),
+  # and the sender refuses any other: no credentials, tokens, user data or keys, no command, no login. On a write each needs
+  # allow_mutating_replay and 15 (20 asks for more addresses) in mutating_ceiling_by_check (reach_metadata, reach_services, reach_protocols, reach_filter).
+  ssrf:
+    cloud_metadata: false          # one harmless field of a cloud's metadata service (reach_metadata)
+    internal_services: false       # known pages on the target's loopback and engagement_terms.internal_addresses (reach_services)
+    other_protocols: false         # file: (two harmless files), gopher:, dict:, ftp: to a port of ours (reach_protocols)
+    filter_ways: false             # other spellings of 127.0.0.1, a redirect, a name (reach_filter)
+    timeout: 5.0
+    max_requests_per_input: 40     # before the closing repeats; 40 is also the most
+    max_inputs: 20
   # What an uploaded file really does. Each check has its switch; all are off. Every file is small and harmless: a random word,
   # or the product of two random numbers. Each is removed again; one that stays is named first in the result. They need a
   # captured upload, a captured DELETE of an uploaded object (or a practice target marked resettable), active_enabled,

@@ -348,6 +348,8 @@ _LEG_CONFIRMATIONS = {
     "upload_active", "upload_tools",
     # Practice targets only, a captured GET of a PHP application.
     "remote_include",
+    # validators.ssrf (P24): only where ssrf saw a call in the same run.
+    "reach_metadata", "reach_services", "reach_protocols", "reach_filter",
     "upload_settings", "upload_archive", "upload_race",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,

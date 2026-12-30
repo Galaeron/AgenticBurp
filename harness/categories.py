@@ -97,6 +97,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "two_kind_upload",
     "photo_location",
     "active_upload", "file_tool_fetch", "remote_file_inclusion",
+    # P24, what an SSRF reaches (validators.ssrf):
+    "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
     "upload_server_settings", "archive_path_traversal", "upload_race",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
@@ -407,6 +409,15 @@ _SYNONYMS: dict[str, str] = {
     "photo location": "photo_location",
     "picture_metadata": "photo_location",
     "picture metadata": "photo_location",
+    # validators.ssrf (P24)
+    "cloud_metadata_read": "cloud_metadata_read",
+    "cloud metadata read": "cloud_metadata_read",
+    "internal_service_reach": "internal_service_reach",
+    "internal service reach": "internal_service_reach",
+    "fetch_protocol_reach": "fetch_protocol_reach",
+    "fetch protocol reach": "fetch_protocol_reach",
+    "fetch_filter_bypass": "fetch_filter_bypass",
+    "fetch filter bypass": "fetch_filter_bypass",
     "active_upload": "active_upload",
     "active upload": "active_upload",
     "executable_upload": "active_upload",
