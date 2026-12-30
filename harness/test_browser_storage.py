@@ -118,10 +118,10 @@ class PartCases:
         with Target(sp.Shop(flawed)) as target:
             return run_check(target, part, kind, more=self.MORE if kind == "jsonp" else (), **kw), target
 
-    def flaws(self, part: str) -> None:
+    def flaws(self, part: str, **kw) -> None:
         for kind in sp.FLAWS[part]:
             with self.subTest(part=part, kind=kind):
-                result, target = self.judge(part, kind, True)
+                result, target = self.judge(part, kind, True, **kw)
                 self.assertEqual(result.status, "confirmed", (result.summary, result.evidence))
                 self.assertEqual(result.finding_class, CLASSES[part])
                 own = {("POST", "/login"), ("POST", "/logout")} if part in ("logout", "cached") else set()
@@ -141,7 +141,7 @@ class PartCases:
 @unittest.skipUnless(_CHROMIUM, NOT_INSTALLED)
 class PageTests(PartCases, unittest.TestCase):
     def test_a_working_credential_that_stays(self):
-        self.flaws("stored")
+        self.flaws("stored", wait_ms=1500)      # a database is written after the page has loaded
 
     def test_stored_texts_that_are_no_credential(self):
         self.look_alikes("stored")

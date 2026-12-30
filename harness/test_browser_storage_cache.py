@@ -17,6 +17,17 @@ class PageTests(PartCases, unittest.TestCase):
     def test_nothing_of_the_account_in_the_cache(self):
         self.look_alikes("cached")
 
+    def test_a_logout_that_answers_with_a_page_itself(self):
+        """Nothing leads on to another address, so the first step back is the logout's own answer, which is not kept."""
+        class Direct(sp.Shop):
+            def _logout(self, token, came_from):
+                super()._logout(token, came_from)
+                return sp.Answer("<!doctype html><title>Bye</title><p>You are signed out.", headers=(("Cache-Control", "no-store"),))
+        for flawed, kind, status in ((True, "plain", "confirmed"), (False, "no_store", "not_confirmed")):
+            with self.subTest(kind=kind), Target(Direct(flawed)) as target:
+                result = run_check(target, "cached", kind)
+                self.assertEqual(result.status, status, result.summary)
+
     def test_each_proof_ends_what_it_signed_in(self):
         with Target(sp.Shop()) as target:
             result = run_check(target, "cached", "max_age")
