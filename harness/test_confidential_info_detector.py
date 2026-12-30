@@ -77,6 +77,45 @@ class RedactionTests(unittest.TestCase):
         for value, shown in (("a", "(1 chars)"), ("abcdefghi", "(9 chars)"), ("a" * 19, "(19 chars)"), ("wxyzabcdefghijklmnop", "wxyz… (20 chars)"), ("", "")):
             self.assertEqual(masked(value), shown)
 
+    def shown(self, body, category):
+        return [m.redacted for m in cid.scan_response(_ex(body)) if m.category == category]
+
+    def test_an_address_a_host_and_a_path_are_shown(self):
+        self.assertEqual(self.shown("see 10.0.3.7 and db1.corp now", "internal_host"), ["10.0.3.7", "db1.corp"])
+        self.assertEqual(self.shown("in /var/www/shop/config.php line 3; s3://shop-backups/2026/a.zip", "internal_path"),
+                         ["s3://shop-backups/2026/a.zip", "/var/www/shop/config.php"])
+        finding = next(f for f in cid.findings_from_exchange(_ex("see 10.0.3.7")) if "internal_host" in f.summary)
+        self.assertIn("10.0.3.7", finding.evidence)
+
+    def test_a_secret_piece_of_a_path_is_masked(self):
+        key, sign = "AKIA" + "Q3RTYUIOP7LKJHG2", "sig9secretsig9secretsig9"
+        for body, want in ((f"/var/keys/{key}/x", "/var/keys/AKIA… (20 chars)/x"), ("s3://bob:hunter2x@store/a", "s3://(12 chars)@store/a"),
+                           ("s3://bob:hun?ter2x@store/a", "s3://(13 chars)@store/a"), ("s3://bob:hun/ter2x@store/a", "s3://(13 chars)@store/a"),
+                           (f"https://shop.blob.core.windows.net/a?sig={sign}", "https://shop.blob.core.windows.net/a?sig=… (28 chars)"),
+                           (f"s3://shop/a#{sign}", "s3://shop/a#sig9… (24 chars)")):
+            with self.subTest(body):
+                self.assertEqual(self.shown(body, "internal_path"), [want])
+
+    def test_a_long_path_and_control_characters(self):
+        self.assertEqual(self.shown("/var/" + "abcdefghi/" * 30, "internal_path"), ["/var/" + "abcdefghi/" * 11 + "…"])
+        self.assertEqual(self.shown("/var/" + "a" * 300, "internal_path"), ["/var/…"])
+        self.assertEqual(self.shown("/var/" + "a/" * 1500, "internal_path"), ["/var… (3005 chars)"])
+        self.assertEqual(self.shown("s3://shop/a\x1b[2J\x00b", "internal_path"), ["s3://shop/a?[2J?b"])
+        self.assertEqual(self.shown("a" * 200 + ".corp", "internal_host"), ["aaaa… (205 chars)"])
+
+    def test_a_model_outside_gets_the_same_as_from_the_answer(self):
+        """The mask on the send path treats these texts alike, whether a finding or the captured answer holds them."""
+        from harness.cloud_redaction import redact_pair
+        token = "qX7vR2mK9pLw4TzB8nHc3YdF6sGj1AeU"
+        for value in ("10.0.3.7", "db1.corp", "/var/www/shop/config.php", f"/var/sessions/{token}/data", "/home/" + "folder/" * 15 + token):
+            with self.subTest(value):
+                body = f"at {value} now"
+                evidence = "\n".join(f.evidence for f in cid.findings_from_exchange(_ex(body)))
+                for text in (body, evidence):
+                    self.assertNotIn(token[:8], redact_pair("", text, known=[])[1])
+                if token not in value:
+                    self.assertTrue(all(value in redact_pair("", text, known=[])[1] for text in (body, evidence)))
+
     def test_two_values_of_one_length_stay_two(self):
         body = 'password: "hunter2x1", password: "hunter3x2", password: "hunter2x1"'
         ms = [m for m in cid.scan_response(_ex(body)) if m.pattern == "Password field in body"]

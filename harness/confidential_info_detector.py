@@ -219,6 +219,32 @@ def _inside_a_number(text: str, start: int, end: int) -> bool:
     return sum(c.isdigit() for c in text[start:end]) > 19
 
 
+# An address, a host name or a path is the finding itself: it is shown, but for a piece that is a secret.
+_SHOWN_AS_IS = frozenset({"internal_host", "internal_path"})
+_SHOWN_CHARS = 120
+_READ_CHARS = 2000      # of a longer one only the length is told: a secret cut in two would not be seen
+_USER_PASSWORD = re.compile(r"[^\s/:@]+:(?!//)[^\s@]+@")
+_QUERY = re.compile(r"[?#].+", re.DOTALL)
+
+
+def _shown(category: str, value: str) -> str:
+    """The value as a finding, a report and the scan route show it."""
+    value = value.strip()
+    if category not in _SHOWN_AS_IS or len(value) > _READ_CHARS:
+        return masked(value)
+    value = _USER_PASSWORD.sub(lambda m: masked(m[0][:-1]) + "@", value)
+    value = _QUERY.sub(lambda m: m[0][0] + masked(m[0][1:]), value)
+    for pattern in _PATTERNS:
+        if pattern.category in ("secret", "private_key"):
+            value = pattern.rx.sub(lambda m: masked(m[0]), value)
+    value = "".join(c if c.isprintable() else "?" for c in value)
+    if len(value) <= _SHOWN_CHARS:
+        return value
+    # At a slash, so that no piece is cut in two: half a random value is not known as one any more.
+    whole = value[:_SHOWN_CHARS - 1].rfind("/") + 1
+    return value[:whole] + "…" if whole else masked(value)
+
+
 @dataclass
 class ConfidentialMatch:
     pattern: str
@@ -260,7 +286,7 @@ def _scan_text(text: str, location: str, categories: tuple[str, ...] = ()) -> li
                 severity = "info" if bundle else "low"
                 confidence = _CONF_LABEL_BUNDLE if bundle else _CONF_NAME_ONLY
             matches.append(ConfidentialMatch(pat.name, pat.category, severity,
-                                             location, masked(raw.strip()), confidence, value_mark(raw.strip())))
+                                             location, _shown(pat.category, raw), confidence, value_mark(raw.strip())))
             found += 1
             if found >= _MAX_MATCHES_PER_PATTERN:
                 break
@@ -319,7 +345,7 @@ def findings_from_exchange(exchange: HttpExchange) -> list[Finding]:
             vulnerability_class="info_disclosure",
             confidence=confidence,
             summary=f"Confidential information in response ({category}): {', '.join(patterns)}",
-            evidence=f"Deterministic response scan matched {len(ms)} item(s) (values redacted): {samples}",
+            evidence=f"Deterministic response scan matched {len(ms)} item(s) (secret values redacted): {samples}",
             suggested_test="Confirm the value is real (not example/placeholder data) and remove it from "
                            "the response; rotate any exposed credential.",
             basis="derived",
