@@ -7,14 +7,18 @@ fetched by a plain GET. Only the check can confirm. A lead no check decides stay
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from harness.admitted_socket import connect_address
 from harness.models import HttpExchange
 from harness.outside_tools import contract, launch
 from harness.outside_tools.contract import Lead, ToolReport
 from harness.outside_tools.entries import ENTRIES
+from harness.outside_tools.operator_reports import REPORTS, read_file
+from harness.run_context_destination import DestinationBlocked
 
 BASIS = "tool_report"
 LEAD_CAPABILITY = "outside_tool_lead"
@@ -82,10 +86,12 @@ async def run_enabled(args, captured, section) -> list[ToolReport] | None:
     if run is None or not section.enabled:
         return None
     chosen = [entry for name, entry in ENTRIES.items() if getattr(section, name).enabled]
-    if not chosen:
+    written = [name for name in REPORTS if getattr(section, name).enabled]
+    if not chosen and not written:
         return [ToolReport("", reason="no tool is switched on (outside_tools.<name>.enabled)")]
     if not run.gate.config.active_enabled:
-        return [ToolReport(e.name, reason="validators.active_enabled is off; nothing was sent") for e in chosen]
+        return [ToolReport(name, reason="validators.active_enabled is off; nothing was sent")
+                for name in (*(e.name for e in chosen), *written)]
     parts = urlsplit(args.base_url)
     addresses = input_addresses(as_exchanges(captured), f"{parts.scheme}://{parts.netloc}".lower())
     reports = []
@@ -94,7 +100,31 @@ async def run_enabled(args, captured, section) -> list[ToolReport] | None:
         reports.append(await launch.run_tool(
             entry, run, args.base_url, image=own.image, max_requests=own.max_requests,
             max_seconds=own.max_seconds, max_leads=section.max_leads, addresses=addresses))
+    for name in written:
+        reports.append(await operator_report(name, run, args.base_url, getattr(section, name).report_file,
+                                             max_leads=section.max_leads))
     return reports
+
+
+async def operator_report(name: str, run, base_url: str, path: str, *, max_leads: int) -> ToolReport:
+    """The leads of a report the operator's own installation wrote. It names hosts as that
+    program saw them, so the target counts under its name and the address this run pins."""
+    report = ToolReport(name)
+    parts = urlsplit(base_url)
+    origin = f"{parts.scheme}://{parts.netloc}".lower()
+    if not run.scope.in_scope(origin + "/"):
+        report.reason = "the target is out of scope"
+        return report
+    try:
+        text = await asyncio.to_thread(read_file, path)
+        host, address, port = await connect_address(run, origin + "/")
+        shown = [f"[{h}]" if ":" in h else h for h in dict.fromkeys((host, address))]
+        contract.take_leads(name, REPORTS[name](text), seen_origins=tuple(f"{parts.scheme}://{h}:{port}" for h in shown),
+                            target_origin=origin, limit=max_leads, report=report)
+        report.status = "read"
+    except (contract.ReportUnreadable, DestinationBlocked) as exc:
+        report.status, report.reason, report.leads = "unreadable", str(exc), []
+    return report
 
 
 def merge(reports: list[ToolReport]) -> list[tuple[ToolReport, Lead]]:

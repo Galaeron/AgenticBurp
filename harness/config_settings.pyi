@@ -384,6 +384,25 @@ class OracleSettings(BaseModel):
     read_only_default: bool
 
 
+class OutsideToolsCommixSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsDalfoxSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsMetasploitSettings(BaseModel):
+    enabled: bool
+    report_file: str
+
+
 class OutsideToolsNiktoSettings(BaseModel):
     enabled: bool
     image: str
@@ -398,6 +417,11 @@ class OutsideToolsNucleiSettings(BaseModel):
     max_seconds: int
 
 
+class OutsideToolsOpenvasSettings(BaseModel):
+    enabled: bool
+    report_file: str
+
+
 class OutsideToolsSettings(BaseModel):
     enabled: bool
     max_leads: int
@@ -405,6 +429,10 @@ class OutsideToolsSettings(BaseModel):
     nikto: OutsideToolsNiktoSettings
     wapiti: OutsideToolsWapitiSettings
     testssl: OutsideToolsTestsslSettings
+    dalfox: OutsideToolsDalfoxSettings
+    commix: OutsideToolsCommixSettings
+    openvas: OutsideToolsOpenvasSettings
+    metasploit: OutsideToolsMetasploitSettings
 
 
 class OutsideToolsTestsslSettings(BaseModel):

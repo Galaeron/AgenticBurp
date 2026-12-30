@@ -256,7 +256,7 @@ transport:
 |---|---|---|
 | `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool; a tool that still runs is stopped when the time is up | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
-| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan` and `tls_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
+| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
 | `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
 | `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
@@ -366,13 +366,20 @@ run other people's scanners in containers and give what they report to the harne
 | `nikto` | Known files, default files, software | Write, try passwords, ask for remote files |
 | `wapiti` | Its modules that read, with GET only | Submit forms, upload, wait, call its own service |
 | `testssl` | The TLS settings of an https target | Contact anybody but the target |
+| `dalfox` | Reflected XSS, on up to 10 captured GET addresses with a parameter | Its own blind callback, a browser |
+| `commix` | Command injection, on the same addresses | Run anything but `echo` of a random marker: each request is read, and its attempts to read a file or ask the system are not sent |
+| `openvas` | Reads the XML report of a scan by your own installation (`report_file`) | The harness does not start it |
+| `metasploit` | Reads the output of `check` by your own installation (`report_file`), for the six modules in `harness/outside_tools/operator_reports.py`, whose `check` compares a version | The harness does not start it; a line about another module is not read |
 
 - A report is a lead. It is a finding of severity `info` with the tool's name (`tool`, `tool_severity`), and only the
   harness's check of that class can confirm it. A claim about another host is dropped and counted.
 - Each request passes the run: scope, terms, listed logins, marker, budget and pace. `max_requests` and `max_seconds`
   bound a tool; for `testssl` a request is a connection. A tool that asks for another address is stopped and the address named.
+- For Metasploit, write the commands with `python -m harness.outside_tools.operator_reports https://app.example.com/ > checks.rc`
+  and run `msfconsole -q -r checks.rc -o checks.txt` where it is installed. What OpenVAS and Metasploit send is your own
+  traffic: the harness's scope, budget and pace do not hold there.
 - The tools always run behind the egress proxy, whatever `security.tool_egress_proxy` says.
-- `forbidden_tool_categories` knows them as `vulnerability_scan` and `tls_scan`. The report is under `crawl_loop.outside_tools`.
+- `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`. The report is under `crawl_loop.outside_tools`.
 
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and

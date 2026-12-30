@@ -2,6 +2,7 @@
 were read off real reports of the pinned versions."""
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 from harness.outside_tools.contract import (MAX_REPORT_ROWS, Reported, ReportUnreadable, json_lines,
@@ -58,6 +59,22 @@ def wapiti(text: str) -> Iterator[Reported]:
                            method=text_of(row, "method") or "GET", parameter=text_of(row, "parameter"),
                            severity={1: "low", 2: "medium", 3: "high", 4: "critical"}.get(level, "low")
                            if isinstance(level, int) else "low")
+
+
+def dalfox(text: str) -> Iterator[Reported]:
+    for row in json_lines(text):
+        if text_of(row, "type") in ("V", "R"):      # verified in its parser, reflected; "G" is a word it saw
+            yield Reported(text_of(row, "inject_type"), "xss", text_of(row, "data"), parameter=text_of(row, "param"),
+                           method=text_of(row, "method") or "GET", severity=text_of(row, "severity"))
+
+
+_COMMIX_POINT = re.compile(r"^Parameter: (\S+) \(GET\)\s*$", re.M)
+
+
+def commix(text: str) -> Iterator[Reported]:
+    """Commix writes no report; its summary names each injectable parameter of the address."""
+    for parameter in dict.fromkeys(_COMMIX_POINT.findall(text)):
+        yield Reported("results-based", "command_injection", "", parameter=parameter, severity="high")
 
 
 def testssl(text: str) -> Iterator[Reported]:

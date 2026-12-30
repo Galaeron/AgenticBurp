@@ -38,6 +38,8 @@ _ADDRESS = re.compile(r"(?:[A-Za-z0-9._~%!$&'()*+,;=-]*@)?(?:[A-Za-z0-9._-]+|\[[
 _OFF_ORIGIN_PATH = "/__harness_off_origin__"
 _CLIENT_TIMEOUT_SECONDS = 30.0   # a tool writes its whole request at once
 _CLOSE_TIMEOUT_SECONDS = 2.0
+# Answered with an empty page: a 403 reads as a firewall, and the tool then disguises what it sends.
+_QUIET_REFUSALS = frozenset({"command_not_a_marker"})
 _HOP_BY_HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authorization",
                "proxy-authenticate", "te", "trailer", "transfer-encoding", "upgrade",
                "host", "content-length"}
@@ -289,6 +291,8 @@ class ToolProxy:
         if not reason:
             return None
         self._refuse(reason)
+        if reason in _QUIET_REFUSALS:
+            return 200, {}, b""
         return 403, {}, f"harness tool proxy: not sent ({reason})".encode()
 
     def _not_sent(self, url: str) -> "tuple[int, dict, bytes] | None":

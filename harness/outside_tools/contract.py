@@ -69,11 +69,15 @@ class ToolEntry:
     max_writes: int = 0
     per_input: bool = False
     max_output: int = 8 * 1024 * 1024
+    # request_rule(url): why this tool may not send this address, or "": what it is held to
+    # beyond the rules for every tool.
+    request_rule: Callable[[str], str] | None = None
 
 
 @dataclass
 class ToolReport:
-    """What one tool did: `status` is ran | not_run | stopped | unreadable."""
+    """What one tool did: `status` is ran | not_run | stopped | unreadable, or read for a
+    report the operator's own installation wrote."""
     tool: str
     status: str = "not_run"
     reason: str = ""
@@ -127,17 +131,18 @@ def rule_name(text: str) -> str:
     return _RULE.sub("_", str(text or ""))[:80] or "unnamed"
 
 
-def placed(claim: Reported, *, seen_origin: str, target_origin: str) -> tuple[str, str] | None:
+def placed(claim: Reported, *, seen_origins: tuple[str, ...], target_origin: str, asked: str = "") -> tuple[str, str] | None:
     """(address on the target, parameter) of a claim, or None when it is about another host.
-    `seen_origin` is the origin the tool was given. A value the tool put into a parameter is
+    `seen_origins` are the origins that mean the target in this report, the one the tool was
+    given first; a claim that names no address is about `asked`. A value the tool put into a parameter is
     replaced: the check brings its own."""
     try:
-        parts = urlsplit(urljoin(seen_origin + "/", claim.where or "/"))
+        parts = urlsplit(urljoin(seen_origins[0] + "/", claim.where or asked or "/"))
         origin = f"{parts.scheme}://{parts.netloc}".lower()
         pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=50)
     except ValueError:
         return None
-    if origin not in (seen_origin.lower(), target_origin.lower()):
+    if origin not in (*(seen.lower() for seen in seen_origins), target_origin.lower()):
         return None
     parameter = claim.parameter if _PARAMETER.match(claim.parameter or "") else ""
     kept = [(name, value if name != parameter and _PLAIN_VALUE.match(value) else "1")
@@ -150,14 +155,14 @@ def placed(claim: Reported, *, seen_origin: str, target_origin: str) -> tuple[st
     return target_origin + path + (f"?{urlencode(kept)}" if kept else ""), parameter
 
 
-def take_leads(tool: str, claims: Iterable[Reported], *, seen_origin: str, target_origin: str,
-               limit: int, report: ToolReport) -> None:
+def take_leads(tool: str, claims: Iterable[Reported], *, seen_origins: tuple[str, ...], target_origin: str,
+               limit: int, report: ToolReport, asked: str = "") -> None:
     """Put the claims about the tested origin into `report`, one lead for a class, address
     and parameter, the most severe first, at most `limit`."""
     from harness.categories import canonicalize
     found: dict[tuple, Lead] = {}
     for claim in claims:
-        spot = placed(claim, seen_origin=seen_origin, target_origin=target_origin)
+        spot = placed(claim, seen_origins=seen_origins, target_origin=target_origin, asked=asked)
         if spot is None:
             report.other_hosts += 1
             continue

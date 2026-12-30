@@ -2226,6 +2226,22 @@ outside_tools:
     image: "harness/testssl:3.2.4"
     max_requests: 1500
     max_seconds: 900
+  dalfox:                        # XSS; each captured GET address with a parameter, at most 10
+    enabled: false
+    image: "harness/dalfox:2.13.2"
+    max_requests: 5000
+    max_seconds: 1200
+  commix:                        # command injection, finding only: nothing but `echo` of a marker passes
+    enabled: false
+    image: "harness/commix:4.2"
+    max_requests: 1500
+    max_seconds: 1200
+  openvas:                       # not run by the harness: the XML report of the operator's own scan
+    enabled: false
+    report_file: ""
+  metasploit:                    # not run by the harness: the output of `check` (docs/USER_MANUAL.md)
+    enabled: false
+    report_file: ""
 
 # Ownership declarations are opt-in and belong in config.local.yaml:
 # authz:

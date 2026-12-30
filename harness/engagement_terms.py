@@ -66,7 +66,8 @@ log = logging.getLogger("harness.engagement_terms")
 PHASES: tuple[str, ...] = ("recon", "scanning", "exploitation")
 # External tool categories tool_runner launches (ffuf_runner, validators/sqlmap, outside_tools).
 TOOL_CATEGORIES: frozenset[str] = frozenset({"content_discovery", "sql_injection",
-                                             "vulnerability_scan", "tls_scan"})
+                                             "vulnerability_scan", "tls_scan", "xss_scan",
+                                             "command_injection_scan"})
 
 _OFFSET = re.compile(r"([+-])(\d{2}):(\d{2})\Z")
 _HOURS = re.compile(r"(\d{2}):(\d{2})-(\d{2}):(\d{2})\Z")

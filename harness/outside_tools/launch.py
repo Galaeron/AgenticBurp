@@ -48,7 +48,7 @@ def judge(run, entry: ToolEntry, *, allow_actions: bool) -> Callable[..., str]:
             if writes[0] >= entry.max_writes:
                 return "write_not_declared"
             writes[0] += 1
-        return ""
+        return entry.request_rule(url) if entry.request_rule is not None else ""
     return why_not
 
 
@@ -170,7 +170,7 @@ async def _one_target(entry, pinned, way, shown, run, report, *, origin, seconds
         return False
     try:
         contract.take_leads(entry.name, entry.reader(text) if text.strip() else (),
-                            seen_origin="{0.scheme}://{0.netloc}".format(urlsplit(shown)),
+                            seen_origins=("{0.scheme}://{0.netloc}".format(urlsplit(shown)),), asked=shown,
                             target_origin=origin, limit=max_leads, report=report)
     except contract.ReportUnreadable as exc:
         if not ended:

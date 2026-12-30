@@ -118,7 +118,8 @@ PROFILES: dict[str, SandboxProfile] = {
 # daemon where they were built. Each writes its report and state under /tmp or its home.
 _ASSUMED = "assumed: /home/runner, /tmp (measure after the first build)"
 _OUTSIDE_TOOLS = {"nuclei": ("-proxy", False), "nikto": ("-useproxy", False),
-                  "wapiti": ("--proxy", False), "testssl": ("--proxy", True)}
+                  "wapiti": ("--proxy", False), "testssl": ("--proxy", True),
+                  "dalfox": ("--proxy", False), "commix": ("--proxy", False)}
 PROFILES.update({name: SandboxProfile(name, "1000:1000", (_HOME_TMPFS, _TMP_TMPFS), _ASSUMED, flag, bare)
                  for name, (flag, bare) in _OUTSIDE_TOOLS.items()})
 # Image IDs an outside tool was pinned to in this process, and the tool each one is.
