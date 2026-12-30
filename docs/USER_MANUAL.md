@@ -244,6 +244,7 @@ engagement_terms:
   daily_hours: "08:00-18:00"        # "22:00-06:00" runs past midnight
   timezone: "+01:00"                # "UTC" or a fixed offset; no summer time
   excluded_hosts: ["pay.example.com", "*.partner.example.com"]
+  internal_addresses: ["10.0.0.5"]  # validators.ssrf.internal_services may ask these through the target
   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
   max_phase: "scanning"             # "recon", "scanning" or "exploitation"
 transport:
@@ -258,6 +259,7 @@ transport:
 | `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
 | `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
+| `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
 | `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect, in another spelling (`/%6cogout`, `/Logout`, `/logout.`), with a path parameter (`/logout;x=1`) or named by a rewrite header such as `X-Original-URL`. **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/logout.html` (only whole path parts count); an action named in the query, such as `/?do=logout` |
 | `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
 
@@ -312,6 +314,12 @@ the primed connections are closed unreleased and the copies are reported `cancel
 deserialization validator proves RCE by making the target call back to a
 local collaborator — treat that as a different class of test that your rules
 of engagement may require explicit sign-off for.
+
+**How long may one answer take, and how large may it be?** `transport.max_seconds_per_answer` (60) ends every
+send, from its start to the last byte of the answer, and `transport.max_answer_bytes` (32 MB) ends an answer
+that is larger, counted after it is unpacked. A proof by delay gets the seconds it asks the target to wait on
+top. An answer past either limit is recorded as an error that says "the answer was cut"; a check that got one
+reports `inconclusive` instead of `not_confirmed`. Raise them for a target with slow exports or large files.
 
 **Does the input run something?** Two switches, off as shipped, ask that question with one call to your
 own callback listener and nothing else. They need `validators.active_enabled` and, for a GET too,
@@ -652,6 +660,79 @@ validators:
   `upload_tools`). `remote_include` only reads. `max_files` holds for each check in one run: `upload_active` takes 6 files for one upload,
   `upload_tools` 10.
 - The checks marked practice run on the machines of `engagement.practice_targets` only. No setting changes that.
+
+### What a server-side fetch reaches (off by default)
+
+```yaml
+engagement_terms:
+  internal_addresses: ["10.0.0.5"]        # only for internal_services; single addresses or names
+validators:
+  active_enabled: true
+  ssrf: {cloud_metadata: true, internal_services: true, other_protocols: true, filter_ways: true}
+  # only where the address is in a POST, PUT or PATCH:
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {reach_metadata: 20, reach_services: 20, reach_protocols: 20, reach_filter: 20}
+```
+
+| Switch | Check | What it asks | What proves it |
+|---|---|---|---|
+| `cloud_metadata` | `reach_metadata` | Can the cloud's metadata service be read (AWS, Google, Azure, Oracle, Alibaba, DigitalOcean)? | the region, zone or instance type comes back every time, and not for a made-up path of the service |
+| `internal_services` | `reach_services` | Does it reach a service on the target's own loopback or an address of `internal_addresses`? | the page or greeting that service is known by |
+| `other_protocols` | `reach_protocols` | Does it read `file:` or speak `gopher:`, `dict:`, `ftp:`? | `/etc/hostname` or `win.ini`, or the protocol's first words at a port of ours |
+| `filter_ways` | `reach_filter` | Where 127.0.0.1 is refused: does another spelling, a redirect or a name get there? | the front page of the target itself |
+
+- They run only on an input for which `ssrf` saw a call to our listener in the same run, so `ssrf` and the listener have to be on.
+- Asked for is a fixed list and nothing else: no credentials, no user data, no command, no login. The sender refuses any other
+  address of a metadata service for **every** check, also with these switches off. It cannot know a foreign name that merely
+  resolves to such an address. A captured request that itself holds one is not sent again.
+- A finding says what was reached, not what an attacker could do there. "The port seems open" is a lead.
+- On a write, 15 is the least a ceiling has to allow; with less the check sends nothing. `other_protocols` needs a listener on this
+  machine for all but `file:`; a name for `filter_ways` needs `collaborator.dns_zone`.
+
+### Messages that are no plain request (off by default)
+
+```yaml
+validators:
+  active_enabled: true
+  allow_mutating_replay: true             # a message is a POST, and counts as a write unless it certainly only reads
+  messages: {soap: true, grpc_web: true, event_streams: true, websocket: true}
+```
+
+These switches are no checks. They let the existing checks read and change more kinds of traffic.
+
+| Switch | What becomes an input | What is left out, and named as untested |
+|---|---|---|
+| `soap` | the text of each field in a captured SOAP 1.1 or 1.2 body | header, attributes, empty elements, a message with a document type |
+| `grpc_web` | each text of a captured message in the text form (`application/grpc-web-text`), named by its number: `field_1`, `/field_3/field_2` | numbers, bytes, a field that could be a text or a message, compressed and binary messages |
+| `event_streams` | nothing: a stream is read for `connection_seconds`, so the access checks can compare it | |
+| `websocket` | each field of a captured JSON, GraphQL or socket.io message (HAR recordings) | binary messages |
+
+- A changed message differs from the captured one in the one value, and in gRPC-web in the lengths around it.
+- gRPC reports an error with HTTP status 200. The checks see the status that stands for it (7 as 403, 16 as 401, 5 as 404), and the
+  answer as text, a line for each field.
+- Proofs by delay and synchronised bursts read a gRPC-web answer as it came.
+
+Three checks look for flaws of these messages alone:
+
+```yaml
+validators:
+  message_checks: {soap_action: true, xml_value: true, stream_event: true}
+  mutating_ceiling_by_check: {soap_action: 20, xml_value: 16, stream_event: 16}
+```
+
+| Switch | What it asks | What proves it |
+|---|---|---|
+| `soap_action` | Does an account get a SOAP operation it is refused by sending the action of one it may use, or the reverse (CWE-436)? | the refused operation's own answer, known by its fields, every time with action and body crossed and never with both agreed |
+| `xml_value` | Is a value written into an XML document without escaping (CWE-91)? | a random word of ours comes back as the whole value of another field, and the same text escaped stays within its own |
+| `stream_event` | Does a line break in a value end an event and begin another (CWE-93)? | an event with a random type and a random word arrives, and the same text with spaces arrives inside an event of the application |
+
+- `soap_action` needs `messages.soap` and two captured operations of one address whose names say that they only read (`get...`, `list...`, or
+  a name in `messages.read_messages`), one of them refused to an account of the run. Capture the refused one too, best as the
+  account that may use it: then its answer is known. It never sends an operation that writes.
+- `xml_value` changes free text fields of a captured write, never credentials, names of persons or contact data. It reads the value in
+  the answer, or with a GET of the same address.
+- `stream_event` needs `messages.event_streams`. For a write it also needs a captured stream of the same origin. Everybody who listens to
+  that stream gets the test events.
 
 ### The password-reset flow, with a mailbox of the run (off by default)
 

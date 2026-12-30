@@ -98,7 +98,9 @@ or no-leg classes) or return a passive "held" audit:
 - `mail_header`, `export_formula` (never `control_held`; `partial_coverage` when a field was left out, `not_run` when nothing could be
   judged; `inconclusive` for the observation that only the author exports), `mail_command`, `format_string` (as `code_eval`)
 - `upload_photo`, `upload_two_kinds`, `upload_active`, `upload_tools` (never `control_held`; `not_run` when nothing could be judged)
-- `remote_include` (as `code_eval`)
+- `remote_include`, `reach_metadata`, `reach_services`, `reach_protocols`, `reach_filter` (as `code_eval`)
+- `xml_value`, `stream_event` (as `code_eval`; a stream that had not ended leaves a negative `inconclusive`), `soap_action` (never
+  `control_held`; `not_run` when nothing could be judged)
 - `upload_settings`, `upload_archive`, `upload_race` (the same)
 - `padding_oracle` (as `code_eval`)
 - `weak_cipher` (as `code_eval`)

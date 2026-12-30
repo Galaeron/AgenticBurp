@@ -37,6 +37,7 @@ CHANNELS = {
     ("run_context_sessions.py", "ManagedSession.client"): BEHIND,   # the same
     ("run_context_destination.py", "_target_client"): BEHIND,       # their one constructor
     ("transport_burst.py", "_connect"): BEHIND,                     # admit_hop, for each copy
+    ("socket_client.py", "_exchange"): BEHIND,                      # admit_hop, for the handshake and each message
     ("wire_raw.py", "_open"): BEHIND,                               # wire_raw._reserve
     ("admitted_socket.py", "open_socket"): ADMITTED,
     ("validators/websocket_validator.py", "WebsocketValidator._attempt_handshake"): BEHIND,

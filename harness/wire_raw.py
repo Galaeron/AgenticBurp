@@ -46,7 +46,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlsplit
 
-from harness import global_throttle, origin_quiet
+import httpx
+
+from harness import answer_limits, global_throttle, origin_quiet
 from harness.admitted_socket import connect_address
 from harness import listed_accounts, masked_values, practice_targets, traffic_marker, withheld_values
 from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
@@ -69,7 +71,6 @@ MODE_NOT_H2 = "not_h2"              # the target did not negotiate HTTP/2; nothi
 
 _HEAD_LIMIT = 65536
 _H2_MAX_BODY = 16384     # held bodies stay inside the initial flow-control window
-_BODY_LIMIT = 1 << 20
 # Request headers an HTTP/2 request may not carry (RFC 9113 8.2.2) or that the
 # h2 send writes itself.
 _H2_DROPPED = frozenset({"connection", "keep-alive", "proxy-connection", "transfer-encoding",
@@ -360,6 +361,8 @@ def _ok(send: _Send, response: WireResponse, elapsed_ms: float) -> ExecutionOutc
 
 
 def _error(send: _Send, e: BaseException) -> ExecutionOutcome:
+    if isinstance(e, answer_limits.AnswerCut):
+        answer_limits.note(send.ctx, str(e), lost=True)
     return _record(send, ExecutionOutcome(
         outcome="error", final_url=send.request.url, error=str(e) or type(e).__name__,
         artifact=send.artifact(f"error:{type(e).__name__}")))
@@ -447,28 +450,13 @@ def _decoded(body: bytes, headers) -> bytes:
     """`body` with its Content-Encoding undone (as the run's clients do); raises
     ValueError when it does not decode, so the send is an error, never a
     readable answer."""
-    import zlib
-    codings = [c.strip().lower() for k, v in headers if k.lower() == "content-encoding"
-               for c in v.split(",") if c.strip()]
+    decoder = answer_limits.decoder_for(headers, answer_limits.current())
+    if decoder.unknown:
+        raise ValueError(f"unsupported content-encoding {decoder.unknown[0]!r}")
     try:
-        for coding in reversed(codings):
-            if coding in ("gzip", "x-gzip"):
-                body = zlib.decompress(body, zlib.MAX_WBITS | 16)
-            elif coding == "deflate":
-                try:
-                    body = zlib.decompress(body)
-                except zlib.error:
-                    body = zlib.decompress(body, -zlib.MAX_WBITS)
-            elif coding == "br":
-                import brotli   # httpx's optional decoder
-                body = brotli.decompress(body)
-            elif coding != "identity":
-                raise ValueError(f"unsupported content-encoding {coding!r}")
-    except ValueError:
-        raise
-    except Exception as e:  # boundary: zlib/brotli errors, a missing decoder
-        raise ValueError(f"response body could not be decoded ({type(e).__name__})") from e
-    return body
+        return decoder.decode(body) + decoder.flush()
+    except httpx.DecodingError as e:
+        raise ValueError(f"response body could not be decoded ({type(e.__cause__).__name__})") from e
 
 
 async def _read_h1(reader: asyncio.StreamReader, method: str) -> WireResponse:
@@ -478,6 +466,7 @@ async def _read_h1(reader: asyncio.StreamReader, method: str) -> WireResponse:
 
 
 async def _read_h1_raw(reader: asyncio.StreamReader, method: str) -> WireResponse:
+    limits = answer_limits.current()
     while True:
         head = await reader.readuntil(b"\r\n\r\n")
         if len(head) > _HEAD_LIMIT:
@@ -496,30 +485,40 @@ async def _read_h1_raw(reader: asyncio.StreamReader, method: str) -> WireRespons
     if method.upper() == "HEAD" or status in (204, 304):
         return WireResponse(status, headers)
     if "chunked" in lower.get("transfer-encoding", "").lower():
-        body = b""
+        body = bytearray()
         while True:
             size_line = await reader.readuntil(b"\r\n")
             size = int(size_line.split(b";", 1)[0].strip() or b"0", 16)
+            if size < 0:
+                raise ValueError("a chunk with a negative size")
             if size == 0:
                 while (await reader.readuntil(b"\r\n")) != b"\r\n":
                     pass
                 break
+            if len(body) + size > limits.max_bytes:
+                raise limits.too_large()
             body += await reader.readexactly(size)
             await reader.readexactly(2)
-            if len(body) > _BODY_LIMIT:
-                break
-        return WireResponse(status, headers, body)
+        return WireResponse(status, headers, bytes(body))
     if "content-length" in lower:
-        n = min(int(lower["content-length"]), _BODY_LIMIT)
+        n = int(lower["content-length"])
+        if n > limits.max_bytes:
+            raise limits.too_large()
         return WireResponse(status, headers, await reader.readexactly(n))
-    return WireResponse(status, headers, await reader.read(_BODY_LIMIT))
+    rest = bytearray()
+    while data := await reader.read(65536):
+        rest += data
+        if len(rest) > limits.max_bytes:
+            raise limits.too_large()
+    return WireResponse(status, headers, bytes(rest))
 
 
 async def send_raw_h1(ctx: "RunContext", method: str, url: str, **kwargs: Any) -> WireResult:
     """One byte-exact HTTP/1.1 request (_send_raw_h1), never while a proof by delay holds
     the origin (origin_quiet)."""
     async with origin_quiet.together(ctx, url):
-        return await _send_raw_h1(ctx, method, url, **kwargs)
+        with answer_limits.for_run(ctx):
+            return await _send_raw_h1(ctx, method, url, **kwargs)
 
 
 async def _send_raw_h1(ctx: "RunContext", method: str, url: str, *,
@@ -555,16 +554,19 @@ async def _send_raw_h1(ctx: "RunContext", method: str, url: str, *,
         except Exception as e:  # boundary: connect failure, nothing sent
             return _refuse_all([send], _Refused("error", f"connect: {e}", f"error:{type(e).__name__}"))
         started = time.perf_counter()
+        limits = answer_limits.current()
+        seconds = min(timeout, limits.seconds)          # for the request and its answer together
+        until = asyncio.get_running_loop().time() + seconds
         try:
             writer.write(raw)
-            await writer.drain()
+            await answer_limits.ended_by(until, writer.drain(), limits, seconds)
         except Exception as e:  # boundary: the write may have partly reached the server
             return WireResult(MODE_RAW_H1, outcomes=[_error(send, e)], responses=[None],
                               sent=raw, error=str(e))
         try:
-            response = await asyncio.wait_for(_read_h1(reader, method), timeout=timeout)
+            response = await answer_limits.ended_by(until, _read_h1(reader, method), limits, seconds)
         except Exception as e:  # boundary: sent, no readable answer
-            name = "timeout" if isinstance(e, asyncio.TimeoutError) else type(e).__name__
+            name = "timeout" if isinstance(e, answer_limits.AnswerTooSlow) else type(e).__name__
             return WireResult(MODE_RAW_H1, outcomes=[_error(send, e)], responses=[None],
                               sent=raw, error=f"{name}: {e}")
         elapsed = (time.perf_counter() - started) * 1000.0
@@ -673,7 +675,8 @@ class KeptConnection:
         allowed before this one goes out; each that is in its body is paced, admitted and counted like a request of its own.
         `pseudo`: HTTP/2 pseudo-headers in place of the URL's; every address they name must be allowed."""
         async with origin_quiet.together(self.ctx, request.url):
-            return await self._send(request, hidden, held, hold, pseudo)
+            with answer_limits.for_run(self.ctx):
+                return await self._send(request, hidden, held, hold, pseudo)
 
     async def _send(self, request: WireRequest, hidden: tuple[WireRequest, ...], held: bytes, hold: float,
                     pseudo: Pseudo | None) -> WireResult:
@@ -710,13 +713,15 @@ class KeptConnection:
             self.usable = False
             return _refuse_all([send], _Refused("error", f"connect: {e}", f"error:{type(e).__name__}"))
         started, dispatch, raw = time.perf_counter(), {}, b""
+        seconds = min(self.timeout, answer_limits.current().seconds) + (hold if held else 0.0)      # for the request and its answer together
         try:
-            if self.http2:
-                response = await asyncio.wait_for(self._ask_h2(send), timeout=self.timeout)
-            else:
-                raw = build_h1(request.method, request.url, send.headers, request.body)
-                response, dispatch["early"] = await self._ask_h1(raw, request.method, held, hold)
-                raw += held
+            async with asyncio.timeout(seconds):
+                if self.http2:
+                    response = await self._ask_h2(send)
+                else:
+                    raw = build_h1(request.method, request.url, send.headers, request.body)
+                    response, dispatch["early"] = await self._ask_h1(raw, request.method, held, hold)
+                    raw += held
         except Exception as e:  # boundary: sent, no readable answer
             self.usable = False
             name = "timeout" if isinstance(e, (asyncio.TimeoutError, TimeoutError)) else type(e).__name__
@@ -743,7 +748,7 @@ class KeptConnection:
         self._h2.initiate_connection()
         try:
             self._writer.write(self._h2.data_to_send())
-            await self._writer.drain()
+            await asyncio.wait_for(self._writer.drain(), self.timeout)
             spoken = await _h2_settle(self._reader, self._writer, self._h2, min(self.timeout, 5.0))
         except (OSError, asyncio.TimeoutError):     # it hung up on the preface, or waits for a request it can read
             spoken = False
@@ -760,7 +765,7 @@ class KeptConnection:
                 early = bool((await asyncio.wait({answer}, timeout=hold))[0])
                 self._writer.write(held)
                 await self._writer.drain()
-            response = await asyncio.wait_for(answer, timeout=self.timeout)
+            response = await answer
         finally:
             answer.cancel()
         names = {k.lower(): v.lower() for k, v in response.headers}
@@ -782,7 +787,7 @@ class KeptConnection:
             conn.send_data(sid, req.body, end_stream=True)
         self._writer.write(conn.data_to_send())
         await self._writer.drain()
-        status, headers, body = 0, [], bytearray()
+        status, headers, body, limits = 0, [], bytearray(), answer_limits.current()
         while True:
             data = await self._reader.read(65536)
             if not data:
@@ -800,8 +805,10 @@ class KeptConnection:
                     pairs = [(str(k), str(v)) for k, v in event.headers]
                     status = int(dict(pairs)[":status"])
                     headers = [(k, v) for k, v in pairs if not k.startswith(":")]
-                if isinstance(event, ev.DataReceived) and len(body) <= _BODY_LIMIT:
+                if isinstance(event, ev.DataReceived):
                     body += event.data
+                    if len(body) > limits.max_bytes:
+                        raise limits.too_large()
                 if isinstance(event, ev.StreamEnded):
                     return WireResponse(status, headers, _decoded(bytes(body), headers))
             self._writer.write(conn.data_to_send())
@@ -816,9 +823,10 @@ class KeptConnection:
         self.usable = True
 
     async def empty(self, seconds: float = 0.2) -> int:
-        """Read what is still on the connection and throw it away; how many bytes came that belong to no request."""
-        seen = 0
-        while self._reader is not None:
+        """Read what is still on the connection, for no longer than one answer may take, and throw it away; how many bytes came that
+        belong to no request."""
+        seen, until = 0, time.monotonic() + self.timeout
+        while self._reader is not None and time.monotonic() < until:
             try:
                 data = await asyncio.wait_for(self._reader.read(65536), timeout=seconds)
             except Exception:  # boundary: nothing more came, or the connection broke
@@ -865,7 +873,7 @@ async def _h2_settle(reader, writer, conn, timeout: float) -> bool:
         except h2.exceptions.ProtocolError:
             return False
         writer.write(conn.data_to_send())
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), timeout=max(0.05, deadline - time.monotonic()))
         if any(isinstance(e, h2.events.RemoteSettingsChanged) for e in events):
             return True
     return False
@@ -875,7 +883,8 @@ async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], 
     """One single-packet burst (_send_h2_single_packet), never while a proof by delay holds
     the origin (origin_quiet)."""
     async with origin_quiet.together(ctx, requests[0].url if requests else ""):
-        return await _send_h2_single_packet(ctx, requests, **kwargs)
+        with answer_limits.for_run(ctx):
+            return await _send_h2_single_packet(ctx, requests, **kwargs)
 
 
 async def _send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], *,
@@ -934,12 +943,15 @@ class _H2SinglePacket:
     and what each stream answered. The caller closes `writer`."""
 
     def __init__(self, ctx: "RunContext", sends: list, timeout: float, hold_ms: float) -> None:
-        self.ctx, self.sends, self.timeout, self.hold_ms = ctx, sends, timeout, hold_ms
+        self.ctx, self.sends, self.hold_ms = ctx, sends, hold_ms
+        self.limits = answer_limits.current()
+        self.timeout = min(timeout, self.limits.seconds)
         self.writer: Any = None
         self.streams: dict[int, int] = {}
         self.status: dict[int, int] = {}
         self.done: dict[int, float] = {}
         self.errors: dict[int, str] = {}
+        self.cut: set[int] = set()      # the streams whose answer went past the limit
 
     async def connect(self, url: str, host: str, address: str, port: int) -> WireResult | None:
         """Open the h2 connection and reserve the budget; a WireResult when nothing may be sent."""
@@ -960,7 +972,7 @@ class _H2SinglePacket:
         conn.initiate_connection()
         try:
             writer.write(conn.data_to_send())
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout)
             if not await _h2_settle(self.reader, writer, conn, min(timeout, 5.0)):
                 return WireResult(MODE_NOT_H2, error="target did not answer the h2 preface")
         except Exception as e:  # boundary: no h2 on this connection; no request was sent
@@ -985,22 +997,30 @@ class _H2SinglePacket:
             if len(s.request.body) > 1:
                 conn.send_data(sid, s.request.body[:-1])
         self.started = time.perf_counter()
+        self.deadline = time.monotonic() + self.timeout + self.hold_ms / 1000.0      # for the requests and their answers together
         writer.write(conn.data_to_send())
-        await writer.drain()
+        await self._taken()
         await asyncio.sleep(self.hold_ms / 1000.0)
         for sid, i in self.streams.items():
             conn.send_data(sid, sends[i].request.body[-1:], end_stream=True)
         self.final = conn.data_to_send()
         self.released = time.perf_counter()
         writer.write(self.final)          # every request's last frame: one write
-        await writer.drain()
+        await self._taken()
+
+    async def _taken(self) -> None:
+        """Wait until the server has read what was written; one that does not in time leaves its streams unanswered."""
+        try:
+            await asyncio.wait_for(self.writer.drain(), max(0.05, self.deadline - time.monotonic()))
+        except (asyncio.TimeoutError, OSError) as e:
+            log.debug("h2 single-packet write stopped: %s", e)
 
     async def read_responses(self) -> None:
         """Read the streams' answers until each ended or failed, or the timeout."""
         streams, conn, writer = self.streams, self.conn, self.writer
         self.hdrs: dict[int, list] = {sid: [] for sid in streams}
         self.bodies: dict[int, bytearray] = {sid: bytearray() for sid in streams}
-        deadline = time.monotonic() + self.timeout
+        deadline = self.deadline
         try:
             while len(self.done) + len(self.errors) < len(streams) and time.monotonic() < deadline:
                 data = await asyncio.wait_for(self.reader.read(65536),
@@ -1010,7 +1030,7 @@ class _H2SinglePacket:
                 for ev in conn.receive_data(data):
                     self._event(ev)
                 writer.write(conn.data_to_send())
-                await writer.drain()
+                await asyncio.wait_for(writer.drain(), timeout=max(0.05, deadline - time.monotonic()))
         except Exception as e:  # boundary: sent; unanswered streams are errors below
             log.debug("h2 single-packet read stopped: %s", e)
 
@@ -1026,8 +1046,12 @@ class _H2SinglePacket:
                 elif sid in self.hdrs:
                     self.hdrs[sid].append((k, v))
         elif isinstance(ev, h2.events.DataReceived):
-            if sid in self.bodies:
+            if sid in self.bodies and sid not in self.cut:
                 self.bodies[sid] += ev.data or b""
+                if len(self.bodies[sid]) > self.limits.max_bytes:
+                    self.bodies[sid].clear()
+                    self.cut.add(sid)
+                    self.errors[sid] = str(self.limits.too_large())
             self.conn.acknowledge_received_data(ev.flow_controlled_length or 0, sid)
         elif isinstance(ev, h2.events.StreamEnded):
             self.done[sid] = time.perf_counter()
@@ -1046,18 +1070,22 @@ class _H2SinglePacket:
         for sid, i in self.streams.items():
             s = self.sends[i]
             response = None
-            if sid in done and sid in self.status:
+            if sid in done and sid in self.status and sid not in self.cut:
                 try:
                     response = WireResponse(self.status[sid], self.hdrs[sid],
                                             _decoded(bytes(self.bodies[sid]), self.hdrs[sid]))
+                except answer_limits.AnswerTooLarge as e:
+                    self.cut.add(sid)
+                    errors[sid] = str(e)
                 except ValueError as e:
                     errors[sid] = str(e)
             if response is not None:
                 outcomes.append(_ok(s, response, (done[sid] - self.started) * 1000.0))
                 responses.append(response)
             else:
-                why = errors.get(sid, "no response")
-                outcomes.append(_error(s, (ValueError if sid in done else TimeoutError)(why)))
+                kind = answer_limits.AnswerTooLarge if sid in self.cut else ValueError if sid in done else TimeoutError
+                outcomes.append(_error(s, kind(errors.get(sid) or (str(self.limits.too_slow(self.timeout)) if sid in self.status
+                                                                   else "no response"))))
                 responses.append(None)
 
         def rel(t):

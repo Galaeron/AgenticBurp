@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import logging
 import threading
 import types
@@ -39,6 +40,16 @@ class _StubClient:
     async def request(self, method, url, *, headers=None, content=None, **_kw):
         self.sent.append(dict(headers or {}))
         return types.SimpleNamespace(status_code=200, headers={}, text="ok", content=b"ok")
+
+    @contextlib.asynccontextmanager
+    async def stream(self, method, url, *, headers=None, content=None):
+        """The same for a send that reads its answer piece by piece (event_streams)."""
+        answer = await self.request(method, url, headers=headers, content=content)
+
+        async def aread() -> bytes:
+            return answer.content
+        answer.aread = aread
+        yield answer
 
     async def aclose(self) -> None:
         return None

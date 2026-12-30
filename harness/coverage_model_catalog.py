@@ -14,6 +14,8 @@ from harness.coverage_model_catalog_isolation import ISOLATION_ROWS
 from harness.coverage_model_catalog_storage import STORAGE_ROWS
 from harness.coverage_model_catalog_desync import DESYNC_ROWS
 from harness.coverage_model_catalog_crypto import CRYPTO_ROWS
+from harness.coverage_model_catalog_messages import MESSAGE_ROWS
+from harness.coverage_model_catalog_reach import REACH_ROWS
 from harness.coverage_model_catalog_uploads import UPLOAD_ROWS
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
@@ -1172,6 +1174,6 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
 })
 CHECK_CATALOG = tuple(
     dataclasses.replace(c, caller_independent=True) if c.id in _CALLER_INDEPENDENT_CHECKS else c
-    for c in CHECK_CATALOG + INPUT_ROWS + ISOLATION_ROWS + STORAGE_ROWS + UPLOAD_ROWS + DESYNC_ROWS + CRYPTO_ROWS)
+    for c in CHECK_CATALOG + INPUT_ROWS + ISOLATION_ROWS + STORAGE_ROWS + UPLOAD_ROWS + DESYNC_ROWS + CRYPTO_ROWS + REACH_ROWS + MESSAGE_ROWS)
 
 CHECKS_BY_ID: dict[str, Check] = {c.id: c for c in CHECK_CATALOG}

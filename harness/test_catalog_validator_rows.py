@@ -33,7 +33,7 @@ from harness.coverage_tracker import (
     leg_table_problems,
 )
 from harness.safety_gate import reset_default_gate
-from harness.validators.factory import DESYNC, UPLOAD_DEPTH
+from harness.validators.factory import DESYNC, MESSAGE_CHECKS, SSRF_REACH, UPLOAD_DEPTH
 from harness.validators.registry import ValidatorRegistry
 
 
@@ -56,6 +56,8 @@ def _registered_names() -> set[str]:
                                                      "lookalike_names", "captcha", "passkeys"), True),
                                                 "upload_depth": dict.fromkeys(UPLOAD_DEPTH.values(), True),
                                                 "http_request_smuggling": {s: True for switches in DESYNC.values() for s in switches},
+                                                "ssrf": dict.fromkeys(SSRF_REACH.values(), True),
+                                                "message_checks": dict.fromkeys(MESSAGE_CHECKS.values(), True),
                                                 "mail_header": {"enabled": True},
                                                 "mail_command": {"enabled": True},
                                                 "export_formula": {"enabled": True},

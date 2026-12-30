@@ -25,6 +25,7 @@ operating_profile: "none"
 #   daily_hours: "08:00-18:00"
 #   timezone: "+01:00"              # "UTC" (default) or a fixed offset
 #   excluded_hosts: ["pay.example.com"]
+#   internal_addresses: ["10.0.0.5"]   # validators.ssrf.internal_services may ask these through the target
 #   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
 #   max_phase: "scanning"           # "recon", "scanning" or "exploitation"
 # transport:
@@ -92,6 +93,13 @@ transport:
   # At most this many transport sends to one origin await a response at once,
   # process-wide (the burst legs are counted, never held). 0 = unbounded.
   max_in_flight_per_origin: 0
+  # Every send has an end (harness/answer_limits.py). The first number holds for the whole send, from its start to the last
+  # byte of the answer, whatever the server does in between; a proof by delay adds the seconds it asks the target to wait.
+  # The second holds for the body as it is after its Content-Encoding is undone, and is counted while it is read. An answer
+  # past either is an error that says it was cut: never a proof, and never a sign that nothing is there. Zero or less gives
+  # the default, not "without end".
+  max_seconds_per_answer: 60.0
+  max_answer_bytes: 33554432
   # How a race leg's burst (race_condition, toctou, the business-flow settlement race)
   # is sent (harness/transport_burst.py). gather: today's path, one transport send per
   # copy released together. last_byte: HTTP/1.1 on pre-opened connections; each copy is
@@ -1411,7 +1419,7 @@ validators:
   # In-band SQL / LDAP / XPath injection: a parser syntax error, or two independent
   # true/false pairs, on the captured request. Needs no sqlmap. OR conditions go out on
   # GET only; a captured write is replayed only under allow_mutating_replay and
-  # mutating_ceiling_by_check: {inband_injection: 12}. max_sends caps one check.
+  # mutating_ceiling_by_check: {inband_injection: 18}. max_sends caps one check.
   inband_injection:
     enabled: true
     timeout: 10.0
@@ -1876,6 +1884,38 @@ validators:
   # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
   export_formula:
     enabled: false
+  # Messages that are no plain request. Each kind has its switch; all are off. No checks of their own: the existing ones run over
+  # them, with the same scope, policy, gate and budget for each message.
+  messages:
+    soap: false                    # the values of a captured SOAP body are inputs (a POST counts as a write unless the gate calls it a read)
+    event_streams: false           # an answer that is a stream of events is read for a while instead of until it ends
+    grpc_web: false                # the texts of a captured gRPC-web message in its text form (application/grpc-web-text) are inputs, and its answers are read
+    websocket: false               # a captured JSON, GraphQL or socket.io message is sent again on a connection of our own (recordings: HAR)
+    read_messages: []              # names of messages that only read, e.g. ["getOrder"]; every other one is a write, but for GraphQL queries
+    max_messages: 2000             # WebSocket messages a run may send, the ones that open a conversation included
+    connection_seconds: 3.0        # how long a stream is read, and how long a message waits for its answer
+    max_stream_bytes: 262144       # and how much of it
+  # Checks of messages. Each has its switch; all are off. A write also needs allow_mutating_replay and an entry of the check's own
+  # in mutating_ceiling_by_check (the least is in brackets). soap_action, and xml_value for the fields of a SOAP message, need messages.soap.
+  message_checks:
+    soap_action: false             # the SOAPAction names one operation and the body another (soap_action: 20), CWE-436; two captured operations that only read
+    xml_value: false               # a value that ends its XML element and adds one (xml_value: 16), CWE-91; free text fields of a captured write
+    stream_event: false            # a line break that makes an event of its own (stream_event: 16), CWE-93; needs messages.event_streams and a captured stream
+    timeout: 5.0
+    max_requests_per_input: 12     # before the closing repeats; 12 is also the most
+    max_inputs: 20
+  # What a confirmed SSRF reaches (CWE-918). Each check has its switch; all are off. They run only on an input for which the ssrf
+  # check saw a call to our listener in the same run. The addresses are a fixed list in the code (harness/reach_addresses.py),
+  # and the sender refuses any other: no credentials, tokens, user data or keys, no command, no login. On a write each needs
+  # allow_mutating_replay and 15 (20 asks for more addresses) in mutating_ceiling_by_check (reach_metadata, reach_services, reach_protocols, reach_filter).
+  ssrf:
+    cloud_metadata: false          # one harmless field of a cloud's metadata service (reach_metadata)
+    internal_services: false       # known pages on the target's loopback and engagement_terms.internal_addresses (reach_services)
+    other_protocols: false         # file: (two harmless files), gopher:, dict:, ftp: to a port of ours (reach_protocols)
+    filter_ways: false             # other spellings of 127.0.0.1, a redirect, a name (reach_filter)
+    timeout: 5.0
+    max_requests_per_input: 40     # before the closing repeats; 40 is also the most
+    max_inputs: 20
   # What an uploaded file really does. Each check has its switch; all are off. Every file is small and harmless: a random word,
   # or the product of two random numbers. Each is removed again; one that stays is named first in the result. They need a
   # captured upload, a captured DELETE of an uploaded object (or a practice target marked resettable), active_enabled,

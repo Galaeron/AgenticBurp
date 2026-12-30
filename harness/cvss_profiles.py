@@ -255,6 +255,15 @@ PROFILES: dict[str, Profile] = {
     "two_kind_upload": _p("L", "L", "N", _LLN, ui="R", s="C"),
     "active_upload": _p("H", "H", "H", _LLN, pr="L", note="a harmless sum proved it; the same way runs any program"),
     "file_tool_fetch": _p("L", "N", "N", _LNN, pr="L", note="a call to our own listener proved it, not what else can be reached"),
+    # P24, validators.ssrf.
+    "cloud_metadata_read": _p("H", "N", "N", ("H", "N", "N"), note="a harmless field proved it; the same service hands out the machine's credentials"),
+    "internal_service_reach": _p("L", "L", "N", _LNN, note="a page or greeting proved it, not what the service lets do"),
+    "fetch_protocol_reach": _p("H", "N", "N", _LNN, note="one harmless file or our own port proved it"),
+    "fetch_filter_bypass": _p("L", "N", "N", _LNN, note="the target's own front page proved it"),
+    # P25, validators.message_checks.
+    "soap_action_mismatch": _p("H", "N", "N", _LNN, pr="L", note="an operation that only reads proved it; one that writes was not tried"),
+    "xml_value_injection": _p("N", "L", "N", _NLN, pr="L", note="a free text field of the same record proved it, not one that carries rights"),
+    "stream_event_injection": _p("N", "L", "N", _NLN, ui="R", note="an event with random words proved it; what a page does with one of its own types was not tried"),
     "remote_file_inclusion": _p("H", "H", "H", _LLN, note="a harmless sum proved it; the same way runs any program"),
     "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
     "upload_server_settings": _p("H", "H", "N", _NLN,

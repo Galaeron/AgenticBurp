@@ -47,6 +47,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from harness import reach_addresses
+
 
 def _loopback(host: str) -> bool:
     if host.lower() == "localhost":
@@ -166,6 +168,7 @@ class ServedDocument:
     body: bytes
     content_type: str
     fetched: bool = False
+    location: str = ""      # answered as a redirect to this address (Collaborator.redirect)
 
 
 class _Recorder(http.server.BaseHTTPRequestHandler):
@@ -184,7 +187,9 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
             pass
         body = document.body if document is not None else b"ok"
         try:
-            self.send_response(200)
+            self.send_response(302 if document is not None and document.location else 200)
+            if document is not None and document.location:
+                self.send_header("Location", document.location)
             if document is not None:
                 self.send_header("Content-Type", document.content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -234,14 +239,23 @@ def _nxdomain(packet: bytes) -> bytes:
     return packet[:2] + struct.pack("!HHHHH", 0x8003 | rd, 1, 0, 0, 0) + question
 
 
+def _loopback_answer(packet: bytes) -> bytes:
+    """127.0.0.1 for a name of Collaborator.loopback_name, for one second; no address for any other kind of query."""
+    question = _nxdomain(packet)[12:]
+    rd = struct.unpack("!H", packet[2:4])[0] & 0x0100
+    wanted = question[-4:] == struct.pack("!HH", 1, 1)
+    answer = struct.pack("!HHHIH4B", 0xC00C, 1, 1, 1, 4, 127, 0, 0, 1) if wanted else b""
+    return packet[:2] + struct.pack("!HHHHH", 0x8000 | rd, 1, int(wanted), 0, 0) + question + answer
+
+
 class _DnsRecorder:
     """A UDP listener that records DNS query names, the DNS half of the collaborator.
 
     The JNDI-lookup leg names `dns://<advertise_host>:<port>/<token>`: a target that
     evaluates the lookup sends one DNS query for `<token>` to this socket. A query
     whose first label is a registered token is recorded as that token's hit (the
-    same record an HTTP callback writes); every query is answered NXDOMAIN. It never
-    resolves a name, returns an address or serves an object."""
+    same record an HTTP callback writes); every query is answered NXDOMAIN, but for
+    a name of `loopback_name`, which is 127.0.0.1. It never asks another server or serves an object."""
 
     def __init__(self, host: str, port: int, server):
         self._server = server
@@ -273,7 +287,9 @@ class _DnsRecorder:
                 if path in self._server.tokens:
                     self._server.hits.add(path)
             try:
-                self.sock.sendto(_nxdomain(packet), peer)
+                with self._server.hit_lock:
+                    ours = name in self._server.loopback_names
+                self.sock.sendto(_loopback_answer(packet) if ours else _nxdomain(packet), peer)
             except OSError:
                 pass
 
@@ -489,6 +505,7 @@ class _OwnedServer(http.server.ThreadingHTTPServer):
     hits: set[str]
     tokens: set[str]
     documents: dict[str, ServedDocument]
+    loopback_names: set[str]
     hit_lock: threading.Lock
 
 
@@ -503,6 +520,7 @@ class Collaborator:
         self._srv.hits = set()
         self._srv.tokens = set()
         self._srv.documents = {}
+        self._srv.loopback_names = set()
         self._srv.hit_lock = threading.Lock()
         self.host, self.port = self._srv.server_address
         self.advertise_host = settings.advertise_host
@@ -533,8 +551,35 @@ class Collaborator:
     def document(self, body: bytes, content_type: str) -> Iterator[ServedDocument]:
         """Serve `body` at a new random address until the block ends. The address is no
         callback token: only a GET of it sets `fetched`, and afterwards it is any unknown path."""
+        with self._serving(ServedDocument("", body, content_type)) as served:
+            yield served
+
+    @contextlib.contextmanager
+    def redirect(self, location: str, *, run: Any, own_port: int) -> Iterator[ServedDocument]:
+        """Send who asks for a new random address on to `location`, a page of the target's own loopback that
+        reach_addresses lets pass; ValueError for any other, so a redirect cannot go past the sender's rule."""
+        if why := reach_addresses.redirect_refusal(run, own_port, location):
+            raise ValueError(why)
+        with self._serving(ServedDocument("", b"", "text/plain", location=location)) as served:
+            yield served
+
+    @contextlib.contextmanager
+    def loopback_name(self) -> Iterator[str]:
+        """A name of the operator's own zone that our name server answers with 127.0.0.1 until the block ends."""
+        name = self.lookup_name("loop" + secrets.token_hex(8)).lower()
+        self.dns_endpoint()
+        with self._srv.hit_lock:
+            self._srv.loopback_names.add(name)
+        try:
+            yield name
+        finally:
+            with self._srv.hit_lock:
+                self._srv.loopback_names.discard(name)
+
+    @contextlib.contextmanager
+    def _serving(self, served: ServedDocument) -> Iterator[ServedDocument]:
         path = "/doc" + secrets.token_hex(16)
-        served = ServedDocument(self.url(path[1:]), body, content_type)
+        served.url = self.url(path[1:])
         with self._srv.hit_lock:
             self._srv.documents[path] = served
         try:

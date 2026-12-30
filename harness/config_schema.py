@@ -387,6 +387,19 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.http_request_smuggling.ignored_length",
     "validators.http_request_smuggling.early_answer",
     "validators.http_request_smuggling.request_capture",
+    # Messages: more inputs for the checks, and streams that are read for a while.
+    "validators.messages.soap",
+    "validators.messages.event_streams",
+    "validators.messages.grpc_web",
+    "validators.messages.websocket",
+    "validators.message_checks.soap_action",
+    "validators.message_checks.xml_value",
+    "validators.message_checks.stream_event",
+    # What an SSRF reaches: requests the target makes to itself, its cloud and its network.
+    "validators.ssrf.cloud_metadata",
+    "validators.ssrf.internal_services",
+    "validators.ssrf.other_protocols",
+    "validators.ssrf.filter_ways",
     # It tries passwords for the accounts the engagement terms list.
     "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.

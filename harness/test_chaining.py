@@ -254,6 +254,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "two_kind_upload",
         "photo_location",
         "active_upload", "file_tool_fetch", "remote_file_inclusion",
+        "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
+        "soap_action_mismatch", "xml_value_injection", "stream_event_injection",
         "upload_server_settings", "archive_path_traversal", "upload_race",
         "padding_oracle", "weak_cipher", "pseudo_header_bypass", "parser_disagreement",
         "h2_downgrade_smuggling", "ignored_length_smuggling", "request_capture",

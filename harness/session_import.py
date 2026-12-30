@@ -224,7 +224,7 @@ def _note(entry: Entry) -> str:
 
 # --- the whole import -------------------------------------------------------------------
 
-def read_file(data: bytes, environment: bytes | None = None, *, room: int = MAX_ENTRIES) -> readers.Reading:
+def read_file(data: bytes, environment: bytes | None = None, *, room: int = MAX_ENTRIES, sockets: bool = False) -> readers.Reading:
     """The reading of one file. Its format is recognised from the content, never from its
     name. At most `room` entries are looked at."""
     text = readers.decode_file(data)
@@ -235,7 +235,7 @@ def read_file(data: bytes, environment: bytes | None = None, *, room: int = MAX_
         raise ImportRefused("the file is not a HAR file, a Postman collection or a Burp XML export")
     document = readers.parse_json(text)
     if isinstance(document.get("log"), dict) and isinstance(document["log"].get("entries"), list):
-        return readers.read_har(document["log"], room)
+        return readers.read_har(document["log"], room, sockets=sockets)
     if isinstance(document.get("item"), list):
         return session_import_postman.read(
             document, readers.parse_json(readers.decode_file(environment)) if environment is not None else {}, room)
@@ -255,7 +255,7 @@ def refuse_target(target: str, allowed_hosts: Any) -> None:
 
 
 def import_recordings(files: list[bytes], *, target: str, allowed_hosts: Any, environment: bytes | None = None,
-                      now: float | None = None) -> Imported:
+                      now: float | None = None, sockets: bool = False) -> Imported:
     """Read recordings for a run on `target`. ImportRefused when a file cannot be read at all or
     the target is not in the harness's own scope. Sends nothing, stores nothing."""
     refuse_target(target, allowed_hosts)
@@ -265,7 +265,7 @@ def import_recordings(files: list[bytes], *, target: str, allowed_hosts: Any, en
     out = importer.out
     for number, data in enumerate(files, 1):
         try:
-            reading = read_file(data, environment, room=MAX_ENTRIES - out.entries)
+            reading = read_file(data, environment, room=MAX_ENTRIES - out.entries, sockets=sockets)
         except ImportRefused as exc:
             raise ImportRefused(f"file {number}: {exc}") from None
         importer.add(reading.entries)
@@ -537,7 +537,7 @@ def main(argv: list[str] | None = None) -> int:
         data = [Path(name).read_bytes() for name in args.files]
         environment = Path(args.environment).read_bytes() if args.environment else None
         imported = import_recordings(data, target=args.target, allowed_hosts=loaded.typed.server.allowed_hosts,
-                                     environment=environment)
+                                     environment=environment, sockets=loaded.typed.validators.messages.websocket is True)
         choices = _choices(args.name, args.drop)
         select(imported, choices)       # a choice that cannot be meant is refused before anything is sent
         if args.check_sessions:

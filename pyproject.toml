@@ -28,6 +28,7 @@ dependencies = [
   "idna==3.19",
   "pydantic==2.14.4",
   "pyyaml==6.0.3",
+  "websockets==17.1",      # harness/socket_client.py
 ]
 
 [project.optional-dependencies]

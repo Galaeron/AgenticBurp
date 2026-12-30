@@ -175,6 +175,13 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "photo_location": CweRef(1230, "Exposure of Sensitive Information Through Metadata", _A01),
     "active_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
     "file_tool_fetch": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "cloud_metadata_read": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "internal_service_reach": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "fetch_protocol_reach": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "fetch_filter_bypass": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "soap_action_mismatch": CweRef(436, "Interpretation Conflict", _A01),
+    "xml_value_injection": CweRef(91, "XML Injection (aka Blind XPath Injection)", _A03),
+    "stream_event_injection": CweRef(93, "Improper Neutralization of CRLF Sequences ('CRLF Injection')", _A03),
     "remote_file_inclusion": CweRef(98, "Improper Control of Filename for Include/Require Statement in PHP Program "
                                         "('PHP Remote File Inclusion')", _A03),
     "upload_server_settings": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),

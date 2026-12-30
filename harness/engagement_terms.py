@@ -18,6 +18,8 @@ none, and every key defaults to "no constraint") holds:
                         the target, "scanning" allows read-only sends and scanning
                         tools, "exploitation" (or unset) allows everything the rest
                         of the policy allows.
+  internal_addresses    addresses inside the target's network that validators.ssrf.internal_services may ask
+                        for through the target; empty: its own loopback only
   one_session_per_account
                         true where the application promises one session an account; it
                         makes a second working session a finding (parallel_sessions).
@@ -215,6 +217,9 @@ class _Refusals:
 refusals = _Refusals()
 
 
+_INTERNAL_ADDRESS = re.compile(r"(?=[a-z0-9.-]{1,253}\Z)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\Z", re.I)
+
+
 @dataclass(frozen=True)
 class EngagementTerms:
     """The parsed engagement terms. The default instance constrains nothing."""
@@ -232,6 +237,9 @@ class EngagementTerms:
 
     listed_logins: tuple[tuple[str, str], ...] = field(default=(), repr=False)      # their addresses alone (scope_lock.login_address)
 
+    # Inside addresses of the target's own network that validators.ssrf.internal_services may ask for (reach_addresses.py).
+    internal_addresses: tuple[str, ...] = ()
+
     @property
     def active(self) -> bool:
         """True when any term constrains what the harness may do."""
@@ -247,7 +255,7 @@ class EngagementTerms:
         problems: list[str] = []
         known = {"start", "end", "daily_hours", "timezone", "excluded_hosts",
                  "forbidden_tool_categories", "max_phase", "target", "operator",
-                 "one_session_per_account", "password_accounts", "listed_logins"}
+                 "one_session_per_account", "password_accounts", "listed_logins", "internal_addresses"}
         for key in sorted(set(values) - known):
             problems.append(f"engagement_terms.{key}: unknown key")
         tz = _timezone(values.get("timezone"), problems)
@@ -261,6 +269,11 @@ class EngagementTerms:
             if scope_lock.parse_scope_entry(entry, extended=True) is None:
                 problems.append(f"engagement_terms.excluded_hosts entry {entry!r} is not a "
                                 "host, IP, *.wildcard or CIDR network")
+        internal = _str_list("internal_addresses", values.get("internal_addresses"), problems)
+        for entry in internal:
+            if not _INTERNAL_ADDRESS.match(entry):
+                problems.append(f"engagement_terms.internal_addresses entry {entry!r} is not one host name or IPv4 address "
+                                "(no port, wildcard or network)")
         forbidden = _str_list("forbidden_tool_categories",
                               values.get("forbidden_tool_categories"), problems)
         for category in forbidden:
@@ -284,7 +297,8 @@ class EngagementTerms:
         return cls(start=start, end=end, daily_hours=hours, timezone=tz,
                    excluded_hosts=excluded, forbidden_tool_categories=frozenset(forbidden),
                    max_phase=max_phase, target=target, operator=operator,
-                   one_session_per_account=one_session, password_accounts=accounts, listed_logins=logins)
+                   one_session_per_account=one_session, password_accounts=accounts, listed_logins=logins,
+                   internal_addresses=internal)
 
     @classmethod
     def from_section(cls, section: Any) -> "EngagementTerms":

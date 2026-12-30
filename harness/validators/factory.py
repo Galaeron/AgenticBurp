@@ -142,9 +142,16 @@ UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds
 # leg -> its switches in validators.http_request_smuggling; one of them is enough.
 DESYNC = {"desync_http2": ("http2_downgrade",), "desync_length": ("ignored_length", "early_answer"),
           "request_capture": ("request_capture",)}
+# leg -> its switch in validators.message_checks.
+MESSAGE_CHECKS = {"soap_action": "soap_action", "xml_value": "xml_value", "stream_event": "stream_event"}
+# leg -> its switch in validators.ssrf.
+SSRF_REACH = {"reach_metadata": "cloud_metadata", "reach_services": "internal_services",
+              "reach_protocols": "other_protocols", "reach_filter": "filter_ways"}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
-                    **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
+                    **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()},
+                    **{leg: ("ssrf", switch) for leg, switch in SSRF_REACH.items()},
+                    **{leg: ("message_checks", switch) for leg, switch in MESSAGE_CHECKS.items()}}
 
 
 def _session_identity(_section, factory) -> dict:
@@ -165,6 +172,18 @@ def _upload_depth(_section, factory) -> dict:
 def _upload_tools(section, factory) -> dict:
     oob = _oob(section, factory)
     return {**_upload_depth(section, factory), "collaborator": oob["collaborator"], "oob_callbacks_enabled": oob["oob_callbacks_enabled"]}
+
+
+def _message_check(section, factory) -> dict:
+    limits = factory.section("message_checks")
+    return {"allowed_hosts": factory.allowed_hosts, "timeout": _t(limits, 5.0),
+            "max_requests_per_input": int(setting(limits, "max_requests_per_input", 12)), "max_inputs": int(setting(limits, "max_inputs", 20))}
+
+
+def _ssrf_reach(section, factory) -> dict:
+    limits = factory.section("ssrf")
+    return {**_oob(section, factory), "timeout": _t(limits, 5.0),
+            "max_requests_per_input": int(setting(limits, "max_requests_per_input", 40)), "max_inputs": int(setting(limits, "max_inputs", 20))}
 
 
 def _password_checks(section, factory) -> dict:
@@ -278,6 +297,15 @@ SPECS: dict[str, _Spec] = {
         "execution_proof": s.execution_proof is True}),
     "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _jwt_forge),
     "ssrf": (".ssrf_validator:SsrfValidator", _oob),
+    # P24, what an SSRF reaches; each has its switch in validators.ssrf. Default off. After ssrf, whose call they need.
+    "reach_metadata": (".reach_metadata_validator:ReachMetadataValidator", _ssrf_reach),
+    "reach_services": (".reach_services_validator:ReachServicesValidator", _ssrf_reach),
+    "reach_protocols": (".reach_protocols_validator:ReachProtocolsValidator", _ssrf_reach),
+    "reach_filter": (".reach_filter_validator:ReachFilterValidator", _ssrf_reach),
+    # P25, checks of messages; each has its switch in validators.message_checks. Default off.
+    "soap_action": (".soap_action_validator:SoapActionValidator", lambda s, f: {"allowed_hosts": f.allowed_hosts}),
+    "xml_value": (".xml_value_validator:XmlValueValidator", _message_check),
+    "stream_event": (".stream_event_validator:StreamEventValidator", _message_check),
     "xxe": (".xxe_validator:XxeValidator", _oob),
     "command_injection": (".command_injection_validator:CommandInjectionValidator",
                           lambda s, f: {**_oob(s, f), "timing": _timing(f)}),

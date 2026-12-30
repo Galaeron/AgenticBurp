@@ -348,6 +348,10 @@ _LEG_CONFIRMATIONS = {
     "upload_active", "upload_tools",
     # Practice targets only, a captured GET of a PHP application.
     "remote_include",
+    # validators.ssrf (P24): only where ssrf saw a call in the same run.
+    "reach_metadata", "reach_services", "reach_protocols", "reach_filter",
+    # validators.message_checks (P25). A write needs the write gate and a ceiling entry of the check's own.
+    "soap_action", "xml_value", "stream_event",
     "upload_settings", "upload_archive", "upload_race",
     # validators.http_request_smuggling (P23): one connection at a time.
     "desync_http2", "desync_length", "request_capture",

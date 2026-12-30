@@ -422,7 +422,8 @@ _INPUT_BEARING_CLASSES = frozenset({
     "sqli", "nosql", "ldap_injection", "xpath_injection", "xss", "dom_xss", "command_injection",
     "ssti", "path_traversal", "xxe", "header_injection", "open_redirect", "ssrf", "file_upload",
     "deserialization", "code_eval", "argument_injection", "page_directive_injection",
-    "mail_header_injection", "mail_command_injection", "formula_injection", "format_string", "padding_oracle", "weak_cipher"})
+    "mail_header_injection", "mail_command_injection", "formula_injection", "format_string", "padding_oracle", "weak_cipher",
+    "xml_value_injection", "stream_event_injection"})
 
 
 def issue_id_for(key: tuple) -> str:
@@ -597,6 +598,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "upload_two_kinds": ("two_kind_upload",),
     "upload_photo": ("photo_location",),
     "upload_active": ("active_upload",), "upload_tools": ("file_tool_fetch",), "remote_include": ("remote_file_inclusion",),
+    "reach_metadata": ("cloud_metadata_read",), "reach_services": ("internal_service_reach",), "reach_protocols": ("fetch_protocol_reach",), "reach_filter": ("fetch_filter_bypass",),
+    "soap_action": ("soap_action_mismatch",), "xml_value": ("xml_value_injection",), "stream_event": ("stream_event_injection",),
     "upload_settings": ("upload_server_settings",), "upload_archive": ("archive_path_traversal",),
     "upload_race": ("upload_race",),
     "desync_http2": ("h2_downgrade_smuggling",), "desync_length": ("ignored_length_smuggling",),
@@ -1114,6 +1117,13 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "photo_location": "A picture shown to others must not say where it was taken.",
     "active_upload": "An uploaded file must never be run by the server.",
     "file_tool_fetch": "A tool that reads an uploaded picture must not fetch what the picture refers to.",
+    "cloud_metadata_read": "A server-side fetch must never reach the cloud's metadata service.",
+    "internal_service_reach": "A server-side fetch must never reach an internal service that the caller names.",
+    "fetch_protocol_reach": "A server-side fetch must take http and https only.",
+    "fetch_filter_bypass": "The filter of a server-side fetch must judge the address that is really called.",
+    "soap_action_mismatch": "The operation that is authorised must be the one that is carried out.",
+    "xml_value_injection": "A value written into an XML document must stay text.",
+    "stream_event_injection": "A value written into an event stream must never end its event.",
     "remote_file_inclusion": "User input must never choose the file or the address a page is included from.",
     "upload_server_settings": "An uploaded file must never be read by the web server as its settings.",
     "archive_path_traversal": "An entry of an archive must never be written outside the folder the archive is unpacked in.",

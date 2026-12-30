@@ -12,6 +12,8 @@ from dataclasses import dataclass, field, replace
 
 import httpx
 
+from harness import answer_limits, grpc_web
+
 if TYPE_CHECKING:
     from harness import evidence
     from harness.run_context import RunContext, TargetTransport
@@ -34,7 +36,7 @@ def split_set_cookie(value: str) -> list[str]:
 WITHHOLDING_CAPABILITIES = frozenset({
     "public_backends", "oauth_flow", "reset_flow", "session_puzzling", "parallel_sessions", "computable_ids",
     "lookalike_name", "captcha_bypass", "passkey", "password_checks",
-    "browser_storage", "platform_packs"})
+    "browser_storage", "platform_packs", "reach_metadata", "reach_services", "reach_protocols", "reach_filter"})
 
 
 @dataclass
@@ -112,6 +114,9 @@ class ExecutionOutcome:
     body_bytes: bytes | None = field(default=None, repr=False, compare=False)
     # How long the target took over the final hop (the harness's own pacing excluded).
     elapsed_ms: float | None = field(default=None, repr=False, compare=False)
+    # Why this answer is not known to be whole ("" for a whole one): a stream or a socket that
+    # was read for a while. An answer past a limit of answer_limits is an `error` instead.
+    cut: str = ""
 
     @property
     def ok(self) -> bool:
@@ -172,6 +177,8 @@ class CaseRun:
         object.__setattr__(self, "case_ref", case_ref or "")
         object.__setattr__(self, "send_counters",
                            counters + ((counter,) if counter is not None else ()))
+        # The answers of this dispatch that were cut (answer_limits.note); the last list is this view's own.
+        object.__setattr__(self, "cut_answers", (*getattr(run, "cut_answers", ()), []))
 
     @property
     def run(self):
@@ -204,7 +211,14 @@ def _case_bound_class(cls):
 
         def _set(self, value) -> None:
             self._case_view = value
+        members: dict = {}
+        if callable(getattr(cls, "validate", None)):
+            async def validate(self, *args, **kw):
+                result = await cls.validate(self, *map(grpc_web.as_read, args), **{k: grpc_web.as_read(v) for k, v in kw.items()})
+                return answer_limits.judged(result, self._case_view.cut_answers[-1])
+            members["validate"] = validate
         sub = type(cls.__name__, (cls,), {
+            **members,
             "__slots__": ("_case_view",), "__module__": cls.__module__,
             "__qualname__": cls.__qualname__, "run_context": property(_get, _set)})
         _CASE_BOUND[cls] = sub

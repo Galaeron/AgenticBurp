@@ -44,6 +44,8 @@ from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F4
 from harness.coverage_model_catalog_storage import STORAGE_ROWS  # noqa: F401
 from harness.coverage_model_catalog_desync import DESYNC_ROWS, _is_read  # noqa: F401
 from harness.coverage_model_catalog_crypto import CRYPTO_ROWS  # noqa: F401
+from harness.coverage_model_catalog_messages import MESSAGE_ROWS, _takes_soap, _takes_text  # noqa: F401
+from harness.coverage_model_catalog_reach import _SSRF, REACH_ROWS  # noqa: F401
 from harness.coverage_model_catalog_uploads import UPLOAD_ROWS  # noqa: F401
 from harness.coverage_model_catalog_oauth import (  # noqa: F401
     OAUTH_ROWS, _CLIENT, _CONTROLS, _SERVER, _row,

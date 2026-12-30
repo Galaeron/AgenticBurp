@@ -17,15 +17,16 @@ captured value, both false members answer alike and differently, and the first p
 repeats. A widening family (OR, GET/HEAD only) is the mirror image: the false members
 answer like the captured value and the true ones differ. Two pairs that agree can still be
 chance, so the true and false members then go out again in a secret random order, and every
-answer must fit (random_order.py): eight more of each for a read, three for a write, whose
-verdict has to stay within twelve sends. The second pair uses syntax
+answer must fit (random_order.py): eight more of each for a read, five for a write, whose
+verdict has to stay within eighteen sends. The second pair uses syntax
 that only the claimed language evaluates, so a search engine that ranks by the words
 of the payload, or an app that strips quotes, fails it. Text the application echoes is
 replaced by the captured value before comparing.
 
 Syntax error. A single quote (or, for LDAP, a bracket) makes the response carry the
-parser's own syntax error, twice; the captured value and a control that is valid in an
-injectable query (a doubled quote, `-0`, LDAP escapes) do not. A type error about a
+parser's own syntax error; the captured value and a control that is valid in an
+injectable query (a doubled quote, `-0`, LDAP escapes) do not. Both go out again in a
+secret random order, eight more of each for a read and five for a write. A type error about a
 bound value ("invalid input syntax for type integer") is not a syntax error and never
 counts: it is what a parameterised query answers.
 
@@ -49,7 +50,7 @@ from .injection_targets import (
     PARTIAL_COVERAGE, QUERY, coverage_note, current_value, guessed_body, mutate, param_targets, replay_headers,
     select_targets, tested_inputs)
 from .nosql_validator import _shape, _with_segment, path_id_segments, path_point
-from .random_order import READ_REPEATS, follows, random_order
+from .random_order import READ_REPEATS, follows, out_of_step, random_order
 from .readiness import Refusal
 from .routing import LabelRule
 from .transport import bind_session
@@ -61,9 +62,10 @@ _NAME = {SQL: "SQL", LDAP: "LDAP filter", XPATH: "XPath"}
 _PATH = "path"
 _MAX_PARAMS = 4
 _MAX_SENDS = 140
-# Two baselines, two pairs and three more in random order.
-_WRITE_REPEATS = 3
-_SENDS_PER_VERDICT = 12
+# With fewer than five of each, chance would pass more than once in 1,000 tries. The longest verdict on one input: two
+# baselines, two quotes without effect, the two pairs, and five more of each.
+_WRITE_REPEATS = 5
+_SENDS_PER_VERDICT = 18
 
 # A parser's complaint about broken syntax. Deliberately without value/type errors.
 _SYNTAX_ERRORS = {
@@ -314,20 +316,20 @@ class InbandInjectionValidator(Validator):
             return self._result("skipped", language, "the captured request answers differently each "
                                 "time, so no differential can be read" + note)
         base = sign(first, "", "")
-        decided = 0
-        for loc, param, value in points:
+        # The error of a parser first, on every input: it takes two requests an input, and a write has few.
+        complete: dict[tuple, bool] = {}
+        for by_error, (loc, param, value) in [(first_way, point) for first_way in (True, False) for point in points]:
             where = (f"path segment {value!r}" if loc == _PATH else
                      f"{'query' if loc == QUERY else 'body'} parameter {param!r}")
 
-            async def probe(payload):
+            async def probe(payload, loc=loc, param=param):
                 if loc == _PATH:
                     return await send(_with_segment(exchange.url, int(param), payload),
                                       exchange.request_body or "")
                 return await send(*mutate(exchange, loc, param, payload))
-            proof, complete = await self._syntax_error(probe, language, value, first, read_only)
-            if proof is None:
-                proof, answered = await self._boolean(probe, sign, base, language, value, read_only)
-                complete = complete and answered
+            proof, answered = await (self._syntax_error(probe, language, value, first, read_only) if by_error
+                                     else self._boolean(probe, sign, base, language, value, read_only))
+            complete[loc, param] = complete.get((loc, param), True) and answered
             if proof is not None:
                 detail, evidence, attack, controls = proof
                 result = self._result(
@@ -339,7 +341,7 @@ class InbandInjectionValidator(Validator):
                 result.attack_artifact_id = attack.artifact_id or ""
                 result.control_artifact_ids = tuple(c.artifact_id for c in controls if c.artifact_id)
                 return result
-            decided += 1 if complete else 0
+        decided = sum(complete.values())
         if not decided:
             unanswered = self._result("skipped", language, "no input answered every probe of this check" + note)
             return await self._by_delay(finding, exchange, language, points, tested, unanswered)
@@ -382,29 +384,28 @@ class InbandInjectionValidator(Validator):
                     break
             if clean is None:
                 continue
-            again = await probe(broken)
-            if again is None or not rx.search(again.body or ""):
-                continue
-            repeats = not read_only or await self._error_follows(probe, rx, broken, clean[0])
+            again: list = []
+            repeats = await self._error_follows(probe, rx, broken, clean[0], again, READ_REPEATS if read_only else _WRITE_REPEATS)
             if repeats is None:
                 return None, False
             if not repeats:
                 continue
             shown = " ".join(error.group(0).split())[:120]
-            return (f"{broken!r} breaks the query's syntax ({shown!r}, HTTP {hit.status}, twice) "
+            return (f"{broken!r} breaks the query's syntax ({shown!r}, HTTP {hit.status}, each time) "
                     f"while {clean[0]!r} does not (HTTP {clean[1].status}).",
                     f"Parser syntax error on an unbalanced value: {shown!r}; absent from the captured "
                     f"request's answer and from the balanced control.",
-                    hit, (clean[1], again)), True
+                    hit, (clean[1], *again)), True
         return None, True
 
     @staticmethod
-    async def _error_follows(probe, rx, broken: str, control: str) -> bool | None:
+    async def _error_follows(probe, rx, broken: str, control: str, again: list, repeats: int) -> bool | None:
         """Whether the error comes with the broken value only, in a random order."""
         async def shows(payload, wanted):
             out = await probe(payload)
+            again.append(out)
             return None if out is None else (rx.search(out.body or "") is not None) == wanted
-        return await follows(lambda: shows(broken, True), lambda: shows(control, False))
+        return await follows(lambda: shows(broken, True), lambda: shows(control, False), order=out_of_step(repeats))
 
     async def _boolean(self, probe, sign, base, language, value, read_only):
         for fam in families(language, value, read_only=read_only):

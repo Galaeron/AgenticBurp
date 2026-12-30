@@ -701,6 +701,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "password_checks_validator.py",
             # P14: the method in the test of the capture's shape; probe_leg.Sender and the run's transport send.
             "export_formula_validator.py", "mail_header_validator.py",
+            # P25: which capture is a SOAP call (a POST) or a write with free text; probe_leg.Sender and value_probe send.
+            "soap_action_validator.py", "xml_value_validator.py",
             # P27: which captured request is an upload or its DELETE (guards), and the check's own upload and removal,
             # sent through run_visitor.PlacedSender and the run's transport.
             "upload_leg.py",

@@ -7,6 +7,8 @@ httpx==0.28.1
 idna==3.19
 # HTTP/2 single-packet sends (harness/wire_raw.py); also in the lock via mitmproxy.
 h2==4.4.1
+# Captured WebSocket messages sent again (harness/socket_client.py); also in the lock via uvicorn[standard].
+websockets==17.1
 pydantic==2.14.4
 pyyaml==6.0.3
 # DNS CNAME queries for the passive subdomain-takeover check (sees a CNAME whose target is NXDOMAIN).

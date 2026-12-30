@@ -254,6 +254,14 @@ class StartCheckTests(unittest.TestCase):
         # Negative control: an unusable marker that is OFF does not refuse the run.
         traffic_marker_check.check_run_start({"traffic_marker": {"enabled": False, "header": "Bad Header"}})
 
+    def test_self_check_with_every_message_switch_on(self):
+        from harness import message_settings
+        on = message_settings.MessageSettings(soap=True, event_streams=True, grpc_web=True, websocket=True)
+        self.addCleanup(message_settings.set_default, message_settings.MessageSettings())
+        message_settings.set_default(on)        # the check runs in a thread of its own, as an analysis finds it
+        traffic_marker_check._CHECKED.clear()
+        self.assertEqual(traffic_marker_check.self_check({}), [])
+
     def test_self_check_names_the_path_that_drops_it(self):
         with mock.patch.object(traffic_marker.Marker, "apply_pairs", lambda self, headers: headers):
             failing = traffic_marker_check.self_check({})

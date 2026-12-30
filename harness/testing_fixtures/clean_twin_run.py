@@ -8,6 +8,7 @@ browser would. Those groups use Chromium when Playwright is installed, else the 
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import unittest
 from collections.abc import Iterable
@@ -21,7 +22,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 import yaml
 
-from harness import browser_driver, cache, global_throttle, identity_headers
+from harness import browser_driver, cache, global_throttle, identity_headers, message_settings, session_import, socket_client
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.testing_fixtures.fake_model import OVER_CLAIMS, OverClaimingModel
@@ -42,6 +43,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks "
            "mail_header mail_command export_formula format_string upload_photo upload_two_kinds upload_active upload_tools "
            "upload_settings upload_archive upload_race desync_http2 desync_length request_capture pseudo_headers parser_disagreement "
+           "reach_metadata reach_services reach_protocols reach_filter soap_action xml_value stream_event "
            "browser_storage").split()
 
 
@@ -101,7 +103,7 @@ class Outcome:
 def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable[str] | None = None) -> dict[str, Any]:
     """The shipped config, scoped to the twin. `active` switches the active checks and writes on;
     `legs` leaves only those legs registered. Short waits: a loopback answer needs no more."""
-    from harness.validators.factory import SPECS
+    from harness.validators.factory import MESSAGE_CHECKS, SPECS, SSRF_REACH
     config: dict[str, Any] = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
     for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         config.setdefault(name, {})["enabled"] = False
@@ -152,6 +154,10 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["session_identity"].update({k: True for k, v in validators["session_identity"].items() if v is False})
         validators["upload_depth"].update({k: True for k, v in validators["upload_depth"].items() if v is False})
         validators["upload_depth"]["callback_timeout"] = 0.4
+        validators["ssrf"].update(dict.fromkeys(SSRF_REACH.values(), True))
+        validators["message_checks"].update(dict.fromkeys(MESSAGE_CHECKS.values(), True))
+        validators["messages"].update(soap=True, grpc_web=True, event_streams=True, connection_seconds=1.0,
+                                      websocket=any(p.group == "protocols" for p in known), read_messages=["getNotice"])
         config.setdefault("engagement", {})["practice_targets"] = [HOST]
         validators["password_checks"].update(enabled=True, pause_seconds=0.0, company="Acme", max_tries_per_login=5)
         config["engagement_terms"]["password_accounts"] = [
@@ -182,6 +188,9 @@ def _exchange(client: httpx.Client, base: str, capture: Capture) -> HttpExchange
     headers = dict(capture.headers)
     if capture.user:
         headers["Authorization"] = f"Bearer {TOKENS[capture.user]}"
+    if capture.said:
+        client.get(base + capture.path, headers=headers)        # the page is there; the messages are those of the recording
+        return _message(base, capture, headers)
     if capture.type:
         headers["Content-Type"] = capture.type
     # A page's own address inside a request: only the running twin knows its port.
@@ -190,6 +199,16 @@ def _exchange(client: httpx.Client, base: str, capture: Capture) -> HttpExchange
     return HttpExchange(url=base + path, method=capture.method, request_headers=headers,
                         request_body=body, response_status=answer.status_code,
                         response_headers=dict(answer.headers), response_body=answer.text)
+
+
+def _message(base: str, capture: Capture, headers: dict[str, str]) -> HttpExchange:
+    """The last message sent, as the import makes it of a browser's recording."""
+    rows = [{"type": way, "time": 1, "opcode": 1, "data": text} for way, text in capture.said]
+    recording = {"log": {"entries": [{"startedDateTime": "2026-12-01T10:00:00Z", "_webSocketMessages": rows,
+                                      "response": {"status": 101, "headers": [], "content": {}},
+                                      "request": {"url": base.replace("http", "ws", 1) + capture.path, "method": "GET",
+                                                  "headers": [{"name": k, "value": v} for k, v in headers.items()]}}]}}
+    return session_import.import_recordings([json.dumps(recording).encode()], target=base, allowed_hosts=[HOST], sockets=True).captures[-1].exchange
 
 
 def captured(twin: Twin, name: str) -> list[HttpExchange]:
@@ -245,6 +264,7 @@ def run_twin(test: unittest.TestCase, names: Iterable[str], *, vulnerable: Itera
     patchers: list[Any] = [mock.patch.object(cache, "_cache", cache.ExchangeCache(db_path=folder / "cache.db"))]
     if not (real_browser and browser_driver.default_driver() is not None):
         patchers.append(mock.patch.object(browser_driver, "default_driver", lambda *a, **k: StandInBrowser()))
+    patchers.append(mock.patch.object(socket_client, "QUIET_SECONDS", 0.05))     # the twin answers at once
     for patcher in patchers:
         patcher.start()
         test.addCleanup(patcher.stop)
@@ -253,6 +273,7 @@ def run_twin(test: unittest.TestCase, names: Iterable[str], *, vulnerable: Itera
                     stats["burst"] if stats["enabled"] else None)
     global_throttle.configure(0)
     test.addCleanup(identity_headers.clear, HOST)
+    test.addCleanup(message_settings.set_default, message_settings.MessageSettings())
     for user in USERS:
         identity_headers.set_identity(HOST, user, {"Authorization": f"Bearer {TOKENS[user]}"})
     with Twin(vulnerable) as twin:

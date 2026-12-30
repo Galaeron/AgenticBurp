@@ -80,6 +80,8 @@ class FactoryTest(unittest.TestCase):
                   "upload_photo",
                   "upload_two_kinds",
                   "upload_active", "upload_tools", "remote_include",
+                  "reach_metadata", "reach_services", "reach_protocols", "reach_filter",
+                  "soap_action", "xml_value", "stream_event",
                   "upload_settings", "upload_archive", "upload_race",
                   "desync_http2", "desync_length", "request_capture",
                   "browser_storage"}

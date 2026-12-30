@@ -99,6 +99,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "two_kind_upload",
     "photo_location",
     "active_upload", "file_tool_fetch", "remote_file_inclusion",
+    # P24, what an SSRF reaches (validators.ssrf):
+    "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
+    # P25, checks of messages (validators.message_checks):
+    "soap_action_mismatch", "xml_value_injection", "stream_event_injection",
     "upload_server_settings", "archive_path_traversal", "upload_race",
     # P23, two servers that cut a request differently:
     "h2_downgrade_smuggling", "ignored_length_smuggling", "request_capture",
@@ -426,6 +430,19 @@ _SYNONYMS: dict[str, str] = {
     "photo location": "photo_location",
     "picture_metadata": "photo_location",
     "picture metadata": "photo_location",
+    # validators.ssrf (P24)
+    "cloud_metadata_read": "cloud_metadata_read",
+    "cloud metadata read": "cloud_metadata_read",
+    "internal_service_reach": "internal_service_reach",
+    "internal service reach": "internal_service_reach",
+    "fetch_protocol_reach": "fetch_protocol_reach",
+    "fetch protocol reach": "fetch_protocol_reach",
+    "fetch_filter_bypass": "fetch_filter_bypass",
+    "fetch filter bypass": "fetch_filter_bypass",
+    # validators.message_checks (P25)
+    "soap_action_mismatch": "soap_action_mismatch", "soap action mismatch": "soap_action_mismatch",
+    "xml_value_injection": "xml_value_injection", "xml value injection": "xml_value_injection",
+    "stream_event_injection": "stream_event_injection", "stream event injection": "stream_event_injection",
     "active_upload": "active_upload",
     "active upload": "active_upload",
     "executable_upload": "active_upload",

@@ -44,16 +44,17 @@ def render(engine: str, text: str, *, loads: bool = True) -> str:
     return re.sub(inert, lambda m: m[1], text)
 
 
-def look_up(name: str, port: int) -> None:
-    """One DNS query for `name` to 127.0.0.1:`port`, as a resolver would pass it on."""
+def look_up(name: str, port: int) -> str:
+    """One DNS query for `name` to 127.0.0.1:`port`, as a resolver would pass it on; the address it gives, "" for none."""
     labels = b"".join(bytes([len(part)]) + part.encode() for part in name.split("."))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(2)
         sock.sendto(b"\x12\x34" + struct.pack(">HHHHH", 0x0100, 1, 0, 0, 0) + labels + b"\0\0\1\0\1", ("127.0.0.1", port))
         try:
-            sock.recv(512)
+            answer = sock.recv(512)
         except OSError:
-            pass
+            return ""
+    return socket.inet_ntoa(answer[-4:]) if answer[6:8] == b"\0\1" else ""
 
 
 def decoded(value: str) -> bytes:
