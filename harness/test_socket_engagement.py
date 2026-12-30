@@ -7,9 +7,9 @@ import random
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from harness import message_settings, socket_client, test_param_dispatch_caller as caller
+from harness import message_settings, second_order, socket_client, test_param_dispatch_caller as caller
 from harness.message_settings import MessageSettings
-from harness.models import Finding
+from harness.models import Finding, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_helpers import per_run_gate_config
 from harness.role_crawl import RoleSession
@@ -77,6 +77,21 @@ class EngagementTests(unittest.TestCase):
             self.assertEqual([f for f in found if f["confirmed"]], [])      # the other account is refused
             self.assertEqual({a for a, t in server.heard if "getOrder" in t}, {"owner", "other"})
             self.assertNotIn("echo", kinds(server))
+
+    def test_the_second_order_plant_writes_to_no_message(self):
+        sent, real = [], second_order.send_through_run
+
+        async def recording(run, method, url, **kw):
+            sent.append((kw["capability"], url))
+            return await real(run, method, url, **kw)
+        with SocketServer() as server, patch.object(second_order, "send_through_run", recording):
+            answer = {"response_status": 200, "response_headers": {"Content-Type": "application/json"}, "response_body": "{}"}
+            seeds = captured(server, {"type": "echo", "name": "anna"}, {"type": "getOrder", "id": 7}) + [
+                HttpExchange(url=server.base + "/notes", method="POST", request_headers=dict(OWNER), request_body='{"name": "a"}', **answer),
+                HttpExchange(url=server.base + "/list", method="GET", request_headers=dict(OWNER), **answer)]
+            engagement(self, server, seeds, legs=("inband_injection",), roles=("owner",))
+        planted = {url for capability, url in sent if capability == "second_order_plant"}
+        self.assertEqual(planted, {server.base + "/notes"})     # the plant ran, and left the message out
 
     def test_off_no_socket_is_opened(self):
         with SocketServer() as server:
