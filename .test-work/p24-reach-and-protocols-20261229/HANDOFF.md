@@ -1,29 +1,71 @@
 # P24 and P25: handoff
 
-**P24 is complete, with two repairs. P25: SOAP values, event streams and WebSocket messages are built, the last also run through a whole
-engagement. Every send has an end in time and size. gRPC-web, the three checks and the clean-twin pages are not begun** (context limit of the
-fourth session).
+**P24 and P25 are complete.** The fifth session built gRPC-web, the three checks of messages and the clean-twin pages. Everything new is off.
 
-## Exact next step (a fresh session, same branch), each pushed before the next
-1. **gRPC-web.** Only the text form (base64, `application/grpc-web-text`) can come from a capture; a binary body arrives as `binary_unsupported`.
-   A module beside `soap_body.py`, asked by `request_inputs` in the same places (`_soap`). Change a field only where the wire type is certain (a
-   length-delimited field that is valid UTF-8 and no message); write the lengths of all enclosing messages and of the frame again. The answer has to be
-   decoded for the proofs too. Real servers: `sonora` with `grpcio`, or `@grpc/grpc-js` behind a proxy.
-2. **Three checks** of their own, each with class, row, CWE and golden files by the contract: SOAPAction and body that disagree (CWE-436; proof: the
-   action's operation answers where the body's is refused, or the reverse; control: both agree; an operation that only reads), XML injection into a
-   value of our own account (proof: a second element of ours is read back as a value of its own; control: the same text escaped), an event of our own
-   in a stream by a line break (proof: our random event arrives as an event of its own; control: the same text without the break).
-   `soap_body.mutate` escapes always, so the second needs a raw way in. Operations from a WSDL for the coverage list only if small.
-3. **Look-alike pages** in the clean twin for messages: SOAP, streams, and a socket that repeats what it gets, one with bound values, one everybody
-   may read. For now they are in `test_message_fields.py` and `test_socket_messages.py`.
-   `test_socket_engagement.py` has the harness for whole runs (`engagement`) and for answers by chance (`Unsteady`): a check of messages
-   that is new belongs in both.
+## Exact next step
+The verifier's part of the contract. No code is open. The owner's questions are at the end.
+
+## Fifth session: gRPC-web, three checks, clean-twin pages
+**gRPC-web** (`validators.messages.grpc_web`), text form only: `harness/grpc_web.py` (frames, fields, answers), `harness/grpc_web_body.py` (inputs).
+- An input is a field of variable length that is UTF-8 text and does not read as a message. One that could be both is left out and named, as are
+  numbers and bytes. What reads as a message is taken for one only where a tag or a length in it is a control character. A field of bytes, or of
+  packed small numbers, that holds nothing but text cannot be told from a text.
+- Changed are the text, the lengths around it and that of the frame; a test compares every other byte.
+- The transport gives the answer as text, with the HTTP status that stands for the gRPC status. `bind_case` does the same for the captured
+  answer. A binary answer, or one without its trailers, stays as it came. Proofs by delay and bursts read it as it came.
+- `admit_hop` shows the rules on addresses, masked values and listed accounts the texts inside the message (`grpc_web.for_policy`).
+
+**In a whole run** SOAP and gRPC-web captures were nobody's before: their headers counted as credentials, and a template kept none.
+`harness/message_inputs.py` keeps SOAPAction, X-Grpc-Web and its Accept, and names the fields as cases, while the switch is on. For the import
+rules `soap_body.py` and `grpc_web_body.py` stand in `harness/`, not in `harness/validators/`.
+
+**Three checks** (`validators.message_checks`):
+| Check | Class, CWE, row | Writes, at most |
+|---|---|---|
+| `soap_action` | `soap_action_mismatch`, 436, AV-SOAP-ACTION-01 | 20 (10, then 5 a side) |
+| `xml_value` | `xml_value_injection`, 91, AV-XML-VALUE-01 | 16 (5, then 5 a side, the captured request) |
+| `stream_event` | `stream_event_injection`, 93, AV-STREAM-EVENT-01 | 16 on a write; on a stream 12 reads, then 8 a side and the captured request |
+
+**Clean twin**: group `protocols`, seven pages: SOAP (two), a record kept as XML, streams (two), gRPC-web, a WebSocket with three messages. The new
+switches are on for every group.
+
+**Repaired on the way**: `build_engagement` is short enough again; `socket_client` is listed among the raw connections, with tests of an excluded
+host, an ended window and the admitted address; `websockets` is named in pyproject.toml; with `event_streams` on, the self-check of the traffic
+marker refused every analysis; the header check judged WebSocket messages by headers they cannot have; the import dropped gRPC-web answers.
+
+### Deviations from the brief
+- `xml_value` does not send raw markup inside a SOAP body, as this file had asked: extra elements there are only another message of the caller,
+  and a server that stores them would be confirmed wrongly. The text travels escaped, in JSON, form or SOAP, and the application must do the
+  joining. The control is the same text escaped once more.
+- `soap_action` knows an answer by its fields, not by its element: the npm package `soap` runs what the action names and calls the answer after
+  the body. Where both operations' answers have the same fields it decides nothing.
+- No operations are read from a WSDL.
+
+### Tried against real software on 127.0.0.1
+| Software | Result |
+|---|---|
+| `sonora` 0.2.3 with `grpcio` 1.86.1 | injectable fields (plain, nested, streamed) confirmed; bound values and the echo not |
+| `spyne`, `soap` (npm) | a gateway that judges by the action before a service that goes by the body (spyne): confirmed; the service that judges for itself, and both forms of `soap`: not |
+| `fast-xml-parser`, `xml2js` (npm) | joined strings confirmed; their own builders not |
+| `express`, `better-sse` (npm) | the value written as it is confirmed; the library not |
+
+### Checks of the fifth session (Python 3.13.18, Linux, the packages of the lock, Playwright 1.63.0)
+| Command | Result |
+|---|---|
+| the touched modules and their neighbours, each alone | OK |
+| `test_message_checks`: 540 servers by chance, by turns, with noise; `test_grpc_web`: 180 more | none confirmed |
+| controls weakened one at a time (six) | a test fails each time; for one the test was added |
+| `ruff check`, `mypy`, `tools/import_rules.py`, the settings stub | clean |
+| golden fixtures | additions only: 651 capability rows, 45 registry routes, 24 cells |
+| `python -m harness.suite full --strict-skips` on b6de94d | running when this was written |
+
+Not run: Windows, Python 3.14, the smoke tier alone, any live target.
 
 **What the Burp extension would have to deliver** (nothing changed there): the messages of a socket with direction, time, type and the handshake
 they belong to; the bytes of a binary body, as base64 with a mark, for gRPC and gRPC-web; the start of an event stream that has not ended.
 
 ## P25, what is there (`validators.messages`, all off, forced off by passive-only)
-- `soap`: `harness/validators/soap_body.py`, asked by `request_inputs`. A field of a captured SOAP 1.1 or 1.2 body is an input for every existing
+- `soap`: `harness/soap_body.py`, asked by `request_inputs`. A field of a captured SOAP 1.1 or 1.2 body is an input for every existing
   check; the rest of the message goes out byte for byte. Header, attributes, empty elements and a message with a document type are no inputs and
   are named as untested. No adapter was needed. A SOAP POST counts as a write, unless the gate itself calls it a read.
 - `event_streams`: `harness/event_streams.py`, hooked into the run's transport. A `text/event-stream` answer is read for `connection_seconds`, at
@@ -181,10 +223,13 @@ Not run: Windows, Python 3.14, any live target.
 
 - New: every send has an end in time and size (`transport.max_seconds_per_answer`, `transport.max_answer_bytes`); a check that got a cut answer
   reports `inconclusive`.
+- New, off: gRPC-web messages in their text form as inputs (`validators.messages.grpc_web`).
+- New, off: three checks of messages (`validators.message_checks`: `soap_action`, `xml_value`, `stream_event`).
+- Fixed: with `validators.messages.event_streams` on, the self-check of the traffic marker refused every analysis.
 - Changed: `inband_injection` needs 18 writes for a verdict on a write (was 12) and repeats its proofs five times a side.
 
 ## Questions for the owner
-1. Is 18 writes for one verdict of `inband_injection` acceptable? Recommended: yes; with 12 the check confirms on chance more often than 1 in 1,000.
-2. `second_order_plant` writes a body of its own field names to a socket message's address, which no socket server can read. Recommended: leave
-   such addresses out of it, in the session that builds gRPC-web.
+1. Should the transport also read gRPC-web answers in the binary form? A server may choose it for itself. Recommended: only when a capture shows it.
+
+Answered: 18 writes for one verdict of `inband_injection` on a write is accepted; the second-order plant leaves socket messages out.
 Answered before: the refusal of metadata addresses holds for every check, also with the switches off; the two made-up control addresses stay.
