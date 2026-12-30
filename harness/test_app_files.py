@@ -325,7 +325,8 @@ class SecretTests(unittest.TestCase):
                 self.assertEqual({s.state for s in read(make.archive({path: text})).secrets}, {LOOKS_LIKE})
         begin, end = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
         for text in (f"if (s.startsWith('{begin}')) return s.endsWith('{end}')", f"{begin}\n" + "A" * 64 + f"\n{end}", f"{begin}\n...\n{end}",
-                     "password: 'Password'", "password: '${PASSWORD}'", "api_key = 'your_api_key_here'", "secret: 'settings.secret'",
+                     "password: 'Password'", "names = ['PasswordMgr', 'HTTPPasswordMgrWithPriorAuthAndDefaultRealm']",
+                     "password_mgr = 'request.HTTPPasswordMgrWithDefaultRealm2(x9)'", "password: '${PASSWORD}'", "api_key = 'your_api_key_here'", "secret: 'settings.secret'",
                      "https://user:pass@shop.test/", "passwordLabel = 'Enter-a-password'"):
             with self.subTest(text):
                 self.assertEqual([s for s in read(text, "a.js").secrets if s.state != LOOKS_LIKE], [])

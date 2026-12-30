@@ -168,7 +168,9 @@ def _filled_in_later(value: str) -> bool:
 
 def _made_up(value: str) -> bool:
     """A generated value or a password with a digit or a sign in it: no word, name, path or sentence."""
-    if value.lower() in _OF_NOTHING or ";" in value or "/" in value and not re.fullmatch(r"[A-Za-z0-9+/=]{32,}", value) or re.fullmatch(r"[A-Za-z_.\-]+|[\d.\-]+", value) and len(value) < 32:
+    if value.lower() in _OF_NOTHING or ";" in value or "/" in value and not re.fullmatch(r"[A-Za-z0-9+/=]{32,}", value) or re.fullmatch(r"[A-Za-z_.\-]+|[\d.\-]{1,31}", value):
+        return False
+    if re.match(r"[A-Za-z_][\w.]*[(\[]", value):        # a call or a place in a list, of code
         return False
     return bool(detector._secret_shaped(value) or random_strings.spans(value) or (len(value) >= 8 and re.search(r"\d", value)
                 and re.search(r"[A-Za-z]", value) and re.search(r"[^\w\-.]", value)))
