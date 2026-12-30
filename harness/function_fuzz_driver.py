@@ -39,7 +39,8 @@ def main():
     job = json.loads(sys.argv[1])
     folder = tempfile.mkdtemp()
     with tarfile.open(fileobj=io.BytesIO(base64.b64decode(job["source"]))) as tar:
-        tar.extractall(folder, filter="data")
+        # The image's Python may be older than the filter; this folder is gone with the container.
+        tar.extractall(folder, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
     sys.path.insert(0, folder)
     os.chdir(folder)
     out, sys.stdout = sys.stdout, sys.stderr        # what the function prints is not a report

@@ -92,7 +92,9 @@ def fuzz(job: dict[str, Any], *, timeout: float = 120.0, launch: Any = in_sandbo
     if not done and last >= 0:
         broke.append((last, "time limit of the whole run" if code is None else f"the interpreter ended (exit code {code})", ""))
     return {"function": f"{job['module']}:{job['function']}", "cases_run": last + 1, "complete": done,
-            "problem": "" if last >= 0 else (err.strip().splitlines() or ["nothing ran"])[-1][:300],
+            "problem": "" if last >= 0 else (
+                f"the image {IMAGE} has no python3: build it again (docs/TOOL_SANDBOX.md)" if code == 127
+                else (err.strip().splitlines() or ["nothing ran"])[-1][:300]),
             "observations": [{"status": "observation", "what": "the rule does not hold" if kind == "rule" else kind,
                               "where": where, "case": number, "rule": job["rule"] if kind == "rule" else "",
                               "input": [repr(a) for a in driver.case(job["kinds"], job["seed"], number)]}

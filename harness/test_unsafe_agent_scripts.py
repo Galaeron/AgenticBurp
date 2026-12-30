@@ -19,12 +19,12 @@ setUpModule, tearDownModule = module_temp_store()
 
 
 class _Launcher:
-    def __init__(self, printed="out"):
-        self.printed, self.calls = printed, []
+    def __init__(self, printed="out", code=0):
+        self.printed, self.code, self.calls = printed, code, []
 
     def __call__(self, argv, **kw):
         self.calls.append((list(argv), kw))
-        return shell.Launch(0, self.printed, "", [{"method": "GET", "decision": "allowed", "reason": "in_scope"}])
+        return shell.Launch(self.code, self.printed, "", [{"method": "GET", "decision": "allowed", "reason": "in_scope"}])
 
 
 class _Case(unittest.IsolatedAsyncioTestCase):
@@ -101,6 +101,11 @@ class WhereItRunsTests(_Case):
             result = (await ex.execute("script", {"code": code, "writes": True})).result
         self.assertEqual(result, {"refused": "refused: the operator said no"})
         self.assertEqual(len(launcher.calls), 1)
+
+    async def test_an_old_image_without_python_is_named(self):
+        ex = self.executor(_Launcher("", code=127))
+        self.assertIn("build it again", (await ex.execute("script", {"code": "print(1)"})).result["problem"])
+        self.assertNotIn("problem", (await ex.execute("script", {"code": "x", "language": "sh"})).result)
 
     async def test_a_code_it_cannot_take(self):
         ex = self.executor(_Launcher())

@@ -56,6 +56,12 @@ class FunctionFuzzTests(unittest.TestCase):
                              (False, what, 1))
         report = function_fuzz.fuzz(self.job(), launch=lambda job, timeout: (1, "", "Traceback\nNo module named x"))
         self.assertEqual((report["observations"], report["problem"]), ([], "No module named x"))
+        report = function_fuzz.fuzz(self.job(), launch=lambda job, timeout: (127, "", "exec: python3: not found"))
+        self.assertIn("build it again", report["problem"])
+
+    def test_the_sandbox_image_has_the_python_both_need(self):
+        dockerfile = Path(function_fuzz.__file__).parent.parent / "docker" / "agent-shell.Dockerfile"
+        self.assertRegex(dockerfile.read_text(encoding="utf-8"), r"install [^&]*\bpython3\b")
 
     def test_the_driver_finds_the_crash_the_rule_and_leaves_the_expected(self):
         # The driver itself, on the fixture above: a process of its own stands in for the container.

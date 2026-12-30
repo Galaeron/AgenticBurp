@@ -1082,6 +1082,8 @@ python -m harness.function_fuzz --source src --function shop.prices:parse --args
 
 A crash, a call that does not end or a broken rule is an observation with the input that made it,
 never a finding. Needs Docker and the `harness/agent-shell:1` image.
+Python scripts and the fuzzer need the `python3` this image now holds: build an older image again
+([TOOL_SANDBOX.md](TOOL_SANDBOX.md)).
 
 ## 5. Data handling (important for client engagements)
 

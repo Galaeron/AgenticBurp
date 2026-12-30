@@ -40,12 +40,13 @@ Manual: USER_MANUAL.md, from "Several iterative agents, and backup models" to "S
 - Backup models: a coordinator with a remote provider, and the unsafe agent.
 - A container tool already running when an address is left out is not stopped.
 - A finding stored first by the role's own model keeps that label when a backup model repeats it.
+- The agent-shell image gained python3: an older image must be built again (named in the result until then).
 - Not run for real: Docker (scripts and fuzzing use a stand-in for the container), any model, any search service.
 
 ## Checks
 Each new module in its own process: test_iterative_workers 14, test_backup_models 16, test_run_knowledge 17,
-test_run_steering 10, test_web_search 9, test_planted_secrets 10, test_unsafe_agent_scripts 9,
-test_function_fuzz 6. One worker: 12 prompts and 8 requests of a loopback sweep are identical to `f634a3a`
+test_run_steering 10, test_web_search 9, test_planted_secrets 10, test_unsafe_agent_scripts 10,
+test_function_fuzz 7. One worker: 12 prompts and 8 requests of a loopback sweep are identical to `f634a3a`
 (compared once by hash; the request list is pinned in the test). ruff, mypy, import rules, error policy, history
 references and the settings stub pass. Smoke and the full suite: see the last lines.
 

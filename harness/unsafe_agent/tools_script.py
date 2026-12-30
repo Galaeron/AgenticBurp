@@ -119,6 +119,8 @@ async def execute(ex: Any, args: dict, ctx: Any) -> Any:
         ex.scripts.kept.append(row)
     outcome.result = {**result, "script": row["script"], "replays": row["replays"],
                       "harness_decided": row["harness_decided"], "note": UNPROVEN}
+    if language == "python" and row["exit_code"] == 127:
+        outcome.result["problem"] = "no python3 in the sandbox image: the operator must build it again; use sh"
     return outcome
 
 
