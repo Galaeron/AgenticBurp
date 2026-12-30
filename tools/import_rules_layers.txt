@@ -176,6 +176,7 @@ harness.ffuf_runner
 harness.outside_tools
 harness.outside_tools.contract
 harness.outside_tools.entries
+harness.outside_tools.garak
 harness.outside_tools.operator_reports
 harness.outside_tools.payload_rules
 harness.outside_tools.readers
@@ -310,6 +311,7 @@ harness.outside_tools.launch
 harness.outside_tools.stage
 harness.platform_pack_run
 harness.engagement_extras
+harness.ai_applications_run
 harness.outside_names
 harness.public_backend_run
 harness.pivot_memory

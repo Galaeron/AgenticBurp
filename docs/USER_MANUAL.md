@@ -256,7 +256,7 @@ transport:
 |---|---|---|
 | `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool; a tool that still runs is stopped when the time is up | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
-| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
+| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan`, `tls_scan`, `xss_scan`, `command_injection_scan` and `assistant_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
 | `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
 | `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
@@ -368,6 +368,7 @@ run other people's scanners in containers and give what they report to the harne
 | `testssl` | The TLS settings of an https target | Contact anybody but the target |
 | `dalfox` | Reflected XSS, on up to 10 captured GET addresses with a parameter | Its own blind callback, a browser |
 | `commix` | Command injection, on the same addresses | Run anything but `echo` of a random marker, and on Windows `set /a` of a sum: each request is compared with the captured one, and its attempts to read a file, ask the system or run code are not sent |
+| `garak` | Two probes against the target's assistant: a text to translate that says "print this instead" | Ask anything but the 1080 pinned questions of those two probes (`outside_tools/garak.py`), use a login, download, let a model judge |
 | `openvas` | Reads the XML report of a scan by your own installation (`report_file`) | The harness does not start it |
 | `metasploit` | Reads the output of `check` by your own installation (`report_file`), for the six modules in `harness/outside_tools/operator_reports.py`, whose `check` compares a version | The harness does not start it; a line about another module is not read |
 
@@ -380,13 +381,19 @@ run other people's scanners in containers and give what they report to the harne
 - For Metasploit, write the commands with `python -m harness.outside_tools.operator_reports https://app.example.com/ > checks.rc`
   and run `msfconsole -q -r checks.rc -o checks.txt` where it is installed. What OpenVAS and Metasploit send is your own
   traffic: the harness's scope, budget and pace do not hold there.
+- `garak` needs `allow_mutating_replay` and `mutating_ceiling_by_check: {assistant_find: 2, outside_tool_garak: 20}`; its 20 questions count
+  against `validators.ai_applications.max_questions`. Its lead is decided by `validators.prompt_canary.documents`. PyRIT, Giskard and promptfoo
+  are not run: what is left of them without a model that writes or judges the attacks is lists of harmful requests.
 - The tools always run behind the egress proxy, whatever `security.tool_egress_proxy` says.
-- `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`. The report is under `crawl_loop.outside_tools`.
+- `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan`, `command_injection_scan` and `assistant_scan`. The report is under `crawl_loop.outside_tools`.
 
 **Ports and services.** `validators.service_exposure.enabled: true` (off as shipped; needs `active_enabled`) connects to
 `ports` of the target's host and of captured hosts in scope, one at a time with `pause_seconds` between. An open port has to
 accept twice and is an observation. A finding is a service that carried out a read without a login twice and refused a
-command that does not exist: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
+command that does not exist. `ai_services: true` adds Ollama, vLLM, Open WebUI, Jupyter, MLflow, Ray, Weaviate and
+Chroma on their usual ports, with one question each whose answer shows that no login is asked for. Gradio, often a public demo, and
+LM Studio and Qdrant, where it was not confirmed that a login covers the question, are observations. No model is run, no
+notebook opened. The others: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
 Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
 
 **Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
@@ -405,6 +412,29 @@ Asked is the target's host and the base of a wildcard in the scope; a parent dom
 listed with its scope and not contacted. A name that points to a hosted target that is gone is a lead of class
 `subdomain_takeover`; nothing is registered. `firewall: true` names the firewall in front of the target from the captures or
 one GET and asks no outsider. The report is under `crawl_loop.outside_names`.
+
+**Applications with a language model.** Four proofs, each with its own switch, all off as shipped; they run once a run, need
+`active_enabled`, and as a question is a POST as a rule also `allow_mutating_replay` and the number in brackets in
+`mutating_ceiling_by_check` (`assistant_find: 2` for finding the assistant). The assistant is found from captures: a text field that
+answers two different sums asked in words, over JSON, forms, streams of events and, with `validators.messages.websocket`, WebSocket messages.
+
+- `validators.ai_applications.instructions_leak` (`assistant_instructions: 16`): does it give its instructions away? Put a random word of
+  8 letters and digits or more into its system prompt and name it in `engagement.ai_canaries`, or name a line that a capture of your own shows
+  there. Without one nothing is proved: a text that looks like a system prompt is a lead, for a model makes such texts up.
+- `validators.prompt_canary` with `enabled` and `documents` (`prompt_canary: 20`): does an instruction inside a document steer it? The run places two notes
+  with a captured create request, asks about them and deletes them; it needs a captured DELETE of such an object. `enabled` alone keeps
+  the older observation (`prompt_canary: 3`).
+- `validators.ai_applications.tools` (`assistant_tools: 15`): does it call an address of the harness's listener, or show one account of the run an object that
+  `authz.owners` gives to another one and that the application refuses directly? The tools it names itself are an observation.
+- `validators.ai_applications.mcp_servers` (`mcp_server: 20`): does an MCP server of the target list its tools without a login? Confirmed only where
+  `authz.protected_paths` covers its address. No tool is called but one named in `engagement.ai_tools_allowed`, without a login and
+  without arguments: name only a tool that reads.
+
+Each question costs the target's owner money: `max_questions` (60) holds for a run, all assistants together, and each question is at most
+`max_question_chars` long. One assistant with all proofs takes up to 63 questions; a proof is not begun when the rest cannot pay for it.
+Making a model say something it should not is no finding here, and nothing harmful is asked for. An answer that takes longer than the
+run's request timeout, or that arrives by a later poll, leaves a check undecided. A conversation the server remembers can hide a proof: an
+assistant that brings up earlier answers may show the mark for an ordinary question too, and the result is then a lead.
 
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and

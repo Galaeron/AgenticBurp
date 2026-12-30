@@ -277,7 +277,7 @@ class ChainLegsMixin:
                 finding = stage.finding_of(lead)
                 exchange = await stage.exchange_for(args.run_context, lead, exchanges)
                 if exchange is None:
-                    finding["not_checked"] = "its address was not requested: it did not answer, or may not be sent"
+                    finding["not_checked"] = stage.why_not_checked(lead)
                 else:
                     await bound.decide_lead(finding, exchange)
                 if finding["confirmed"]:

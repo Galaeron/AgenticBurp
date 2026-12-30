@@ -201,6 +201,8 @@ class EngagementServerErrorsSettings(BaseModel):
 
 class EngagementSettings(BaseModel):
     practice_targets: list[Any]
+    ai_canaries: list[str]
+    ai_tools_allowed: list[str]
     auto_escalate: bool
     max_auto_escalations: int
     driver_execute: bool
@@ -445,6 +447,13 @@ class OutsideToolsDalfoxSettings(BaseModel):
     max_seconds: int
 
 
+class OutsideToolsGarakSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
 class OutsideToolsMetasploitSettings(BaseModel):
     enabled: bool
     report_file: str
@@ -478,6 +487,7 @@ class OutsideToolsSettings(BaseModel):
     testssl: OutsideToolsTestsslSettings
     dalfox: OutsideToolsDalfoxSettings
     commix: OutsideToolsCommixSettings
+    garak: OutsideToolsGarakSettings
     openvas: OutsideToolsOpenvasSettings
     metasploit: OutsideToolsMetasploitSettings
 
@@ -695,6 +705,18 @@ class ValidatorsAccessBypassSettings(BaseModel):
     timeout: int | float
     older_api_versions: bool
     duplicate_parameters: bool
+
+
+class ValidatorsAiApplicationsSettings(BaseModel):
+    instructions_leak: bool
+    tools: bool
+    mcp_servers: bool
+    max_questions: int
+    max_question_chars: int
+    max_fields: int
+    pause_seconds: int | float
+    answer_seconds: int | float
+    enabled: bool | None
 
 
 class ValidatorsArgumentOptionSettings(BaseModel):
@@ -1020,6 +1042,12 @@ class ValidatorsPlatformPacksSettings(BaseModel):
     packs: ValidatorsPlatformPacksPacksSettings
 
 
+class ValidatorsPromptCanarySettings(BaseModel):
+    enabled: bool
+    documents: bool
+    timeout: int | float
+
+
 class ValidatorsPrototypePollutionSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -1081,6 +1109,7 @@ class ValidatorsServiceExposureSettings(BaseModel):
     wait_seconds: int | float
     max_hosts: int
     max_requests: int
+    ai_services: bool
 
 
 class ValidatorsSessionIdentitySettings(BaseModel):
@@ -1144,6 +1173,8 @@ class ValidatorsSettings(BaseModel):
     platform_packs: ValidatorsPlatformPacksSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
+    prompt_canary: ValidatorsPromptCanarySettings
+    ai_applications: ValidatorsAiApplicationsSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
     browser_messages: ValidatorsBrowserMessagesSettings
     client_injection: ValidatorsClientInjectionSettings
@@ -1781,6 +1812,10 @@ def validator_section(validators: ValidatorsSettings, name: Literal['platform_pa
 def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_race']) -> ValidatorsUniquenessRaceSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['one_time_credential']) -> ValidatorsOneTimeCredentialSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['prompt_canary']) -> ValidatorsPromptCanarySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['ai_applications']) -> ValidatorsAiApplicationsSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_lock']) -> ValidatorsOptimisticLockSettings: ...
 @overload

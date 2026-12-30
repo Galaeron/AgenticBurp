@@ -275,6 +275,11 @@ def _outside_application_only(_endpoint: dict) -> tuple[bool, str]:
     return False, "runs once per engagement on the host's ports or at a key's issuer, not per endpoint"
 
 
+def _assistant_only(_endpoint: dict) -> tuple[bool, str]:
+    """The checks of applications with a language model run once per engagement (ai_applications_run)."""
+    return False, "runs once per engagement on the target's assistant or MCP server, not per endpoint"
+
+
 def _platform_only(_endpoint: dict) -> tuple[bool, str]:
     """platform_packs runs once per engagement on the application's origin: no endpoint has a cell for it."""
     return False, "runs once per engagement on the application's origin, not per endpoint"

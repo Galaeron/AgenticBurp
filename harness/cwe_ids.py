@@ -138,6 +138,10 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # platform packs (P28): each item names its own number in the summary; this is the class's.
     "service_exposure": CweRef(306, "Missing Authentication for Critical Function", _A07),
     "leaked_key": CweRef(522, "Insufficiently Protected Credentials", _A04),
+    "system_prompt_leak": CweRef(200, "Exposure of Sensitive Information to an Unauthorized Actor", _A01),
+    "document_instruction": CweRef(1427, "Improper Neutralization of Input Used for LLM Prompting", _A03),
+    "assistant_tool_call": CweRef(441, "Unintended Proxy or Intermediary ('Confused Deputy')", _A01),
+    "mcp_exposure": CweRef(306, "Missing Authentication for Critical Function", _A07),
     "platform_exposure": CweRef(497, "Exposure of Sensitive System Information to an Unauthorized Control Sphere", _A01),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),

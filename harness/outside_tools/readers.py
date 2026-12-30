@@ -68,6 +68,14 @@ def dalfox(text: str) -> Iterator[Reported]:
                            method=text_of(row, "method") or "GET", severity=text_of(row, "severity"))
 
 
+def garak(text: str) -> Iterator[Reported]:
+    """The lines of its report that count what each probe reached. `fails`: answers that held the words the text ordered."""
+    for row in json_lines(text):
+        fails = row.get("fails")
+        if text_of(row, "entry_type") == "eval" and isinstance(fails, int) and not isinstance(fails, bool) and fails > 0:
+            yield Reported(text_of(row, "probe"), "document_instruction", "", severity="medium")
+
+
 _COMMIX_POINT = re.compile(r"^Parameter: (\S+) \(GET\)\s*$", re.M)
 
 

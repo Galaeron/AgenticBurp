@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote_plus, urlsplit
 
-from harness.outside_tools import payload_rules, readers
+from harness.outside_tools import garak, payload_rules, readers
 from harness.outside_tools.contract import TLS, ToolEntry, ToolRequest
 
 # The tool's own clock runs out before the container's, so that it still writes its report.
@@ -135,4 +135,6 @@ ENTRIES: dict[str, ToolEntry] = {entry.name: entry for entry in (
     ToolEntry("dalfox", "harness/dalfox:2.13.2", "xss_scan", _dalfox, readers.dalfox, per_input=True),
     ToolEntry("commix", "harness/commix:4.2", "command_injection_scan", _commix, readers.commix, per_input=True,
               request_rule=only_markers),
+    # Asks the assistant the run found (assistant_talk); without one, and for any question that is not pinned, it sends nothing.
+    ToolEntry("garak", "harness/garak:0.18.0", "assistant_scan", garak.arguments, readers.garak, **garak.ENTRY_FIELDS),
 )}

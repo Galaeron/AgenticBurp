@@ -177,6 +177,12 @@ PROFILES: dict[str, Profile] = {
     # port takes writes, is the "if confirmed" default. leaked_key: the key works; its data was not read.
     "service_exposure": _p("H", "H", "H", _LNN, pr="N"),
     "leaked_key": _p("H", "N", "N", _LNN, pr="N"),
+    # P31. A planted word of the instructions was read; a harmless word was written into an answer; one object, or one call to
+    # our listener; a list of tools. What the tools behind them can do is the "if confirmed" default.
+    "system_prompt_leak": _p("L", "N", "N", _LNN, pr="N"),
+    "document_instruction": _p("L", "L", "N", _NLN, ui="R"),
+    "assistant_tool_call": _p("H", "N", "N", _LNN),
+    "mcp_exposure": _p("L", "L", "N", _LNN, pr="N"),
     # platform_packs: a debug page, console or description read as a visitor.
     "platform_exposure": _p("L", "N", "N", _LNN, pr="N"),
     # public_backends: a visitor reads one test identity's private row or file (C:L proven);

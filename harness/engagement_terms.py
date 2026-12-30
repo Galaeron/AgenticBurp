@@ -71,7 +71,7 @@ PHASES: tuple[str, ...] = ("recon", "scanning", "exploitation")
 # External tool categories tool_runner launches (ffuf_runner, validators/sqlmap, outside_tools).
 TOOL_CATEGORIES: frozenset[str] = frozenset({"content_discovery", "sql_injection",
                                              "vulnerability_scan", "tls_scan", "xss_scan",
-                                             "command_injection_scan"})
+                                             "command_injection_scan", "assistant_scan"})
 
 KEY_ISSUERS: frozenset[str] = frozenset({"github", "gitlab", "slack", "stripe", "aws"})
 OUTSIDE_SERVICES: frozenset[str] = frozenset({"certificate_logs", "dns", "web_archive", "github_search", "breaches"})

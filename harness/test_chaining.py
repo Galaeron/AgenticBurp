@@ -221,6 +221,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "workflow_circumvention",
         # A service of the host, a key of another company (P37): standalone classes, no rule yet.
         "service_exposure", "leaked_key",
+        # Applications with a language model (P31): standalone classes, no rule yet.
+        "system_prompt_leak", "document_instruction", "assistant_tool_call", "mcp_exposure",
         # A setting of a known platform (platform_packs): a standalone class, no rule yet.
         "platform_exposure",
         # A hosted back end read as a visitor (public_backends): a standalone class, no rule yet.
