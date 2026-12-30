@@ -16,7 +16,7 @@ from harness.validators.base import ValidationResult, Validator
 from .odd_inputs import OWNERS, PEOPLE, TOKENS, App, InProcess, Page, asked, written
 
 GATE = {"active_enabled": True, "allow_mutating_replay": True}
-LEGS = ("query_injection", "type_confusion", "repeated_parameters")
+LEGS = ("query_injection", "type_confusion", "repeated_parameters", "parser_disagreement")
 
 
 def capture(base: str, page: Page, path: str, *, method: str = "GET", query: Iterable[tuple[str, str]] = (),

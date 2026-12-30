@@ -576,14 +576,20 @@ Three switches, each also needs `active_enabled`:
   the objects Elasticsearch and a DynamoDB scan filter take where a JSON field holds a string.
 - `validators.type_confusion.enabled`: one JSON field of a read as another type, and the password field of the
   declared login of an identity the run owns.
+- `validators.pseudo_headers.enabled`: a page one identity is refused (401, 403) opens when the HTTP/2 headers `:path`, `:authority`,
+  `:scheme` and `Host` disagree. Needs HTTPS or `transport.http2`, and a second identity that may read the page; without one it is a
+  lead. Reads only. Every address the headers name must be in scope, so name a second host of the target in the scope to have it tried.
 - `validators.repeated_parameters.enabled`: one name twice, where a value is refused alone and gets through beside
   another. The result also says which of two values the application uses.
+- `validators.parser_disagreement.enabled`: one request that two parsers read differently: a JSON field twice, two `Content-Type`
+  headers over a body that is JSON and a form at once, a path that climbs from the caller's own object to another one. It asks only
+  for objects of another identity of the run (`authz.owners`, or a capture of that identity).
 
-The last two compare what comes back with who owns it: declare `authz.owners`, or give the run captures of a second
+The last three compare what comes back with who owns it: declare `authz.owners`, or give the run captures of a second
 identity. Without either, most inputs are reported as not tested. For the login, set `transport.session_probe.path` to a
 page of the account (or capture one), so that a guest's session is not taken for the account's. They read; a captured POST search or the login also needs
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
-`type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
+`type_confusion`, `repeated_parameters`, `parser_disagreement`); below 12 to 20 they do not start. See `docs/WRITE_CHECKS.md`.
 
 ### Values that change a mail, a mail command, an export or an output format (off by default)
 

@@ -41,7 +41,7 @@ _WRITES = ("sequence stored_xss inband_injection nosql csrf file_upload client_t
            "code_eval argument_option page_directives execution_proof oauth_flow reset_flow "
            "session_puzzling parallel_sessions computable_ids lookalike_name captcha_bypass passkey password_checks "
            "mail_header mail_command export_formula format_string upload_photo upload_two_kinds upload_active upload_tools "
-           "upload_settings upload_archive upload_race "
+           "upload_settings upload_archive upload_race desync_http2 desync_length request_capture pseudo_headers parser_disagreement "
            "browser_storage").split()
 
 
@@ -134,7 +134,11 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
             validators[name].update(enabled=True, timeout=0.1)   # a loopback fetch ends before its answer
         validators["query_injection"].update(enabled=True, more_languages=True)
         validators["type_confusion"]["enabled"] = validators["repeated_parameters"]["enabled"] = True
+        validators["parser_disagreement"]["enabled"] = True
         validators["oauth"]["complete_flows"] = True
+        validators["padding_oracle"].update(enabled=True, seconds_between_requests=0.0)
+        validators["weak_cipher"].update(enabled=True, seconds_between_requests=0.0)
+        validators["pseudo_headers"].update(enabled=True, seconds_between_requests=0.0)
         validators["reset_flow"]["enabled"] = True
         validators["mail_header"]["enabled"] = validators["export_formula"]["enabled"] = True
         for name in ("mail_command", "format_string"):
@@ -152,6 +156,8 @@ def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable
         validators["password_checks"].update(enabled=True, pause_seconds=0.0, company="Acme", max_tries_per_login=5)
         config["engagement_terms"]["password_accounts"] = [
             {"login": f"http://{HOST}:{port}/{p.name}/login", "account": LISTED[p.name]} for p in known if p.name in LISTED]
+        if any(p.group == "framing" for p in known):
+            validators["http_request_smuggling"].update(http2_downgrade=True, ignored_length=True, early_answer=True, request_capture=True)
         if any(p.group == "upload_folders" for p in known):
             config["engagement"]["practice_targets"] = [{"host": HOST, "resettable": True}]
         for name in ("browser_xss", "dom_xss"):

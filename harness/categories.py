@@ -100,6 +100,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "photo_location",
     "active_upload", "file_tool_fetch", "remote_file_inclusion",
     "upload_server_settings", "archive_path_traversal", "upload_race",
+    # P23, two servers that cut a request differently:
+    "h2_downgrade_smuggling", "ignored_length_smuggling", "request_capture",
+    # P26, encrypted values and parsers:
+    "padding_oracle", "weak_cipher", "pseudo_header_bypass", "parser_disagreement",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -227,6 +231,18 @@ _SYNONYMS: dict[str, str] = {
     "cl.te": "http_request_smuggling",
     "te.cl": "http_request_smuggling",
     "te.te": "http_request_smuggling",
+    "h2_downgrade_smuggling": "h2_downgrade_smuggling", "h2 downgrade smuggling": "h2_downgrade_smuggling",
+    "h2.cl": "h2_downgrade_smuggling", "h2.te": "h2_downgrade_smuggling",
+    "ignored_length_smuggling": "ignored_length_smuggling", "ignored length smuggling": "ignored_length_smuggling",
+    "cl.0": "ignored_length_smuggling", "0.cl": "ignored_length_smuggling", "double desync": "ignored_length_smuggling",
+    "request_capture": "request_capture", "request capture": "request_capture",
+    "padding_oracle": "padding_oracle", "padding oracle": "padding_oracle", "cbc padding oracle": "padding_oracle",
+    "pseudo_header_bypass": "pseudo_header_bypass", "pseudo header bypass": "pseudo_header_bypass",
+    "http/2 pseudo-header": "pseudo_header_bypass",
+    "parser_disagreement": "parser_disagreement", "parser disagreement": "parser_disagreement",
+    "interpretation conflict": "parser_disagreement",
+    "weak_cipher": "weak_cipher", "weak cipher": "weak_cipher", "ecb mode": "weak_cipher", "weak encryption of a value": "weak_cipher", "constant iv": "weak_cipher",
+    "response queue poisoning": "request_capture", "response_queue_poisoning": "request_capture",
     "web_cache_poisoning": "web_cache_poisoning",
     "web cache poisoning": "web_cache_poisoning",
     "cache poisoning": "web_cache_poisoning",

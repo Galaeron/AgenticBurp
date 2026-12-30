@@ -61,6 +61,20 @@ def _value_probe(s: Any, f: "ValidatorFactory") -> dict:
             "max_inputs": int(setting(s, "max_inputs", 20))}
 
 
+def _weak_cipher(s: Any, f: "ValidatorFactory") -> dict:
+    return {**_padding_oracle(s, f), "max_requests_per_input": int(setting(s, "max_requests_per_input", 6))}
+
+
+def _pseudo_headers(s: Any, f: "ValidatorFactory") -> dict:
+    return {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 5.0), "max_requests": int(setting(s, "max_requests", 60)),
+            "seconds_between_requests": max(0.0, float(setting(s, "seconds_between_requests", 0.2)))}
+
+
+def _padding_oracle(s: Any, f: "ValidatorFactory") -> dict:
+    return {**_value_probe(s, f), "max_requests_per_input": int(setting(s, "max_requests_per_input", 18)),
+            "seconds_between_requests": max(0.0, float(setting(s, "seconds_between_requests", 0.2)))}
+
+
 def _jwt_forge(s: Any, f: "ValidatorFactory") -> dict:
     kwargs = _scoped(10.0)(s, f)
     if setting(s, "key_sources", False) is True:
@@ -125,6 +139,9 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
 UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds", "upload_active": "active_content",
                 "upload_tools": "file_tools", "remote_include": "remote_include",
                 "upload_settings": "server_settings", "upload_archive": "archive_paths", "upload_race": "upload_race"}
+# leg -> its switches in validators.http_request_smuggling; one of them is enough.
+DESYNC = {"desync_http2": ("http2_downgrade",), "desync_length": ("ignored_length", "early_answer"),
+          "request_capture": ("request_capture",)}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
                     **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
@@ -132,6 +149,11 @@ _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESS
 
 def _session_identity(_section, factory) -> dict:
     settings = importlib.import_module("harness.validators.run_visitor").Settings.of(factory.section("session_identity"))
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
+def _desync(_section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.desync_leg").DesyncSettings.of(factory.section("http_request_smuggling"))
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
 
 
@@ -185,6 +207,10 @@ SPECS: dict[str, _Spec] = {
                                lambda s, f: {"timeout": _t(s, 30.0), "raw_wire": s.raw_wire,
                                              "max_redirects": _redirects(0)(s),
                                              "allowed_hosts": f.allowed_hosts}),
+    # P23, two servers that cut a request differently; each has its switch in validators.http_request_smuggling. Default off.
+    "desync_http2": (".desync_http2_validator:DesyncHttp2Validator", _desync),
+    "desync_length": (".desync_length_validator:DesyncLengthValidator", _desync),
+    "request_capture": (".request_capture_validator:RequestCaptureValidator", _desync),
     "web_cache_poisoning": (".web_cache_poisoning_validator:WebCachePoisoningValidator",
                             lambda s, f: {"timeout": _t(s, 15.0),
                                           "max_redirects": _redirects(5)(s),
@@ -216,6 +242,9 @@ SPECS: dict[str, _Spec] = {
     "export_formula": (".export_formula_validator:ExportFormulaValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "restore_routes": f.validators.write_integrity.restore_routes or ()}),
     "format_string": (".format_string_validator:FormatStringValidator", _value_probe),
+    "padding_oracle": (".padding_oracle_validator:PaddingOracleValidator", _padding_oracle),
+    "weak_cipher": (".weak_cipher_validator:WeakCipherValidator", _weak_cipher),
+    "pseudo_headers": (".pseudo_headers_validator:PseudoHeadersValidator", _pseudo_headers),
     # P27, what an uploaded file really does; each has its switch in validators.upload_depth. Default off.
     "upload_photo": (".upload_photo_validator:UploadPhotoValidator", _upload_depth),
     "upload_two_kinds": (".upload_two_kinds_validator:UploadTwoKindsValidator", _upload_depth),
@@ -407,6 +436,8 @@ SPECS: dict[str, _Spec] = {
                        lambda s, f: {"allowed_hosts": f.allowed_hosts}),
     "repeated_parameters": (".repeated_parameters_validator:RepeatedParametersValidator",
                             lambda s, f: {"allowed_hosts": f.allowed_hosts}),
+    "parser_disagreement": (".parser_disagreement_validator:ParserDisagreementValidator",
+                            lambda s, f: {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0)}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
     "security_headers": (".security_headers_validator:SecurityHeadersValidator", lambda s, f: {}),
@@ -451,7 +482,7 @@ _DEFAULT_OFF = frozenset({
     "client_injection",
     "code_eval", "argument_option", "page_directives",
     "type_confusion", "repeated_parameters", "browser_isolation", "oauth_flow", "reset_flow", "password_checks",
-    "mail_header", "mail_command", "export_formula", "format_string", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
+    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "pseudo_headers", "parser_disagreement", "browser_storage", *SESSION_IDENTITY, *UPLOAD_DEPTH})
 
 
 def validator_class(name: str):
@@ -500,6 +531,10 @@ class ValidatorFactory:
         if name in _SHARED_SECTIONS:    # each is a switch of one section
             section, switch = _SHARED_SECTIONS[name]
             return getattr(self.section(section), switch, None) is True \
+                and self.section(name).enabled is not False
+        if name in DESYNC:
+            shared = self.section("http_request_smuggling")
+            return any(getattr(shared, switch, None) is True for switch in DESYNC[name]) \
                 and self.section(name).enabled is not False
         if name == "oauth_flow":        # a part of the oauth section, not one of its own
             return self.section("oauth").complete_flows is True and self.section(name).enabled is not False

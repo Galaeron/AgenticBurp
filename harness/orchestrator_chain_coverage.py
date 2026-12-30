@@ -47,7 +47,8 @@ _REGISTRY_LEGS = ("sqlmap", "csp", "cors", "header_injection", "http_request_smu
                   "mail_header", "mail_command", "export_formula", "format_string",
                   "upload_photo", "upload_two_kinds", "upload_active", "upload_tools", "remote_include",
                   "browser_storage",
-                  "upload_settings", "upload_archive", "upload_race")
+                  "upload_settings", "upload_archive", "upload_race",
+                  "desync_http2", "desync_length", "request_capture", "padding_oracle", "weak_cipher", "pseudo_headers", "parser_disagreement")
 
 
 def _pid(r):

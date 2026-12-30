@@ -730,6 +730,13 @@ class ValidatorsHttpRequestSmugglingSettings(BaseModel):
     timeout: int | float
     max_redirects: int
     raw_wire: bool
+    http2_downgrade: bool
+    ignored_length: bool
+    early_answer: bool
+    request_capture: bool
+    answer_timeout: int | float
+    seconds_between_rounds: int | float
+    max_requests: int
 
 
 class ValidatorsIdentityDriftSettings(BaseModel):
@@ -801,11 +808,24 @@ class ValidatorsOptimisticLockSettings(BaseModel):
     token_required_paths: list[Any]
 
 
+class ValidatorsPaddingOracleSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    seconds_between_requests: int | float
+
+
 class ValidatorsPageDirectivesSettings(BaseModel):
     enabled: bool
     timeout: int | float
     max_requests_per_input: int
     max_inputs: int
+
+
+class ValidatorsParserDisagreementSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
 
 
 class ValidatorsPasswordChecksSettings(BaseModel):
@@ -858,6 +878,13 @@ class ValidatorsPlatformPacksSettings(BaseModel):
 class ValidatorsPrototypePollutionSettings(BaseModel):
     enabled: bool
     timeout: int | float
+
+
+class ValidatorsPseudoHeadersSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests: int
+    seconds_between_requests: int | float
 
 
 class ValidatorsPublicBackendsSettings(BaseModel):
@@ -968,6 +995,7 @@ class ValidatorsSettings(BaseModel):
     browser_storage: ValidatorsBrowserStorageSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
+    parser_disagreement: ValidatorsParserDisagreementSettings
     oauth: ValidatorsOauthSettings
     session_identity: ValidatorsSessionIdentitySettings
     password_checks: ValidatorsPasswordChecksSettings
@@ -977,6 +1005,9 @@ class ValidatorsSettings(BaseModel):
     export_formula: ValidatorsExportFormulaSettings
     upload_depth: ValidatorsUploadDepthSettings
     format_string: ValidatorsFormatStringSettings
+    padding_oracle: ValidatorsPaddingOracleSettings
+    weak_cipher: ValidatorsWeakCipherSettings
+    pseudo_headers: ValidatorsPseudoHeadersSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -1042,6 +1073,14 @@ class ValidatorsVerbTamperSettings(BaseModel):
     enabled: bool
     timeout: int | float
     try_mutating_methods: bool
+
+
+class ValidatorsWeakCipherSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    seconds_between_requests: int | float
 
 
 class ValidatorsWebCacheDeceptionSettings(BaseModel):
@@ -1533,6 +1572,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['type_confus
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['parser_disagreement']) -> ValidatorsParserDisagreementSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['session_identity']) -> ValidatorsSessionIdentitySettings: ...
@@ -1550,6 +1591,12 @@ def validator_section(validators: ValidatorsSettings, name: Literal['export_form
 def validator_section(validators: ValidatorsSettings, name: Literal['upload_depth']) -> ValidatorsUploadDepthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['padding_oracle']) -> ValidatorsPaddingOracleSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['weak_cipher']) -> ValidatorsWeakCipherSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['pseudo_headers']) -> ValidatorsPseudoHeadersSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

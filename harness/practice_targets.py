@@ -22,7 +22,8 @@ __all__ = ["PRACTICE_ONLY", "can_be_reset", "config_problems", "is_practice_targ
 
 # The capabilities (validator names) that never send anywhere else.
 PRACTICE_ONLY = frozenset({
-    "upload_active", "upload_settings", "upload_archive", "upload_tools", "upload_race", "remote_include"})
+    "upload_active", "upload_settings", "upload_archive", "upload_tools", "upload_race", "remote_include",
+    "request_capture"})
 
 _NAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)*")
 

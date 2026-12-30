@@ -650,20 +650,20 @@ and DELETE are never replayed.
 
 Tests: `harness/test_value_probes.py`, `harness/test_clean_twin_values.py`.
 
-## Odd types and repeated names (`validators.type_confusion`, `validators.repeated_parameters`, off by default)
+## Odd types and repeated names (`validators.type_confusion`, `validators.repeated_parameters`, `validators.parser_disagreement`, off by default)
 
-Both read. Two of their requests are writes to the gate and need `allow_mutating_replay` and an entry in
+All read. Two of their requests are writes to the gate and need `allow_mutating_replay` and an entry in
 `mutating_ceiling_by_check`:
 
 - a POST search, only when its capture shows one (`probe_inputs.not_a_search`): `type_confusion` needs 12,
-  `repeated_parameters` 14, `query_injection` 15. The closing repeats count, so 20 (the hard limit) gives the full proof;
+  `repeated_parameters` 14, `query_injection` 15, `parser_disagreement` 20 (up to ten to look, five times each way to close). The closing repeats count, so 20 (the hard limit) gives the full proof;
 - the declared login of an identity the run owns (`role.login`, JSON): `type_confusion` needs 16 and uses at most 20. Only
   the password field changes. It confirms only when the session it got is shown to be that account's: a JWT with the same
   `sub`, or the answer of `transport.session_probe.path` or of a captured GET of that identity (GETs, outside the
   ceiling). The answer has to name the account, be a `/me`, or differ for another identity of the run; else a lead. A right login goes out between the wrong ones and again at the end; when that
   last one fails, the result says `LEFT CHANGED` (the account may be locked). The sessions it opened are left to expire.
 
-Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.
+Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_parser_disagreement.py`, `harness/test_query_more_languages.py`.
 
 ## The password-reset flow (`validators.reset_flow`, off by default)
 
@@ -867,3 +867,16 @@ Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `har
 `harness/test_upload_depth_practice.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`, `harness/test_remote_include.py`,
 `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,
 `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+
+## Two servers that cut a request differently (`validators.http_request_smuggling`)
+
+| Check | Where | Writes | What stays | Least entry |
+|---|---|---|---|---|
+| `desync_http2` | any target in scope, over HTTP/2 | a form for each of 3 forms, 16 more to confirm | nothing | 19 |
+| `desync_length` | any target in scope | CL.0: 1, 17 more to confirm; 0.CL: 1 to see an early answer, 2, 16 more to confirm | nothing | 20 |
+| `request_capture` | practice targets | at most 20 | nothing; a connection that could not be put in order is named first in the result (LEFT CHANGED) | 20 |
+
+The forms go to an address that was captured with GET, without credentials, and carry no field of the application. The hidden request
+is always a GET, and policy, scope and the gate decide about it like about any other. Use them only where the owner agreed to it: on a
+front server that shares its connections between clients, one hidden request can reach somebody else before the check sees the
+sharing. It stops then (`unsafe_to_repeat`), and it stops at any answer that is not its own, of which it keeps nothing.

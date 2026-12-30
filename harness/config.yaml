@@ -1527,6 +1527,17 @@ validators:
     timeout: 30.0
     max_redirects: 0
     raw_wire: false
+    # Two servers that cut a request differently (CWE-444), by a hidden GET for a random address that must answer our own next
+    # request on the same connection. All off. Each needs active_enabled, allow_mutating_replay and an entry in
+    # mutating_ceiling_by_check (in brackets). A front server that shares its connections between clients ends the check with a
+    # lead (unsafe_to_repeat): a hidden request could reach somebody else there. See docs/WRITE_CHECKS.md.
+    http2_downgrade: false         # HTTP/2 in front, HTTP/1.1 behind (desync_http2: 19); HTTPS, or transport.http2
+    ignored_length: false          # CL.0: the server behind ignores a body's length (desync_length: 20)
+    early_answer: false            # 0.CL and double desync, only where an address answers before it read the body (desync_length: 20)
+    request_capture: false         # practice: one client's request read or answered by another (request_capture: 20)
+    answer_timeout: 5.0            # seconds to wait for each answer; a missing one is a lead, never a proof
+    seconds_between_rounds: 0.2    # also the least
+    max_requests: 140              # for one address and check; at most 200
   # Web cache deception proof (WSTG-CONF-13), run by the web_cache_poisoning leg on a run
   # identity's own GET: opens the page at a random URL such as /account/<random>.css as that
   # identity, then with no credentials, plus a control URL nobody opened. Confirms only when
@@ -1775,6 +1786,13 @@ validators:
   # at least). The same limits. Off by default.
   repeated_parameters:
     enabled: false
+  # One request that two parsers read differently (CWE-436): a JSON field twice, two Content-Type headers over a body of both kinds, a
+  # path that climbs from the caller's own object to another one. Only objects of another identity of the run. GETs (32 requests at most
+  # for an input), and a POST search the capture shows, which also needs allow_mutating_replay and
+  # mutating_ceiling_by_check.parser_disagreement: 20 (all 20 are needed). 20 inputs a run. Off by default.
+  parser_disagreement:
+    enabled: false
+    timeout: 10.0
   # OAuth and OpenID Connect. The first three lines are the old check (one captured request, one changed
   # redirect_uri). complete_flows finishes the flows of the clients the captures show, with accounts the run
   # owns (a declared login or a stored session at the authorization server), and tries what the right client
@@ -1882,6 +1900,30 @@ validators:
     timeout: 5.0
     max_requests_per_input: 12
     max_inputs: 20
+  # Whether a wrong padding of an encrypted value is answered in another way than a right one (WSTG-CRYP-02, CWE-649). It
+  # decrypts nothing. Query parameters of a GET whose value decodes to whole blocks; 18 requests an input, 16 more to confirm.
+  padding_oracle:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 18     # also the most; 8 more where blocks of 16 show nothing and blocks of 8 fit too
+    max_inputs: 20
+    seconds_between_requests: 0.2
+  # Values made with weak cryptography (CWE-327): a text of ours comes back encrypted in ECB or with a constant IV, or a value
+  # the application checks is a plain hash of another field. Query parameters of a GET; 1 to 4 requests an input, 16 more to confirm.
+  weak_cipher:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 6      # also the most
+    max_inputs: 20
+    seconds_between_requests: 0.2
+  # A refused page (401, 403) that opens when HTTP/2 pseudo-headers disagree with each other or with Host (CWE-444). Reads only, on
+  # HTTPS or with transport.http2. Every address such a header names must be in scope and allowed. 9 to 20 requests, 16 more to
+  # confirm; confirms only where another identity of the run may read the page.
+  pseudo_headers:
+    enabled: false
+    timeout: 5.0
+    max_requests: 60               # for one address; also the most
+    seconds_between_requests: 0.2
 
 # A mailbox of the run's own (harness/mail_sink.py), for the checks whose proof is a mail that arrived. Off
 # by default: no port is opened. Set exactly one of listen, folder and catcher. Only the addresses declared

@@ -127,6 +127,7 @@ class Records:
 
     def __init__(self, run, ownership, exchange: HttpExchange, name: str, value: Any):
         self.run, self.exchange, self.name, self.value = run, exchange, name, value
+        self.in_path = False                # the input is a part of the path: `value_in` compares the addresses itself
         self.own: dict | None = None        # the first record of the captured request's answer
         self.base: list[dict] = []
         self.ledger = self._ledger(ownership)
@@ -225,10 +226,13 @@ class Records:
         return found
 
     # -- what the caller may not have -----------------------------------------------------------
-    def wanted(self, value_in: Callable[[HttpExchange], Any]) -> list[Wanted]:
-        """At most MAX_WANTED values to ask for; `value_in` reads this input of another capture."""
+    def wanted(self, value_in: Callable[[HttpExchange], Any], *, run_accounts: bool = False) -> list[Wanted]:
+        """At most MAX_WANTED values to ask for; `value_in` reads this input of another capture.
+        `run_accounts`: only what belongs to another identity of the run."""
         found: dict[str, Wanted] = {}
         for want in (*self._by_owner(), *self._by_capture(value_in)):
+            if run_accounts and not self.run_identity(want.account):
+                continue
             known = found.get(str(want.value))
             found[str(want.value)] = want if known is None else replace(
                 known, gives=partial(_either, known.gives, want.gives))
@@ -267,7 +271,7 @@ class Records:
         mine = self._credentials(self.exchange)
         prop, _how = g.map_property(self.name, str(self.value), self.base) if self.base else ("", "")
         for other in captured(self.run):
-            value = value_in(other) if same_address(other, self.exchange) else None
+            value = value_in(other) if self.in_path or same_address(other, self.exchange) else None
             if value is None or type(value) is not type(self.value) or str(value) in ("", str(self.value)):
                 continue
             status = other.response_status or 0

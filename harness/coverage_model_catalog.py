@@ -12,6 +12,8 @@ from harness.coverage_model_catalog_browser import BROWSER_CHECKS
 from harness.coverage_model_catalog_inputs import INPUT_ROWS
 from harness.coverage_model_catalog_isolation import ISOLATION_ROWS
 from harness.coverage_model_catalog_storage import STORAGE_ROWS
+from harness.coverage_model_catalog_desync import DESYNC_ROWS
+from harness.coverage_model_catalog_crypto import CRYPTO_ROWS
 from harness.coverage_model_catalog_uploads import UPLOAD_ROWS
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
@@ -39,7 +41,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           specific_classes=(
               "tls", "ssl", "ssl/tls", "weak tls", "weak_tls", "tls configuration",
               "tls_configuration", "tls misconfiguration", "tls_misconfiguration",
-              "weak cipher", "weak_cipher", "weak ciphers", "weak_ciphers",
+              "weak ciphers", "weak_ciphers",
           )),
     Check("WSTG-CONF-07", "HTTP Strict Transport Security", Phase.DOMAIN,
           "misconfig", _always_applicable, "crypto",
@@ -1170,6 +1172,6 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
 })
 CHECK_CATALOG = tuple(
     dataclasses.replace(c, caller_independent=True) if c.id in _CALLER_INDEPENDENT_CHECKS else c
-    for c in CHECK_CATALOG + INPUT_ROWS + ISOLATION_ROWS + STORAGE_ROWS + UPLOAD_ROWS)
+    for c in CHECK_CATALOG + INPUT_ROWS + ISOLATION_ROWS + STORAGE_ROWS + UPLOAD_ROWS + DESYNC_ROWS + CRYPTO_ROWS)
 
 CHECKS_BY_ID: dict[str, Check] = {c.id: c for c in CHECK_CATALOG}

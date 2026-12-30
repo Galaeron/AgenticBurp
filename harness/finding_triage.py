@@ -239,6 +239,10 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
     "upload_server_settings", "upload server settings", "archive_path_traversal", "archive path traversal", "zip slip",
     "upload_race", "upload race",
+    "h2_downgrade_smuggling", "h2 downgrade smuggling", "ignored_length_smuggling", "ignored length smuggling",
+    "request_capture", "request capture",
+    "padding_oracle", "padding oracle", "weak_cipher", "weak cipher", "pseudo_header_bypass", "pseudo header bypass",
+    "parser_disagreement", "parser disagreement",
     "parameter pollution",
     # One-time credential reuse (one_time_credential_validator -- authenticated read of each
     # minted session, second use refused as the held control)
@@ -384,6 +388,10 @@ PROVISIONAL_MARKERS = frozenset({
     "active_upload", "active upload", "file_tool_fetch", "file tool fetch", "remote_file_inclusion", "remote file inclusion",
     "upload_server_settings", "upload server settings", "archive_path_traversal", "archive path traversal", "zip slip",
     "upload_race", "upload race",
+    "h2_downgrade_smuggling", "h2 downgrade smuggling", "ignored_length_smuggling", "ignored length smuggling",
+    "request_capture", "request capture",
+    "padding_oracle", "padding oracle", "weak_cipher", "weak cipher", "pseudo_header_bypass", "pseudo header bypass",
+    "parser_disagreement", "parser disagreement",
     "parameter pollution",
     "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
     "uniqueness_race", "uniqueness race",

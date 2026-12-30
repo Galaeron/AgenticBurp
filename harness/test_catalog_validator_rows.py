@@ -33,7 +33,7 @@ from harness.coverage_tracker import (
     leg_table_problems,
 )
 from harness.safety_gate import reset_default_gate
-from harness.validators.factory import UPLOAD_DEPTH
+from harness.validators.factory import DESYNC, UPLOAD_DEPTH
 from harness.validators.registry import ValidatorRegistry
 
 
@@ -55,10 +55,12 @@ def _registered_names() -> set[str]:
                                                     ("puzzling", "parallel_sessions", "computable_ids",
                                                      "lookalike_names", "captcha", "passkeys"), True),
                                                 "upload_depth": dict.fromkeys(UPLOAD_DEPTH.values(), True),
+                                                "http_request_smuggling": {s: True for switches in DESYNC.values() for s in switches},
                                                 "mail_header": {"enabled": True},
                                                 "mail_command": {"enabled": True},
                                                 "export_formula": {"enabled": True},
                                                 "format_string": {"enabled": True},
+                                                "padding_oracle": {"enabled": True}, "weak_cipher": {"enabled": True}, "pseudo_headers": {"enabled": True}, "parser_disagreement": {"enabled": True},
                                                 "client_injection": {"enabled": True},
                                                 "browser_isolation": {"enabled": True},
                                                 "browser_storage": {"enabled": True},

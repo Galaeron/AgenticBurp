@@ -120,6 +120,12 @@ PROFILES: dict[str, Profile] = {
     "http_request_smuggling": _p("H", "H", "N", _LLN, ac="H",
                                  ac_basis="class default: desync needs a shared connection "
                                           "with other users' requests"),
+    "h2_downgrade_smuggling": _p("L", "L", "N", _LLN, ac="H",
+                                 ac_basis="class default: whether other users share the connection was not tried"),
+    "ignored_length_smuggling": _p("L", "L", "N", _LLN, ac="H",
+                                   ac_basis="class default: whether other users share the connection was not tried"),
+    "request_capture": _p("H", "H", "N", _LLN, ac="H",
+                          ac_basis="class default: the other request must come right after ours"),
     "web_cache_poisoning": _p("L", "L", "N", _NLN),
     # -- browser context ---------------------------------------------------------------
     "xss": _p("L", "L", "N", _LLN, ui="R", s="C",
@@ -240,6 +246,10 @@ PROFILES: dict[str, Profile] = {
     "mail_command_injection": _p("L", "L", "N", _LNN, pr="L",
                                  note="commands that read proved it; the others run with the session's own mailbox rights"),
     "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
+    "padding_oracle": _p("H", "L", "N", _LNN, ac="H", ac_basis="class default: many requests, and a value somebody wants to read"),
+    "pseudo_header_bypass": _p("H", "N", "N", _LNN, pr="L"),
+    "parser_disagreement": _p("H", "N", "N", _LNN, pr="L"),
+    "weak_cipher": _p("H", "L", "N", _LNN, ac="H", ac_basis="class default: what a value gives away depends on its text"),
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
     # P27, validators.upload_depth.
     "two_kind_upload": _p("L", "L", "N", _LLN, ui="R", s="C"),

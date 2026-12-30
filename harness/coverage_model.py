@@ -42,6 +42,8 @@ from harness.coverage_model_catalog_identity import (  # noqa: F401
 )
 from harness.coverage_model_catalog_outputs import OUTPUT_ROWS, _ref  # noqa: F401
 from harness.coverage_model_catalog_storage import STORAGE_ROWS  # noqa: F401
+from harness.coverage_model_catalog_desync import DESYNC_ROWS, _is_read  # noqa: F401
+from harness.coverage_model_catalog_crypto import CRYPTO_ROWS  # noqa: F401
 from harness.coverage_model_catalog_uploads import UPLOAD_ROWS  # noqa: F401
 from harness.coverage_model_catalog_oauth import (  # noqa: F401
     OAUTH_ROWS, _CLIENT, _CONTROLS, _SERVER, _row,
@@ -64,7 +66,7 @@ from harness.coverage_model_checks import (  # noqa: F401
     _has_auth_endpoint_or_lookup, _has_client_value_field, _has_cookie_or_session,
     _has_denied_role, _has_file_path_segment, _has_oauth_params, _has_params, _has_url_param,
     _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read,
-    _is_authed_read, _is_denied_get, _is_file_upload_write, _is_get, _is_graphql, _is_graphql_endpoint,
+    _is_authed_read, _is_denied_get, _read_twice, _is_file_upload_write, _is_get, _is_graphql, _is_graphql_endpoint,
     _is_object_scoped, _is_object_update, _is_page_read, _is_registration, _is_saml_acs,
     _is_websocket_endpoint,
     _issues_session_cookie, _query_and_body_keys,

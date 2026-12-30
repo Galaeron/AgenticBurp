@@ -360,6 +360,10 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # P14: mails and objects are writes, the other two ask with values of their own.
     "validators.mail_header.enabled", "validators.mail_command.enabled",
     "validators.export_formula.enabled", "validators.format_string.enabled",
+    "validators.padding_oracle.enabled",
+    "validators.weak_cipher.enabled",
+    "validators.pseudo_headers.enabled",
+    "validators.parser_disagreement.enabled",
     # Finished OAuth flows sign in and redeem codes.
     "validators.oauth.complete_flows",
     # They log in, register and make objects with the run's accounts.
@@ -378,6 +382,11 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.upload_depth.remote_include",
     "validators.upload_depth.archive_paths",
     "validators.upload_depth.upload_race",
+    # Requests framed by hand, with a second one hidden in them.
+    "validators.http_request_smuggling.http2_downgrade",
+    "validators.http_request_smuggling.ignored_length",
+    "validators.http_request_smuggling.early_answer",
+    "validators.http_request_smuggling.request_capture",
     # It tries passwords for the accounts the engagement terms list.
     "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.
