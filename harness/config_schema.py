@@ -369,6 +369,7 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "outside_tools.enabled",
     # Outside services learn who is tested.
     "outside_names.enabled",
+    "source.packages.ask_registries",
     # P14: mails and objects are writes, the other two ask with values of their own.
     "validators.mail_header.enabled", "validators.mail_command.enabled",
     "validators.export_formula.enabled", "validators.format_string.enabled",

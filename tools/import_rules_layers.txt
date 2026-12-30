@@ -309,6 +309,10 @@ harness.session_import*
 harness.app_files*
 harness.outside_tools.launch
 harness.outside_tools.stage
+harness.source_map*
+harness.source_stage
+harness.source_tools*
+harness.source_fix*
 harness.platform_pack_run
 harness.setting_audits
 harness.setting_audits.contract

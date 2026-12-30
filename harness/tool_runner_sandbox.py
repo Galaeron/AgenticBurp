@@ -18,8 +18,9 @@ Both write under the image user's home, so the profile mounts one tmpfs there
 (owned by uid 1000, noexec). Without it sqlmap stops with "output device is
 mounted as read-only". An image with no profile (a custom image, a test image)
 keeps the flags it had before: read-only would break a tool whose write paths
-were never measured, so it is not applied blindly. Nothing from the host is ever
-mounted, and the docker socket never is.
+were never measured, so it is not applied blindly. Nothing from the host is
+mounted but the source folder (and Trivy's database) of a scanner of source, read-only
+and into a container without a network (tool_runner.read_only_flags); the docker socket never is.
 
 Egress proxy network (`security.tool_egress_proxy`, off by default). When on, a
 tool container that would reach the target through the host alias is put on a
@@ -128,6 +129,9 @@ PROFILES.update({name: SandboxProfile(
     name, "1000:1000", (_HOME_TMPFS, "/tmp:rw,nosuid,nodev,noexec,size=256m",
                              "/run/account:rw,nosuid,nodev,noexec,size=1m,uid=1000,gid=1000,mode=0700"), _ASSUMED)
                  for name in ("prowler", "trivy")})
+# The scanners of the application's source (harness/source_tools): no network, so no proxy option. Not measured either.
+PROFILES.update({name: SandboxProfile(name, "1000:1000", (_HOME_TMPFS, _TMP_TMPFS), _ASSUMED)
+                 for name in ("opengrep", "bandit", "gitleaks", "trufflehog", "trivy-source")})
 # Image IDs an outside tool was pinned to in this process, and the tool each one is.
 _PINNED_TOOL: dict[str, str] = {}
 

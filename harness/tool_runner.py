@@ -34,6 +34,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from harness import engagement_terms, tool_runner_sandbox, traffic_marker
@@ -434,14 +435,41 @@ def _check_no_host_access(options: list[str]) -> None:
                 raise ForbiddenDockerOption(f"refusing docker option {text!r}: root user")
 
 
+# Where a scanner of the application's source finds what it reads (harness/source_tools).
+READ_ONLY_TARGETS = ("/source", "/database")
+_NEVER_MOUNTED = ("/etc", "/proc", "/sys", "/dev", "/run", "/var/run", "/boot", "/root/.docker")
+
+
+def read_only_flags(folders, egress: "EgressPolicy | None") -> list[str]:
+    """The mounts of `folders`, (place in the container, folder of this machine) each: read-only, and only
+    into a container without any network, which can carry nothing of them away. The one way a host path
+    gets into a container; a home, a system folder or anything that holds one is refused."""
+    flags: list[str] = []
+    for target, folder in folders:
+        path = Path(folder)
+        if egress is None or egress.network != "none" or egress.proxy_url:
+            raise ForbiddenDockerOption("refusing a folder of this machine: the container has a network")
+        if target not in READ_ONLY_TARGETS:
+            raise ForbiddenDockerOption(f"refusing a folder at {target!r}")
+        if not path.is_absolute() or not path.is_dir() or path.resolve() != path or re.search(r'[,"\r\n]', folder):
+            raise ForbiddenDockerOption("refusing a folder that is not a plain absolute path to a directory")
+        system = [Path(p) for p in _NEVER_MOUNTED]
+        if Path.home().resolve().is_relative_to(path) or any(path.is_relative_to(p) or p.is_relative_to(path) for p in system):
+            raise ForbiddenDockerOption("refusing a home or system folder, or one that holds it")
+        flags += ["--mount", f"type=bind,source={folder},target={target},readonly"]
+    return flags
+
+
 def docker_cmd(image: str, args: list[str], *, add_host: bool = True,
                extra: list[str] | None = None, harden: bool = True,
-               egress: "EgressPolicy | None" = None, category: str = "") -> list[str]:
+               egress: "EgressPolicy | None" = None, category: str = "",
+               read_only_folders=()) -> list[str]:
     """The full `docker run` argv for `image` + `args`. Always ephemeral (--rm)
     and, by default, sandbox-hardened (see _HARDENING_FLAGS) with the tool's
     read-only profile when it has one (tool_runner_sandbox.profile_for). When an
     `egress` policy is given, its network/proxy flags are added before the image.
-    A host mount, a device or the docker socket is refused (ForbiddenDockerOption).
+    A host mount, a device or the docker socket is refused (ForbiddenDockerOption); the
+    exception are `read_only_folders` of a container without a network (read_only_flags).
     Pure/inspectable so callers (and tests) can assert on it without running it."""
     _check_no_host_access(list(extra or []))
     cmd = [DOCKER, "run", "--rm"]
@@ -454,6 +482,7 @@ def docker_cmd(image: str, args: list[str], *, add_host: bool = True,
         cmd += ["--add-host", f"{_HOST_ALIAS}:host-gateway"]
     if egress is not None:
         cmd += egress.docker_flags()
+    cmd += read_only_flags(read_only_folders, egress)
     if extra:
         cmd += list(extra)
     cmd.append(image)
@@ -824,6 +853,7 @@ class _ToolRun:
     stdin: bytes = field(default=b"", repr=False)
     image_ref: "ImageRef | None" = None
     name: str = ""
+    read_only_folders: tuple = ()
     sandbox: object = None
     forced: bool = False
 
@@ -840,7 +870,7 @@ class _ToolRun:
                        add_host=add_host, extra=self.extra, egress=egress, cancel=self.cancel,
                        receipt=self.receipt, max_output=self.max_output,
                        category=self.category, phase=self.phase, target_url=self.target_url,
-                       **_given(self.stdin))
+                       read_only_folders=self.read_only_folders, **_given(self.stdin))
 
 
 def run(image: str, args: list[str], *, timeout: float = 120.0,
@@ -849,7 +879,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
         cancel=None, receipt: dict | None = None,
         max_output: int = DEFAULT_MAX_OUTPUT,
         require_digest: bool = False, category: str = "", phase: str = "scanning",
-        target_url: str = "", stdin: bytes = b"") -> tuple[int, str, str]:
+        target_url: str = "", stdin: bytes = b"", read_only_folders: tuple = ()) -> tuple[int, str, str]:
     """Run `image` with `args` in a throwaway container. Returns
     (returncode, stdout, stderr). Raises subprocess.TimeoutExpired on timeout so
     the caller can treat a hung tool distinctly from a clean non-zero exit.
@@ -883,7 +913,8 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     Unsafe mode forces that path whatever the setting says
     (tool_runner_sandbox.unsafe_mode_forced): a run with no egress policy is then
     refused, and the receipt's egress_proxy summary says `forced_by_unsafe_mode`."""
-    call = _ToolRun(image=image, args=args, timeout=timeout, add_host=add_host, extra=extra,
+    call = _ToolRun(image=image, args=args, timeout=timeout, add_host=add_host and not read_only_folders,
+                    extra=extra, read_only_folders=tuple(read_only_folders),
                     egress=egress, cancel=cancel, receipt=receipt, max_output=max_output,
                     category=category, phase=phase, target_url=target_url, stdin=stdin)
     _admit_run(call, require_digest=require_digest, enforce_egress=enforce_egress)
@@ -969,12 +1000,13 @@ def _run_proxied(call: _ToolRun) -> tuple[int, str, str]:
 
 def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, timeout: float,
             add_host: bool, extra, egress: "EgressPolicy | None", cancel, receipt: dict | None,
-            max_output: int, category: str, phase: str, target_url: str, stdin: bytes = b"") -> tuple[int, str, str]:
+            max_output: int, category: str, phase: str, target_url: str, stdin: bytes = b"",
+            read_only_folders: tuple = ()) -> tuple[int, str, str]:
     """Launch one checked container run (see `run`) and clean it up."""
     started_wall, started = time.time(), time.monotonic()
     cmd = docker_cmd(image, args, add_host=add_host,
                      extra=["--name", name, *(["-i"] if stdin else [])] + list(extra or []), egress=egress,
-                     category=category)
+                     category=category, read_only_folders=read_only_folders)
     if receipt is not None:
         receipt.update({
             "tool_image": image,
@@ -1095,6 +1127,7 @@ class ToolBroker:
     extra: tuple = ()
     category: str = ""          # engagement_terms.TOOL_CATEGORIES
     phase: str = "scanning"     # engagement_terms.PHASES
+    read_only_folders: tuple = ()   # see read_only_flags
 
     def __post_init__(self):
         image_ref = validate_image_ref(self.image, require_digest=self.require_digest)
@@ -1116,6 +1149,7 @@ class ToolBroker:
         if self.enforce_egress and self.egress is None:
             raise EgressPolicyRequired(f"refusing to broker {self.image!r}: no egress policy")
         object.__setattr__(self, "extra", _check_broker_extra(self.extra))
+        read_only_flags(self.read_only_folders, self.egress)
         if self.category and self.category not in engagement_terms.TOOL_CATEGORIES:
             raise ToolBrokerRejected(f"unknown tool category {self.category!r}")
         if self.phase not in engagement_terms.PHASES:
@@ -1139,7 +1173,7 @@ class ToolBroker:
                       enforce_egress=self.enforce_egress, cancel=cancel, receipt=receipt,
                       max_output=self.max_output, require_digest=self.require_digest,
                       category=self.category, phase=self.phase, target_url=target_url,
-                      **_given(stdin))
+                      read_only_folders=self.read_only_folders, **_given(stdin))
         except BaseException as exc:
             self._stamp_owned(receipt)
             try:

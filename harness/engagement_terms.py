@@ -32,7 +32,8 @@ none, and every key defaults to "no constraint") holds:
                         the addresses alone (listed_logins), and no name is passed on.
   key_issuers           the issuers validators.leaked_key may ask whether a found key works
                         (KEY_ISSUERS); empty: none is asked.
-  outside_services      the services outside_names may ask about the target's names
+  outside_services      the services outside_names may ask about the target's names, and the package
+                        registries source_tools may ask about its packages' names
                         (OUTSIDE_SERVICES), which then know who is tested; empty: none.
   audit_targets         what validators.setting_audit may ask with an account of the client's, each
                         as kind:name: aws:<account number>, azure:<subscription>, entra:<tenant>,
@@ -75,10 +76,11 @@ PHASES: tuple[str, ...] = ("recon", "scanning", "exploitation")
 # External tool categories tool_runner launches (ffuf_runner, validators/sqlmap, outside_tools).
 TOOL_CATEGORIES: frozenset[str] = frozenset({"content_discovery", "sql_injection",
                                              "vulnerability_scan", "tls_scan", "xss_scan",
-                                             "command_injection_scan", "assistant_scan", "setting_audit"})
+                                             "command_injection_scan", "assistant_scan", "setting_audit", "source_scan"})
 
 KEY_ISSUERS: frozenset[str] = frozenset({"github", "gitlab", "slack", "stripe", "aws"})
-OUTSIDE_SERVICES: frozenset[str] = frozenset({"certificate_logs", "dns", "web_archive", "github_search", "breaches"})
+OUTSIDE_SERVICES: frozenset[str] = frozenset({"certificate_logs", "dns", "web_archive", "github_search", "breaches",
+                                              "npm_registry", "pypi_registry", "rubygems_registry", "packagist_registry"})
 
 _GUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 _AUDIT_TARGETS = {"aws": re.compile(r"\d{12}\Z"), "azure": re.compile(_GUID + r"\Z"), "entra": re.compile(_GUID + r"\Z"),

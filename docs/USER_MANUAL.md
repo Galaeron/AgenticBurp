@@ -1577,3 +1577,105 @@ python -m harness.app_files Shop.apk --json report.json --target https://app.exa
   `POST /engagement/{host}/investigate` with at most 200 GET routes of `--target`: none with a value to fill in or a name that reads like a change.
 - No outside tool is needed. Code that was shrouded, values that a program puts together while it runs, and apps the App Store has encrypted
   show little: `jadx` or `apktool` help with the first. A key that reads like a sentence is not recognised.
+
+### The application's own source
+
+With the source of the tested application on this machine, the harness reads which routes it has, where it makes dangerous calls, and
+which inputs reach them.
+
+```sh
+python -m harness.source_map ../shop --json map.json
+```
+
+It reads Python (Flask, FastAPI, Django) by Python's own parser, and JavaScript and TypeScript (Express and routers like it, Nest),
+Java (Spring, servlets, JAX-RS), PHP (Laravel, plain pages), Ruby (Rails, Sinatra) and C# (ASP.NET) by names and patterns. The map lists
+
+- **routes**: method, path, inputs, and whether a login or a role stands in front ("none seen" is what the reader saw, no proof that there is none);
+- **dangerous calls**: database query, shell command, template text, file path, address, object from data, redirect, HTML, code; with file and line;
+- **paths** from an input to such a call, step by step, across functions and files, and how surely each was read. A path that a known
+  clean-up ends (a number, a list of allowed values, an escape for that kind of call) is counted and is no lead;
+- what was **not understood** and not read, by name and count.
+
+In a run, name the folder in `harness/config.local.yaml`:
+
+```yaml
+engagement:
+  source: /home/me/shop
+```
+
+- Routes the crawl does not know go to discovery (at most `source.max_seeds`), under its rules: GET only, in scope, and no address that reads
+  like a change of state. Each path goes to the check of its class before the worklist (at most `source.max_leads`); a write is only used when
+  a capture shows it.
+- **Only the live check confirms.** The finding then names file and line (`source_places`). What stays open is a lead with severity "info".
+- `crawl_loop.source` holds the report. `same_version` says "no" when the running application lacks most plain routes of the source.
+- The folder counts as hostile: nothing of it is run, imported, installed or built, links are not followed, and `source.*` limits files, bytes, depth
+  and time. In a run no source text goes to a model; a model hears the name of a parameter and the kind of call.
+- `python -m harness.source_map ../shop --since v1.4` says which routes and paths the change since a commit touches, and which checks to run again.
+- Not seen: what goes through a database or a field of an object, code made at run time, routes a program builds, and most library calls. An empty
+  list is no proof.
+
+### Scanners over the source, and package names (off by default)
+
+`source.scanners` runs other people's scanners over the same folder: Opengrep (rules in the image), Bandit, Gitleaks, TruffleHog and Trivy. Build
+the images you want once (`docker build -t harness/gitleaks:8.28.0 -f tools/gitleaks.Dockerfile tools`, the same for the others; Trivy's is
+`harness/trivy-source:0.77.0` from `tools/trivy-source.Dockerfile`), then:
+
+```yaml
+engagement:
+  source: /home/me/shop
+source:
+  scanners:
+    enabled: true
+    opengrep: {enabled: true}
+    gitleaks: {enabled: true}
+    trivy: {enabled: true, database: /home/me/trivy}
+  packages: {enabled: true}
+```
+
+A run with a source then holds the result under `crawl_loop.source.scans`; `python -m harness.source_tools ../shop` gives it without a run.
+
+- Each scanner runs in a container **without any network**, with the folder mounted read-only and the limits of the sandbox. Settings and marks in the
+  source (`.gitleaks.toml`, `nosec`, `.semgrepignore`) do not silence it. `forbidden_tool_categories` knows them as `source_scan`.
+- Trivy cannot fetch its database there. Fetch it before, and again when it is old:
+  `docker run --rm --user "$(id -u):$(id -g)" -v /home/me/trivy:/db harness/trivy-source:0.77.0 fs --download-db-only --cache-dir /db /tmp`.
+- What a scanner says is a **lead** with file and line, never a finding. A place that two tools name is one lead. Tests, examples, documentation, code of
+  others and values that read made up are marked low and stand last. A lead that an input of a known route reaches stands first and names the route.
+- TruffleHog's own check of keys is off, and no secret stands in a report. `validators.leaked_key` is the only one that asks an issuer.
+- `source.packages` reads lock files (npm, yarn, poetry, uv, pipenv, requirements, Bundler, Composer) and names packages one letter off a known one. With
+  `ask_registries: true`, `privacy.external_lookups` and the registry in `engagement_terms.outside_services` (`npm_registry`, `pypi_registry`,
+  `rubygems_registry`, `packagist_registry`) it asks which names the public registry does not know: a stranger could register those. A name of a project with
+  a second index (`--extra-index-url`, two sources in a Gemfile.lock) is asked too, for its installer takes the higher version of the two. **The registry learns the
+  names it is asked for.** Names your lock file takes from a private registry are never asked. Nothing is registered.
+- Leads that name a CVE are ordered by CISA's list of exploited holes (`kev_check.local_file`) and FIRST's EPSS (`source.likelihood.epss_file`), or from their
+  fixed addresses with `privacy.external_lookups`. Both change the order, never a severity.
+
+### From a finding to a fix (by hand, step by step)
+
+`python -m harness.source_fix` takes a finding that a live check confirmed and whose place in the source is known. Only you start it: no run, model
+or agent calls it, and no file of your source is changed. Settings, in `harness/config.local.yaml`:
+
+```yaml
+engagement: {source: /home/me/shop}
+source:
+  text_to_outside_models: false      # true: a model that is not on this machine may read the parts around the finding, redacted
+  build: "pip install --no-index --find-links wheels -r requirements.txt"
+  test: "python -m pytest -q"
+  start: "python app.py"
+  fix: {image: "my-shop-test:1", port: 8000}
+  pull_request_repository: ""        # "owner/name"
+```
+
+1. `python -m harness.source_fix write result.json --out fixes/1` : a model writes a patch into `fixes/1` (`patch.diff`, `fix.json`). `result.json` is the
+   result of a run with `engagement.source`. With several findings it lists them; choose with `--number`.
+2. `python -m harness.source_fix try fixes/1` runs your commands in a container **without a network**, on a copy, once before and once after the patch. The image is
+   yours and has to hold everything the commands need. Build `harness/egress-proxy:1` first; its container carries the requests. For a finding that is
+   no GET give the plain body (`--body 'name=a&n=1'`), and `--value` for a plain value the application answers.
+   It is a fix only when the attack worked before, none of its 7 to 17 forms, which share no sign a filter could take out, works after, the plain request is answered as before, no
+   attack is answered with an error of the server, and your tests pass before and after. A patch that changes a test, takes a route away or edits a file the model was not shown is refused.
+   Known are SQL and command injection, template and code injection, path traversal, open redirect and XSS that the answer shows. For other classes, and without
+   `source.test`, the answer is "not known".
+3. `python -m harness.source_fix pull-request fixes/1` shows title, text and diff, says whether the repository is public, and asks you to type `yes` at the terminal. Then your
+   own `gh` and `git` clone the one repository you named, push a new branch and open the request; the harness holds no token. It refuses a patch that was not
+   proved, names the tested host, an address or something like a secret, or shows the place of another finding.
+
+Read the patch yourself: a model wrote it, and the forms and your tests can miss something.

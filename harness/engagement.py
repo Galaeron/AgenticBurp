@@ -239,6 +239,8 @@ class SurfaceEndpoint:
     capture_variants: list = field(default_factory=list)
     # Inputs no capture showed, with the proof that the endpoint reads them (hidden_inputs).
     discovered: list = field(default_factory=list)
+    # Paths of the application's own source from an input of this endpoint to a dangerous call (source_stage).
+    source_leads: list = field(default_factory=list)
 
     @property
     def key(self) -> str:
@@ -482,6 +484,11 @@ class SurfaceEndpoint:
             score += 0.3
             reasons.append(f"captured parameter(s) {', '.join(params[:3])} -- injection point")
 
+        # engagement.source: the code shows an input of this endpoint in a dangerous call. First in the list.
+        if self.source_leads:
+            score += 3.0
+            reasons.append(f"the source shows {self.source_leads[0]['input'] or 'an input'} in {self.source_leads[0]['reaches']}")
+
         # Business impact from the Application Semantic Model (a
         # value-bearing checkout/payment/role endpoint outranks a generic static
         # page). Additive and STRICTLY OPT-IN: None (no ASM applied) adds nothing,
@@ -541,6 +548,7 @@ class SurfaceEndpoint:
             "access_by_principal": self.access_by_principal,
             "reachable_principals": self.reachable_principals,
             **({"discovered": self.discovered} if self.discovered else {}),
+            **({"source_leads": self.source_leads} if self.source_leads else {}),
         }
 
     @classmethod
@@ -558,6 +566,7 @@ class SurfaceEndpoint:
                                  (d.get("access_by_principal") or {}).items() if isinstance(v, dict)},
             reachable_principals=list(d.get("reachable_principals", []) or []),
             discovered=list(d.get("discovered") or []),
+            source_leads=list(d.get("source_leads") or []),
         )
 
 

@@ -167,6 +167,15 @@ def _harvest_seeds(harvests, base_url, run_context, scope, capture_config) -> di
     return {"harvest_seed_paths": paths, "harvest_responses": prior}
 
 
+def _with_source_paths(options: dict, source_paths, base_url: str) -> dict:
+    """The routes of the application's own source (engagement.source) as further seed paths of discovery."""
+    if not source_paths:
+        return options
+    own = (urlsplit(base_url).path or "").rstrip("/")
+    below = [p[len(own):] or "/" if own and (p == own or p.startswith(own + "/")) else p for p in source_paths]
+    return {**options, "harvest_seed_paths": list(dict.fromkeys([*(options.get("harvest_seed_paths") or []), *below]))}
+
+
 def _typed_capture_config(value):
     """The typed driver_capture section: a dict (a test, a tool) is merged over
     config.yaml's values and parsed strictly, so a misspelt or wrong-typed key
@@ -503,6 +512,7 @@ async def build_engagement(
     per_principal: bool = False,
     extra_views=(),
     form_templates_config=None,
+    source_paths=(),
 ) -> tuple[engagement.EngagementState, role_crawl.RoleCrawlResult]:
     """Discover + build the access matrix + fuse into an EngagementState.
 
@@ -535,7 +545,7 @@ async def build_engagement(
         max_endpoints=max_endpoints, id_fill=id_fill, active_discovery=active_discovery,
         discovery_max_probes=discovery_max_probes, run_context=run_context,
         session_refs=session_refs,
-        **_harvest_seeds(harvests, base_url, run_context, scope, capture_config),
+        **_with_source_paths(_harvest_seeds(harvests, base_url, run_context, scope, capture_config), source_paths, base_url),
         **_crawl_options(seeds, per_principal=per_principal, discovery_ffuf=discovery_ffuf,
                          discovery_ffuf_wordlist=discovery_ffuf_wordlist,
                          discovery_ffuf_image=discovery_ffuf_image,
