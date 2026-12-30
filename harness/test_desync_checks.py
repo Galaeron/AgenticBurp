@@ -11,6 +11,7 @@ from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.fake_run import make_run
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.two_servers import PAGE, TwoServers
+from harness.validators import request_capture_validator
 from harness.validators.desync_http2_validator import DesyncHttp2Validator
 from harness.validators.desync_leg import DesyncSettings, Reader
 from harness.validators.desync_length_validator import DesyncLengthValidator
@@ -234,6 +235,20 @@ class CaptureTests(DesyncCase):
                 self.assertIn("our next read got the answer", result.evidence.lower())
                 self.assertLessEqual(self.ctx.gate.mutating_headroom("f1", "request_capture")[1], 20)
                 self.assertTrue(all(pair.guest(n) for n in range(5)))       # the connection was put back in order
+
+    def test_a_connection_that_stays_behind_is_named_first(self):
+        pair = self.pair("ignores_length", upstream="shared")
+        late = []
+
+        def answer(method, path, headers, body):      # after the first repair the page is not what it was
+            if ("connection", "close") in headers:
+                late.append(path)
+            return (500, "upstream answered out of turn") if late and path == "/cart" and method == "GET" else None
+        pair.answer = answer
+        with mock.patch.object(request_capture_validator, "_WAITS", (0.0,) * 3):
+            result = self.judge(RequestCaptureValidator, pair)
+        self.assertEqual(result.status, "inconclusive")
+        self.assertTrue(result.summary.startswith("LEFT CHANGED"), result.summary)
 
     def test_look_alikes(self):
         for name, pair in (("they agree", self.pair("shows_agent", upstream="shared")),

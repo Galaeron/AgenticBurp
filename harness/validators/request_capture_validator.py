@@ -14,6 +14,7 @@ read again; when it does not read as before, the result begins with LEFT CHANGED
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -29,6 +30,7 @@ from .probe_leg import Stopped
 from .random_order import follows
 
 REPEATS = 3
+_WAITS = (0.05, 0.05, 0.2, 0.2, 0.5, 0.5, 1.0)      # seconds before each look at the page after a repair
 _HEADERS = ("User-Agent", "Referer")
 _SEEN, _NOT_SEEN = b"our marker", b""
 
@@ -63,10 +65,12 @@ class Marks:
     def __init__(self, sends: Desync) -> None:
         assert sends.reader is not None
         self.reader, self.marker, self.strange = sends.reader, "", False
+        self.on_page = False        # whether the last answer was the page
 
     def screen(self, got: WireResponse) -> WireResponse:
         seen = bool(self.marker) and self.marker in got.text
-        known = seen or self.reader.is_page(got) or any(self.reader.is_for(got, name) for name in self.reader.names)
+        self.on_page = self.reader.is_page(got)
+        known = seen or self.on_page or any(self.reader.is_for(got, name) for name in self.reader.names)
         self.strange = self.strange or not (known or got.status in (400, 405, 500, 501, 502, 504))
         kept = status_only(got)
         kept.body = _SEEN if seen else _NOT_SEEN
@@ -207,10 +211,16 @@ class RequestCaptureValidator(DesyncLeg):
         try:
             async with sends.open(status_only) as at:
                 await sends.send(at, way.cut(sends.url, hidden), hidden=(WireRequest("GET", address(sends.url, name)),))
-            for _ in range(2):
-                async with sends.open() as at:
-                    if not marks.reader.is_page((await sends.read(at)).response):
-                        raise Stopped("the page does not read as before")
+            good, strange = 0, marks.strange
+            for wait in _WAITS:     # the front server may notice late that the connection behind it has ended
+                await asyncio.sleep(wait)
+                async with sends.open(marks.screen) as at:
+                    got = (await sends.read(at)).response
+                good = good + 1 if got is not None and marks.on_page else 0
+                marks.strange = strange     # it may be the answer to a form of ours that was still on the connection
+                if good == 2:
+                    return
+            raise Stopped("the page does not read as before")
         except Stopped as stopped:
             raise Stopped(f"LEFT CHANGED: the connection between the two servers may still be one answer behind ({stopped.reason}); "
                           "restart the front server of this practice target", stopped.guardrail) from None

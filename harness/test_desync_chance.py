@@ -12,7 +12,7 @@ from harness import wire_raw
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.fake_run import make_run
 from harness.testing_fixtures.fake_store import module_temp_store
-from harness.validators import desync_leg
+from harness.validators import desync_leg, request_capture_validator
 from harness.validators.desync_http2_validator import DesyncHttp2Validator
 from harness.validators.desync_leg import DesyncSettings
 from harness.validators.desync_length_validator import DesyncLengthValidator
@@ -92,6 +92,7 @@ class ChanceTests(unittest.TestCase):
     def replaced(self):
         stack = contextlib.ExitStack()
         stack.enter_context(mock.patch.object(desync_leg, "KeptConnection", lambda run, **kw: _Connection(self.world, kw.get("screen"))))
+        stack.enter_context(mock.patch.object(request_capture_validator, "_WAITS", (0.0,) * 7))
         stack.enter_context(mock.patch.object(wire_raw, "real_network", lambda run: True))
         return stack
 
