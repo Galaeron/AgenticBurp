@@ -152,6 +152,8 @@ harness.client_routes
 harness.confirmation_gate
 harness.data_maintenance
 harness.engagement
+harness.leave_out
+harness.run_steering
 harness.engagement_capture
 harness.engagement_review
 harness.engagement_policy
@@ -242,6 +244,7 @@ harness.exchange_shapes
 harness.fast_path
 harness.feature_projection
 harness.github_advisories
+harness.web_search
 harness.header_noise_gate
 harness.iterative_*
 harness.kev_check
@@ -287,6 +290,7 @@ harness.orchestrator*
 harness.client_memory
 harness.fact_graph
 harness.pattern_memory
+harness.planted_secrets
 harness.run_knowledge
 harness.threat_questions
 harness.retest_session

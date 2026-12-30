@@ -41,7 +41,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.TargetTransport
 
-from harness import (backup_models, circuit_breaker, global_throttle, iterative_budget, iterative_workers,
+from harness import (backup_models, circuit_breaker, global_throttle, iterative_budget, iterative_extras, iterative_workers,
                      masked_values, policy_refusal, prompt_budget, prompts)
 from harness.iterative_budget import StepEntry as _StepEntry
 from harness.iterative_fence import ProbeFence
@@ -441,6 +441,8 @@ class IterativeAgent:
         self.prompt_budget = prompt_budget
         self.model = model
         self.facts: list[str] = []      # what the run already knows (run_knowledge); shown fenced
+        self.steer: Any = None          # the operator's words (run_steering)
+        self.search: Any = None         # a web question (web_search); both: iterative_extras
         self.allowed_hosts = allowed_hosts or []
         self.temperature = temperature
         self.max_steps = max_steps
@@ -821,6 +823,8 @@ class _AgentLoop:
                 "(duplicate, rejected, blocked, or failed requests). "
                 "Assessment remains inconclusive; see transcript.")
             return "break"
+        if not iterative_extras.before_step(self):
+            return "break"
         async with iterative_workers.model_call(self.effort_budget) as (allowed, reason):
             if not allowed:
                 result.stop_reason = "budget"
@@ -847,13 +851,16 @@ class _AgentLoop:
         if kind == "reset":
             self._reset(step, action)
             return None
+        if kind == "web_search":
+            await iterative_extras.web_question(self, step, action, _StepEntry, lambda *a: self.emit(IterativeStep(*a)))
+            return None
         return await self._send(step, action, kind)
 
     async def _prompt(self, step: int) -> str | None:
         """The step's prompt, fitted to the window the passive agents fit theirs to;
         None (with the stop reason recorded) when even the smallest one does not fit."""
         agent, result, fence = self.agent, self.result, self.fence
-        mechanisms = agent._mechanisms_block()
+        mechanisms = agent._mechanisms_block() + iterative_extras.offer(agent)
 
         def build(shape, fitted):
             return fence.render(

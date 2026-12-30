@@ -32,6 +32,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from harness import iterative_workers
 from harness.models import HttpExchange
+from harness.run_steering import SKIP_LEFT_OUT
 from harness.safety_gate import SafetyGateBlocked
 
 
@@ -654,6 +655,7 @@ class _WorklistSweep:
     scanner_overlap_appendix: bool | None = None
     only_endpoints: set[str] | None = None
     iterative_guard: Any = None
+    steer: Any = None       # run_steering.SteerBox, while engagement.steering is on
     outcomes: list[dict] = dataclasses.field(default_factory=list)
     investigated: int = 0
     precondition_run: int = 0
@@ -674,9 +676,10 @@ class _WorklistSweep:
                  if only is not None else self.worklist_limit)
         ranked = (node for node in self.state.worklist(limit)
                   if only is None or f"{node.get('method', 'GET')} {node.get('path')}" in only)
-        return _without_duplicate_captures(
+        found = _without_duplicate_captures(
             (variant for node in ranked
              for variant in captured_nodes(node, self.base_url, self.roles)), self.duplicates)
+        return found if self.steer is None else self.steer.order(found)
 
     def _skip(self, node: dict, reason: str, **extra) -> None:
         self.skipped.append({"path": node.get("path"), "method": node.get("method", "GET"),
@@ -749,6 +752,9 @@ class _WorklistSweep:
 
     def plan(self, node: dict) -> _NodePlan | None:
         """The node's first-pass work, or None (with its skip entry, if any) when it has none."""
+        if self.steer is not None and self.steer.leaves_out(node):
+            self._skip(node, SKIP_LEFT_OUT, next_action="Take the address back in by a new run")
+            return None
         problem = capture_problem(node)
         if problem:
             self._skip(node, problem,
@@ -994,6 +1000,9 @@ class _WorklistSweep:
         node = plan.node
         entry = {"path": node.get("path"), "method": node.get("method", "GET"),
                  "specialty": specialty}
+        if self.steer is not None and self.steer.leaves_out(node):
+            self.skipped.append(dict(entry, reason=SKIP_LEFT_OUT))
+            return None
         if self.investigated >= self.max_nodes:
             self.skipped.append(dict(entry, reason=SKIP_BUDGET_EXHAUSTED))
             return None
@@ -1077,6 +1086,7 @@ async def investigate_worklist(
     iterative_guard=None,
     only_endpoints: set[str] | None = None,
     workers: int = 1,
+    steer=None,
 ) -> list[dict]:
     """Drive `probe_fn` over the top `max_nodes` actionable worklist nodes.
 
@@ -1099,7 +1109,7 @@ async def investigate_worklist(
         worklist_limit=worklist_limit, deadline=deadline, completed=completed,
         on_outcome=on_outcome, legs_done=legs_done,
         scanner_overlap_appendix=scanner_overlap_appendix, only_endpoints=only_endpoints,
-        iterative_guard=iterative_guard)
+        iterative_guard=iterative_guard, steer=steer)
     if workers > 1:
         await iterative_workers.sweep(sweep, workers)
         sweep.report(summary_out)

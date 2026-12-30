@@ -232,6 +232,8 @@ class EngagementSettings(BaseModel):
     access_expectations: list[dict[str, Any]]
     client: str
     knowledge: EngagementKnowledgeSettings
+    steering: bool
+    planted_secrets: bool
     driver_max_requests: int | None
     browser_bindings: list[dict[str, Any]] | None
     declared_workflows: list[Any] | None
@@ -278,6 +280,7 @@ class HarnessConfig(BaseModel):
     driver_capture: DriverCaptureSettings
     cross_site_poc: CrossSitePocSettings
     engagement: EngagementSettings
+    web_search: WebSearchSettings
     business_context: BusinessContextSettings
     retry_budget: RetryBudgetSettings
     agent_defaults: AgentDefaultsSettings
@@ -1155,6 +1158,16 @@ class ValidatorsWriteIntegritySettings(BaseModel):
     allow_unrestorable_self_service_creates: bool
 
 
+class WebSearchSettings(BaseModel):
+    enabled: bool
+    url: str
+    key_env: str | None
+    key_header: str
+    max_questions: int
+    max_results: int
+    max_chars: int
+
+
 class WriteupsSettings(BaseModel):
     export_markdown: bool
     model_phrasing: bool
@@ -1191,6 +1204,8 @@ def typed_section(name: Literal['driver_capture'], values: dict[str, Any] | None
 def typed_section(name: Literal['cross_site_poc'], values: dict[str, Any] | None = None) -> CrossSitePocSettings: ...
 @overload
 def typed_section(name: Literal['engagement'], values: dict[str, Any] | None = None) -> EngagementSettings: ...
+@overload
+def typed_section(name: Literal['web_search'], values: dict[str, Any] | None = None) -> WebSearchSettings: ...
 @overload
 def typed_section(name: Literal['business_context'], values: dict[str, Any] | None = None) -> BusinessContextSettings: ...
 @overload
@@ -1288,6 +1303,8 @@ def section_from(name: Literal['cross_site_poc'], value: Any) -> CrossSitePocSet
 @overload
 def section_from(name: Literal['engagement'], value: Any) -> EngagementSettings: ...
 @overload
+def section_from(name: Literal['web_search'], value: Any) -> WebSearchSettings: ...
+@overload
 def section_from(name: Literal['business_context'], value: Any) -> BusinessContextSettings: ...
 @overload
 def section_from(name: Literal['retry_budget'], value: Any) -> RetryBudgetSettings: ...
@@ -1384,6 +1401,8 @@ def section_of(config: Any, name: Literal['cross_site_poc']) -> CrossSitePocSett
 @overload
 def section_of(config: Any, name: Literal['engagement']) -> EngagementSettings: ...
 @overload
+def section_of(config: Any, name: Literal['web_search']) -> WebSearchSettings: ...
+@overload
 def section_of(config: Any, name: Literal['business_context']) -> BusinessContextSettings: ...
 @overload
 def section_of(config: Any, name: Literal['retry_budget']) -> RetryBudgetSettings: ...
@@ -1479,6 +1498,8 @@ def section_types_only(name: Literal['driver_capture'], value: Any) -> DriverCap
 def section_types_only(name: Literal['cross_site_poc'], value: Any) -> CrossSitePocSettings: ...
 @overload
 def section_types_only(name: Literal['engagement'], value: Any) -> EngagementSettings: ...
+@overload
+def section_types_only(name: Literal['web_search'], value: Any) -> WebSearchSettings: ...
 @overload
 def section_types_only(name: Literal['business_context'], value: Any) -> BusinessContextSettings: ...
 @overload

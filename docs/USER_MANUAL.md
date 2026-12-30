@@ -1034,6 +1034,35 @@ only claimed), secrets found. `engagement.knowledge.questions` adds the threat-m
 result's `threat_questions`, ranked, each with the endpoint, the reason and the catalog check that
 answers it. A question is never a finding. Both are off by default, use no model and send nothing.
 
+### Steering a run, web questions and planted secrets
+
+All three are off by default.
+
+`engagement.steering`: while an investigation runs, `POST /engagement/{host}/investigate/{job_id}/steer`
+(the server's token, like every route) takes one word: `{"word": "hint", "text": "..."}` for the
+iterative agents, for one endpoint with `"endpoint": "GET /api/orders/{id}"`; `first` takes an endpoint
+next; `leave_out` stops every further request to an address (what the run changed there is still put
+back); `stop_agent` ends one agent, by the number `GET` on the same path shows. A hint is a text for a
+model: it changes no scope, switch or limit, whatever it says.
+
+`web_search`: the iterative agent may ask your search service (`url`, answering `GET url?q=...` in
+JSON) a few general questions a run. The question passes the masking of `privacy` and is not sent at
+all when it holds an address or a path or names the target's host, client or routes. The results are
+cut to `max_chars` and shown to the agent as data from outside. `key_env` names the environment
+variable with the key; it goes over https only.
+
+`engagement.planted_secrets`: you put a random value where only a flaw can read it.
+
+```bash
+python -m harness.planted_secrets new --host shop.test --kind file --where /etc/shop/flag --proves path_traversal
+```
+
+The harness prints the value and its place and plants nothing itself. A value serves the next run on
+that host. Seen in an answer to an agent's request, it is proof once the harness has sent the request
+again, and the ordinary request of the endpoint and the pages without a login do not show it. A
+value anybody can read, or one a request of the run carried first, proves nothing, and
+`planted_secrets.settled` in the result says why.
+
 ## 5. Data handling (important for client engagements)
 
 **What reaches a model.** Every model call (local Ollama, llama-server, and any

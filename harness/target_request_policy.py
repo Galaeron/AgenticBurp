@@ -12,7 +12,7 @@ engagement_terms and scope_lock import the standard library only at load."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import posixpath
 import re
 from typing import TYPE_CHECKING, Any
@@ -23,6 +23,7 @@ from harness.scope_lock import parse_scope_url
 
 if TYPE_CHECKING:
     from harness.engagement_terms import EngagementTerms
+    from harness.leave_out import LeftOut
 
 
 def _decoded_path(path):
@@ -94,6 +95,8 @@ class TargetRequestPolicy:
     captured_only: bool = False
     excluded_path_prefixes: tuple[str, ...] = ()
     terms: "EngagementTerms | None" = None   # None: no engagement terms
+    # What the operator takes out while the run goes on (engagement.steering; RunContext.create); None: off.
+    left_out: "LeftOut | None" = field(default=None, compare=False, repr=False)
 
     @classmethod
     def from_config(cls, config: Any = None) -> "TargetRequestPolicy":
@@ -131,6 +134,8 @@ class TargetRequestPolicy:
         terms_reason = self.terms.send_denial(url) if self.terms is not None else ''
         if terms_reason:
             return terms_reason
+        if self.left_out is not None and (out := self.left_out.denial(url)):
+            return out
         try:
             paths = _target_paths(urlsplit(url).path or '/')
         except (UnicodeError, ValueError):
@@ -234,7 +239,8 @@ class TargetRequestPolicy:
     def restricts(self) -> bool:
         """True when this policy can refuse a URL that is in scope."""
         return bool(self.captured_only or self.excluded_path_prefixes
-                    or (self.terms is not None and self.terms.active))
+                    or (self.terms is not None and self.terms.active)
+                    or (self.left_out is not None and self.left_out.forms))
 
     def status(self):
         return {'captured_only': self.captured_only,

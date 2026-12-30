@@ -438,9 +438,9 @@ class ConfirmMixin:
             raise RuntimeError(
                 "iterative agent is disabled (set iterative_agent.enabled in config.yaml)")
 
-        from harness import backup_models, iterative_workers, prompt_budget
+        from harness import (backup_models, iterative_workers, pivot_memory, planted_secrets, prompt_budget,
+                             run_steering, web_search)
         from harness.iterative_agent import IterativeAgent
-        from harness import pivot_memory
 
         # Phase 4 cloud-coordinator seam: the iterative agent's reasoning runs on
         # the cloud model when the seam is toggled on (else local).
@@ -461,17 +461,17 @@ class ConfirmMixin:
             # The window the passive agents fit to.
             prompt_budget=prompt_budget.for_run(self.config),
         )
-        agent.facts = list(facts or [])
+        agent.facts, agent.search = list(facts or []), web_search.for_run(self.settings, probe_ctx)
 
-        # Publish each step to the live feed (V1), and still call any caller-
-        # supplied on_step so both a UI poller and a direct subscriber see it.
+        # Each step goes to the live feed (V1) and to a caller-supplied on_step.
         def _feed_step(step) -> None:
             _publish_step(specialty, step, getattr(probe_ctx, "run_id", "") or "")
             if on_step is not None:
                 on_step(step)
 
         try:
-            with backup_models.watch() as switches:
+            with (backup_models.watch() as switches,
+                  run_steering.agent_at_work(probe_ctx, exchange, specialty) as agent.steer):
                 result = await agent.run(exchange, hypothesis, specialty, step_budget=effective_budget,
                                          effort_budget=self.effort_budget, on_step=_feed_step)
             chosen_model = backup_models.label(chosen_model, switches)
@@ -482,6 +482,8 @@ class ConfirmMixin:
             async with iterative_workers.proof():
                 outcome = await pivot_memory.integrate(result, exchange, model=chosen_model, review=_review,
                                                        run_id=getattr(run_context, "run_id", "") or "")
+                if proven := await planted_secrets.settle(self, probe_ctx, exchange):
+                    outcome.held_findings += proven
             return {"iterative_result": result.to_dict(), "integration": outcome.to_dict()}
         finally:
             # Close ONLY a context this call owns (the standalone probe).

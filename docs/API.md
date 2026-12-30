@@ -27,6 +27,7 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `GET /engagement/{host}/investigate/{job_id}` | Poll one job; the full result once done |
 | `GET /engagement/{host}/investigate/{job_id}/result` | The job's result as authenticated, redacted JSON chunks with a SHA-256 |
 | `POST /engagement/{host}/investigate/{job_id}/cancel` | Cancel a running job |
+| `POST /engagement/{host}/investigate/{job_id}/steer` | Give a running job one word: `hint`, `first`, `leave_out` or `stop_agent` (needs `engagement.steering`); `GET` shows the words and the agents at work |
 | `GET /engagement/{host}` | The fused per-host worklist, every known endpoint ranked |
 | `POST /engagement/{host}/advance` | Re-crawl `base_url` as the given roles and fold the result into the engagement |
 | `GET /engagement/{host}/map` | Application map from the store (roles, objects with owners) |

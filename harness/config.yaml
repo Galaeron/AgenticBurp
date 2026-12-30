@@ -976,6 +976,24 @@ engagement:
     facts: false        # the iterative agent reads a short list of facts on its endpoint
     max_facts: 12
     questions: false    # the threat-model step: a ranked list of questions, each with its check
+  # While an investigation runs, POST /engagement/{host}/investigate/{job_id}/steer takes a hint, an
+  # endpoint to do first, an address to leave out, or an agent to stop (harness/run_steering.py).
+  steering: false
+  # Look for the values you planted (python -m harness.planted_secrets new ...): one seen in an answer
+  # is proof, when the ordinary page does not show it (harness/planted_secrets.py).
+  planted_secrets: false
+
+# One web question at a time for the iterative agent, by the search service you name here: GET url?q=...
+# with a JSON answer. Masked like a prompt that leaves this machine; a question that names the target is
+# not sent. Needs privacy.external_lookups. key_env names an environment variable (harness/web_search.py).
+web_search:
+  enabled: false
+  url: ""
+  key_env: null
+  key_header: "Authorization"     # Authorization sends "Bearer <key>", any other header the key alone
+  max_questions: 10               # a run
+  max_results: 5
+  max_chars: 2000
 
 # P2-1: business-context planning agent. When on, investigate_engagement runs
 # ONE application-context pass that builds an Application Semantic Model (apparent
