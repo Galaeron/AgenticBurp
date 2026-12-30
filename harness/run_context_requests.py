@@ -12,6 +12,8 @@ from dataclasses import dataclass, field, replace
 
 import httpx
 
+from harness import answer_limits, grpc_web
+
 if TYPE_CHECKING:
     from harness import evidence
     from harness.run_context import RunContext, TargetTransport
@@ -34,7 +36,7 @@ def split_set_cookie(value: str) -> list[str]:
 WITHHOLDING_CAPABILITIES = frozenset({
     "public_backends", "oauth_flow", "reset_flow", "session_puzzling", "parallel_sessions", "computable_ids",
     "lookalike_name", "captcha_bypass", "passkey", "password_checks",
-    "browser_storage"})
+    "browser_storage", "platform_packs", "reach_metadata", "reach_services", "reach_protocols", "reach_filter"})
 
 
 @dataclass
@@ -46,6 +48,9 @@ class TypedRequest:
     # Non-empty when this send IS a cleanup step: the change log records it as a
     # restore_send with this reference (the cleanup it belongs to).
     restore_ref: str = ""
+    # The bytes of a body that is no text (an uploaded picture or archive). `body` is then their
+    # reading as text, which policy and evidence see; make one with `binary_request`.
+    raw_body: bytes | None = field(default=None, repr=False)
     # Set for a proof by delay (validators/timing_case.py): the seconds the target is asked
     # to wait, 0 for none. The time is then taken at the socket (run_context_send.timed_send),
     # the read may last that much longer, a cancel of the run ends it, nothing is resent.
@@ -61,6 +66,24 @@ class TypedRequest:
     # nothing is resent. Everything else of the send is recorded as ever. Only the
     # capabilities in WITHHOLDING_CAPABILITIES may ask for it: for others it is ignored.
     answer_note: "Callable[[int, str], str] | None" = field(default=None, compare=False, repr=False)
+    # Set when only the start of the answer matters (a memory dump is known by its first bytes): the body is
+    # read up to this many bytes and the connection is closed there (run_context_send.first_bytes_send).
+    first_bytes: int | None = None
+
+
+def binary_request(method: str, url: str, headers: dict, data: bytes, **kw) -> "TypedRequest":
+    """A request with a body that is no text."""
+    return TypedRequest(method, url, headers=headers, body=data.decode("utf-8", "replace"), raw_body=data, **kw)
+
+
+def wire_content(request: "TypedRequest", body: object) -> "str | bytes | None":
+    """What goes on the wire for `body`, the text the gate admitted for this hop."""
+    raw = request.raw_body
+    if raw is None or not isinstance(body, str):
+        return body if isinstance(body, str) else None
+    if body != raw.decode("utf-8", "replace"):
+        raise ValueError("the bytes of a request are not the text its policy read")
+    return raw
 
 
 def without_unearned_note(request: "TypedRequest", capability: str) -> "TypedRequest":
@@ -91,6 +114,9 @@ class ExecutionOutcome:
     body_bytes: bytes | None = field(default=None, repr=False, compare=False)
     # How long the target took over the final hop (the harness's own pacing excluded).
     elapsed_ms: float | None = field(default=None, repr=False, compare=False)
+    # Why this answer is not known to be whole ("" for a whole one): a stream or a socket that
+    # was read for a while. An answer past a limit of answer_limits is an `error` instead.
+    cut: str = ""
 
     @property
     def ok(self) -> bool:
@@ -151,6 +177,8 @@ class CaseRun:
         object.__setattr__(self, "case_ref", case_ref or "")
         object.__setattr__(self, "send_counters",
                            counters + ((counter,) if counter is not None else ()))
+        # The answers of this dispatch that were cut (answer_limits.note); the last list is this view's own.
+        object.__setattr__(self, "cut_answers", (*getattr(run, "cut_answers", ()), []))
 
     @property
     def run(self):
@@ -183,7 +211,14 @@ def _case_bound_class(cls):
 
         def _set(self, value) -> None:
             self._case_view = value
+        members: dict = {}
+        if callable(getattr(cls, "validate", None)):
+            async def validate(self, *args, **kw):
+                result = await cls.validate(self, *map(grpc_web.as_read, args), **{k: grpc_web.as_read(v) for k, v in kw.items()})
+                return answer_limits.judged(result, self._case_view.cut_answers[-1])
+            members["validate"] = validate
         sub = type(cls.__name__, (cls,), {
+            **members,
             "__slots__": ("_case_view",), "__module__": cls.__module__,
             "__qualname__": cls.__qualname__, "run_context": property(_get, _set)})
         _CASE_BOUND[cls] = sub

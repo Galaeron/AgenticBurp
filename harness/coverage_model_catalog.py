@@ -12,10 +12,15 @@ from harness.coverage_model_catalog_browser import BROWSER_CHECKS
 from harness.coverage_model_catalog_inputs import INPUT_ROWS
 from harness.coverage_model_catalog_isolation import ISOLATION_ROWS
 from harness.coverage_model_catalog_storage import STORAGE_ROWS
+from harness.coverage_model_catalog_desync import DESYNC_ROWS
+from harness.coverage_model_catalog_crypto import CRYPTO_ROWS
+from harness.coverage_model_catalog_messages import MESSAGE_ROWS
+from harness.coverage_model_catalog_reach import REACH_ROWS
+from harness.coverage_model_catalog_uploads import UPLOAD_ROWS
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_unique_create, _public_backend_only,
+    _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_unique_create, _platform_only, _public_backend_only,
     _is_refresh_grant, _is_second_factor_submit, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read,
@@ -38,7 +43,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           specific_classes=(
               "tls", "ssl", "ssl/tls", "weak tls", "weak_tls", "tls configuration",
               "tls_configuration", "tls misconfiguration", "tls_misconfiguration",
-              "weak cipher", "weak_cipher", "weak ciphers", "weak_ciphers",
+              "weak ciphers", "weak_ciphers",
           )),
     Check("WSTG-CONF-07", "HTTP Strict Transport Security", Phase.DOMAIN,
           "misconfig", _always_applicable, "crypto",
@@ -1021,6 +1026,21 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "workflow_circumvention", "workflow circumvention", "workflow_bypass",
               "workflow bypass", "circumvention of work flows", "step skipping",
           )),
+    # platform packs (P28). Internal id: CONF-02 and CONF-05 look at any application's own answers.
+    Check("AV-PLATFORM-01", "Setting of a known platform that shows too much",
+          Phase.ENDPOINT, "platform_exposure", _platform_only, "platform_packs",
+          "Recognise the platform by two kinds of signs, then ask, without a login, for the pages only this "
+          "platform makes; confirm one when all its markers stand in it each time and never in a random "
+          "address beside it or in a page known not to be it.",
+          "Configuration and deployment",
+          external_refs=(
+              ExternalRef("CWE", "CWE-497", "https://cwe.mitre.org/data/definitions/497.html",
+                          "Exposure of Sensitive System Information to an Unauthorized Control Sphere"),
+              ExternalRef("WSTG", "WSTG-CONF-02",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/02-Test_Application_Platform_Configuration",
+                          "Test Application Platform Configuration"),
+          ),
+          specific_classes=("platform_exposure", "platform exposure")),
     # public-backends (P12): what the browser reads from a hosted database or file store
     # itself. Internal id: CONF-11's row covers the application's own cloud storage headers.
     Check("AV-BACKEND-PUBLIC-01", "Hosted database or file store readable without a login",
@@ -1154,6 +1174,6 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
 })
 CHECK_CATALOG = tuple(
     dataclasses.replace(c, caller_independent=True) if c.id in _CALLER_INDEPENDENT_CHECKS else c
-    for c in CHECK_CATALOG + INPUT_ROWS + ISOLATION_ROWS + STORAGE_ROWS)
+    for c in CHECK_CATALOG + INPUT_ROWS + ISOLATION_ROWS + STORAGE_ROWS + UPLOAD_ROWS + DESYNC_ROWS + CRYPTO_ROWS + REACH_ROWS + MESSAGE_ROWS)
 
 CHECKS_BY_ID: dict[str, Check] = {c.id: c for c in CHECK_CATALOG}

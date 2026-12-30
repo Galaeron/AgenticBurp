@@ -251,7 +251,20 @@ class RefusedByNetwork(Exception):
     """The browser would not hand this answer to the page that asked."""
 
 
-class VisitorRouter(_IdentityRouter):
+class _NotesCookies(_IdentityRouter):
+    """Notes how the target sets its cookies."""
+
+    def __init__(self, **kw) -> None:
+        super().__init__(**kw)
+        self.set_cookies: list[str] = []
+
+    def _response_headers(self, response, url: str) -> dict:
+        if ScopePolicy.origin_of(url) == self.run_origin and len(self.set_cookies) < 50:
+            self.set_cookies += [v for k, v in response.headers.multi_items() if k.lower() == "set-cookie"]
+        return super()._response_headers(response, url)
+
+
+class VisitorRouter(_NotesCookies):
     """Sends what a visitor's browser would send: its own choice of cookies, no captured
     credential. `headers` may name the captured User-Agent and Accept-Language, no more."""
 
@@ -356,17 +369,8 @@ class VisitorRouter(_IdentityRouter):
                             body=f"<!doctype html><script>location.replace({target})</script>")
 
 
-class OwnRouter(_IdentityRouter):
-    """The captured identity on the target's own site; notes how the target sets its cookies."""
-
-    def __init__(self, **kw) -> None:
-        super().__init__(**kw)
-        self.set_cookies: list[str] = []
-
-    def _response_headers(self, response, url: str) -> dict:
-        if ScopePolicy.origin_of(url) == self.run_origin and len(self.set_cookies) < 50:
-            self.set_cookies += [v for k, v in response.headers.multi_items() if k.lower() == "set-cookie"]
-        return super()._response_headers(response, url)
+class OwnRouter(_NotesCookies):
+    """The captured identity on the target's own site."""
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +383,7 @@ class IsolationObservation(PageObservation):
     own_site: bool = False
     lines: set[str] = field(default_factory=set)            # digests of the lines a person would see
     literals: set[str] = field(default_factory=set)         # digests of the values the raw answer holds
-    set_cookies: list[str] = field(default_factory=list, repr=False)    # own site only; never evidence
+    set_cookies: list[str] = field(default_factory=list, repr=False)    # of the target's origin; never evidence
     framed: bool = False                                    # the frame shows the target
     took_the_window: bool = False                           # the framed page went for the whole window
     controls: set[str] = field(default_factory=set)         # digests of the buttons that take a click
@@ -519,6 +523,7 @@ class IsolationContext(ProbeContext):
             if obs.not_followed and not obs.load_error:
                 obs.load_error = f"the address leads where this run may not go ({obs.not_followed})"
             obs.navigation_bodies.clear()
+            obs.set_cookies = list(getattr(self.router, "set_cookies", ()))
         return obs
 
     # -- on its own site ---------------------------------------------------------------
@@ -535,7 +540,6 @@ class IsolationContext(ProbeContext):
             await self._settle(page)
             obs.lines = {_digest(x) for x in await page.evaluate(_STATE_JS, _MAX_LINES)}
             obs.literals = set().union(*map(literal_digests, obs.navigation_bodies[-1:]))
-            obs.set_cookies = list(getattr(self.router, "set_cookies", ()))
         return await self._watched(url, run, own_site=True)
 
     # -- from the other site -----------------------------------------------------------

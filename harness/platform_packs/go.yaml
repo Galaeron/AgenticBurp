@@ -1,0 +1,33 @@
+name: go
+label: Go
+signs:
+  - {kind: text, pattern: '\A404 page not found\n\Z'}
+  - {kind: header, name: server, pattern: '^(Caddy|gunicorn-go|fasthttp)'}
+fixed:
+  - path: /debug/vars
+    markers: ['"cmdline"\s*:\s*\[', '"memstats"\s*:\s*\{']
+  - path: /debug/pprof/
+    markers: ['<title>/debug/pprof/</title>', 'Types of profiles available:']
+items:
+  - id: go-expvar
+    title: The internal counters and the command line are readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: medium
+    fix: Import expvar only on a port that is not public.
+    source: https://pkg.go.dev/expvar
+    paths: [/debug/vars]
+    json: [cmdline, memstats/Alloc, memstats/HeapSys]
+  - id: go-pprof
+    title: The profiler of the program is open
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-489
+    severity: medium
+    fix: Import net/http/pprof only on a port that is not public.
+    source: https://pkg.go.dev/net/http/pprof
+    paths: [/debug/pprof/]
+    markers: ['<title>/debug/pprof/</title>', 'Types of profiles available:', 'goroutine\?debug=1']

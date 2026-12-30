@@ -219,6 +219,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "header_identity_trust",
         # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
         "workflow_circumvention",
+        # A setting of a known platform (platform_packs): a standalone class, no rule yet.
+        "platform_exposure",
         # A hosted back end read as a visitor (public_backends): a standalone class, no rule yet.
         "public_backend_exposure",
         # P13 (code_eval, argument_option, page_directives): standalone classes, no rule yet.
@@ -248,6 +250,15 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "default_credentials", "guessable_password",
         # P14, values that change a mail, a mail command, an export or an output format: standalone classes, no chain rule yet.
         "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
+        # P27, validators.upload_depth: standalone classes, no chain rule yet.
+        "two_kind_upload",
+        "photo_location",
+        "active_upload", "file_tool_fetch", "remote_file_inclusion",
+        "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
+        "soap_action_mismatch", "xml_value_injection", "stream_event_injection",
+        "upload_server_settings", "archive_path_traversal", "upload_race",
+        "padding_oracle", "weak_cipher", "pseudo_header_bypass", "parser_disagreement",
+        "h2_downgrade_smuggling", "ignored_length_smuggling", "request_capture",
         # Finished OAuth flows: standalone classes, no chain rule yet.
         "oauth_redirect_address", "oauth_pkce_bypass", "oauth_code_replay",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade",

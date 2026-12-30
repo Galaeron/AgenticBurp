@@ -67,6 +67,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A declared workflow's step skipped, repeated or done by another principal and the
     # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
     "workflow_circumvention",
+    # platform packs (P28): a page or setting of a known platform that no visitor should get (CWE-497).
+    "platform_exposure",
     # public-backends (P12): a hosted database or file store the page reads itself hands a
     # test identity's private data to a visitor (CWE-862): public_backend_validator.
     "public_backend_exposure",
@@ -93,6 +95,19 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # P14: a value that changes a mail, a command to a mail server, an exported table or an output format
     # (mail_header, mail_command, export_formula, format_string). `header_injection` keeps the labels of mail headers it had.
     "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
+    # P27, what an upload really does (validators.upload_depth):
+    "two_kind_upload",
+    "photo_location",
+    "active_upload", "file_tool_fetch", "remote_file_inclusion",
+    # P24, what an SSRF reaches (validators.ssrf):
+    "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
+    # P25, checks of messages (validators.message_checks):
+    "soap_action_mismatch", "xml_value_injection", "stream_event_injection",
+    "upload_server_settings", "archive_path_traversal", "upload_race",
+    # P23, two servers that cut a request differently:
+    "h2_downgrade_smuggling", "ignored_length_smuggling", "request_capture",
+    # P26, encrypted values and parsers:
+    "padding_oracle", "weak_cipher", "pseudo_header_bypass", "parser_disagreement",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -220,6 +235,18 @@ _SYNONYMS: dict[str, str] = {
     "cl.te": "http_request_smuggling",
     "te.cl": "http_request_smuggling",
     "te.te": "http_request_smuggling",
+    "h2_downgrade_smuggling": "h2_downgrade_smuggling", "h2 downgrade smuggling": "h2_downgrade_smuggling",
+    "h2.cl": "h2_downgrade_smuggling", "h2.te": "h2_downgrade_smuggling",
+    "ignored_length_smuggling": "ignored_length_smuggling", "ignored length smuggling": "ignored_length_smuggling",
+    "cl.0": "ignored_length_smuggling", "0.cl": "ignored_length_smuggling", "double desync": "ignored_length_smuggling",
+    "request_capture": "request_capture", "request capture": "request_capture",
+    "padding_oracle": "padding_oracle", "padding oracle": "padding_oracle", "cbc padding oracle": "padding_oracle",
+    "pseudo_header_bypass": "pseudo_header_bypass", "pseudo header bypass": "pseudo_header_bypass",
+    "http/2 pseudo-header": "pseudo_header_bypass",
+    "parser_disagreement": "parser_disagreement", "parser disagreement": "parser_disagreement",
+    "interpretation conflict": "parser_disagreement",
+    "weak_cipher": "weak_cipher", "weak cipher": "weak_cipher", "ecb mode": "weak_cipher", "weak encryption of a value": "weak_cipher", "constant iv": "weak_cipher",
+    "response queue poisoning": "request_capture", "response_queue_poisoning": "request_capture",
     "web_cache_poisoning": "web_cache_poisoning",
     "web cache poisoning": "web_cache_poisoning",
     "cache poisoning": "web_cache_poisoning",
@@ -356,6 +383,7 @@ _SYNONYMS: dict[str, str] = {
     "edge-side include injection": "page_directive_injection",
     "edge side include injection": "page_directive_injection",
     "public_backend_exposure": "public_backend_exposure",
+    "platform_exposure": "platform_exposure", "platform exposure": "platform_exposure",
     "public backend exposure": "public_backend_exposure",
     "type_confusion": "type_confusion", "type confusion": "type_confusion",
     "oauth_redirect_address": "oauth_redirect_address", "oauth redirect address": "oauth_redirect_address",
@@ -393,6 +421,43 @@ _SYNONYMS: dict[str, str] = {
     "format_string": "format_string", "format string": "format_string",
     "format string injection": "format_string", "format_string_injection": "format_string",
     "externally controlled format string": "format_string",
+    # validators.upload_depth (P27)
+    "two_kind_upload": "two_kind_upload",
+    "two kind upload": "two_kind_upload",
+    "polyglot upload": "two_kind_upload",
+    "polyglot_upload": "two_kind_upload",
+    "photo_location": "photo_location",
+    "photo location": "photo_location",
+    "picture_metadata": "photo_location",
+    "picture metadata": "photo_location",
+    # validators.ssrf (P24)
+    "cloud_metadata_read": "cloud_metadata_read",
+    "cloud metadata read": "cloud_metadata_read",
+    "internal_service_reach": "internal_service_reach",
+    "internal service reach": "internal_service_reach",
+    "fetch_protocol_reach": "fetch_protocol_reach",
+    "fetch protocol reach": "fetch_protocol_reach",
+    "fetch_filter_bypass": "fetch_filter_bypass",
+    "fetch filter bypass": "fetch_filter_bypass",
+    # validators.message_checks (P25)
+    "soap_action_mismatch": "soap_action_mismatch", "soap action mismatch": "soap_action_mismatch",
+    "xml_value_injection": "xml_value_injection", "xml value injection": "xml_value_injection",
+    "stream_event_injection": "stream_event_injection", "stream event injection": "stream_event_injection",
+    "active_upload": "active_upload",
+    "active upload": "active_upload",
+    "executable_upload": "active_upload",
+    "executable upload": "active_upload",
+    "file_tool_fetch": "file_tool_fetch",
+    "file tool fetch": "file_tool_fetch",
+    "svg_fetch": "file_tool_fetch",
+    "svg fetch": "file_tool_fetch",
+    "remote_file_inclusion": "remote_file_inclusion",
+    "remote file inclusion": "remote_file_inclusion",
+    "upload_server_settings": "upload_server_settings", "upload server settings": "upload_server_settings",
+    "htaccess upload": "upload_server_settings", "web.config upload": "upload_server_settings",
+    "archive_path_traversal": "archive_path_traversal", "archive path traversal": "archive_path_traversal",
+    "zip slip": "archive_path_traversal", "zip_slip": "archive_path_traversal", "tar slip": "archive_path_traversal",
+    "upload_race": "upload_race", "upload race": "upload_race", "upload race condition": "upload_race",
     "json type confusion": "type_confusion", "type juggling": "type_confusion",
     "repeated_parameter": "repeated_parameter", "repeated parameter": "repeated_parameter",
     "repeated parameters": "repeated_parameter", "parameter pollution": "repeated_parameter",

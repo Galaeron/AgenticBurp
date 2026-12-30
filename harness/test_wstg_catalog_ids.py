@@ -133,6 +133,7 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-INJT-08": ("SSI Injection", "page_directive_injection", "page_directives"),
     # P14: a command to a mail server, a format string, a formula in an exported table.
     "WSTG-INJT-10": ("IMAP SMTP Injection", "mail_command_injection", "mail_command"),
+    "WSTG-CRYP-02": ("Padding Oracle", "padding_oracle", "padding_oracle"),
     "WSTG-INJT-13": ("Format String Injection", "format_string", "format_string"),
     "WSTG-INJT-21": ("CSV Injection", "formula_injection", "export_formula"),
     # graphql-authz-20261201: GraphQL object-level authorization (class idor).
@@ -157,6 +158,9 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
 # filter-bypass leg, .well-known, the write-integrity legs). They make no WSTG claim.
 # id -> (row class, confirmation kind).
 INTERNAL_ROWS: dict[str, tuple[str, str]] = {
+    "AV-CRYPTO-01": ("weak_cipher", "weak_cipher"),
+    "AV-H2-PSEUDO-01": ("pseudo_header_bypass", "pseudo_headers"),
+    "AV-PARSER-01": ("parser_disagreement", "parser_disagreement"),
     "AV-EXPOSURE-01": ("info_disclosure", "content_exposure"),
     "AV-EXPOSURE-02": ("info_disclosure", "listing_exposure"),
     "AV-EXPOSURE-03": ("info_disclosure", "metrics_exposure"),
@@ -195,6 +199,26 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-PASSKEY-01": ("passkey_bypass", "passkey"),
     # P14: WSTG-INJT-10's row is mail_command's; it is the reference here.
     "AV-MAIL-HEADER-01": ("mail_header_injection", "mail_header"),
+    # P27: what an upload really does.
+    "AV-UPLOAD-KINDS-01": ("two_kind_upload", "upload_two_kinds"),
+    "AV-UPLOAD-PHOTO-01": ("photo_location", "upload_photo"),
+    "AV-UPLOAD-ACTIVE-01": ("active_upload", "upload_active"),
+    "AV-UPLOAD-TOOLS-01": ("file_tool_fetch", "upload_tools"),
+    "AV-SSRF-METADATA-01": ("cloud_metadata_read", "reach_metadata"),
+    "AV-SSRF-SERVICES-01": ("internal_service_reach", "reach_services"),
+    "AV-SSRF-PROTOCOLS-01": ("fetch_protocol_reach", "reach_protocols"),
+    "AV-SSRF-FILTER-01": ("fetch_filter_bypass", "reach_filter"),
+    "AV-SOAP-ACTION-01": ("soap_action_mismatch", "soap_action"),
+    "AV-XML-VALUE-01": ("xml_value_injection", "xml_value"),
+    "AV-STREAM-EVENT-01": ("stream_event_injection", "stream_event"),
+    "AV-REMOTE-INCLUDE-01": ("remote_file_inclusion", "remote_include"),
+    "AV-UPLOAD-SETTINGS-01": ("upload_server_settings", "upload_settings"),
+    "AV-UPLOAD-ARCHIVE-01": ("archive_path_traversal", "upload_archive"),
+    "AV-UPLOAD-RACE-01": ("upload_race", "upload_race"),
+    # P23: WSTG-INJT-16's row is http_request_smuggling's.
+    "AV-DESYNC-H2-01": ("h2_downgrade_smuggling", "desync_http2"),
+    "AV-DESYNC-LENGTH-01": ("ignored_length_smuggling", "desync_length"),
+    "AV-DESYNC-CAPTURE-01": ("request_capture", "request_capture"),
     # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
     "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
     "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
@@ -211,6 +235,7 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # workflow-misuse-20261201: BUSL-06 beyond 2FA (the row id is taken by the 2FA leg);
     # WSTG-BUSL-06, -05 and CWE-841 are its external refs.
     # public-backends (P12): CONF-11's row looks at the application's own answers.
+    "AV-PLATFORM-01": ("platform_exposure", "platform_packs"),
     "AV-BACKEND-PUBLIC-01": ("public_backend_exposure", "public_backends"),
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
     # race-unique-otc-20261201: BUSL-05, ATHN-11 and SESS-07 row ids are taken by the
@@ -472,7 +497,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 132)
+        self.assertEqual(rep["totals"]["requirements"], 155)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

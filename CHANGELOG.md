@@ -11,6 +11,41 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
 owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
+### How requests are read, server-side fetches, messages and known platforms
+
+Every new check is off by default.
+
+- Every send has an end: `transport.max_seconds_per_answer` (60) and `transport.max_answer_bytes` (32 MB, counted after unpacking). A check that
+  got a cut answer reports `inconclusive`.
+- **`inband_injection` needs 18 writes for a verdict on a write (was 12)**: a configuration with `mutating_ceiling_by_check: {inband_injection: 12}` has to
+  say 18. It repeats its proofs five times a side, for a server that answers by chance could pass before.
+- `access_bypass` also judges a page that only a second account of the same role is refused, whichever identity comes first.
+- `validators.http_request_smuggling`: requests that two servers cut differently (HTTP/2 rewritten to HTTP/1.1, CL.0, 0.CL), and on practice
+  targets only one client's request read or answered by another.
+- `validators.padding_oracle`, `validators.weak_cipher`: a wrong padding told from a right one; values made with ECB, a constant IV or a plain hash.
+- `validators.pseudo_headers`, `validators.parser_disagreement`: a refused page or object given because two readers of one request disagree.
+- `validators.ssrf.cloud_metadata`, `internal_services`, `other_protocols`, `filter_ways`: what a confirmed server-side fetch reaches. The sender
+  refuses every address of a cloud's metadata service but one harmless field each.
+- `validators.messages`: the fields of SOAP, gRPC-web (text form) and captured WebSocket messages as inputs, and event streams that are read for a while.
+- `validators.message_checks`: a SOAPAction that disagrees with its body, a value that ends its XML element, a line break that makes an event.
+- `validators.platform_packs`: recognises 23 platforms and confirms debug modes, open consoles and installers, readable settings, memory dumps
+  and example keys, each against its own control. API descriptions, versions and lists of authors are observations.
+
+### Uploads, practice targets and listed logins
+
+- `engagement.practice_targets` (empty): machines the operator owns for practice, by exact host, also 127.0.0.1. A check marked
+  "practice targets only" is refused everywhere else at every send; no setting changes that.
+- `validators.upload_depth` (off): what an uploaded file really does, with small harmless files that are removed again. Everywhere: a picture that
+  tells where it was taken, and a picture served as a page whose script runs. On practice targets only: a file the server computes, a
+  folder's settings file, a picture tool that fetches an address, a page included from the harness's listener, an archive
+  entry one folder up, and a refused file that is there for a moment. A file that stays is named first in the result.
+- An account in `engagement_terms.password_accounts` is now also out of reach for sqlmap, ffuf, the agent's shell and the harness's
+  browser at a login address. One account listed under both `localhost` and `127.0.0.1` is a configuration error. **The egress
+  proxy image has to be rebuilt.**
+- `validators.browser_storage.login_form` (off): fills in the page's own login form, only with a login the run declares.
+- `stated_cookies`: the operator can say how a site sets its login cookie. A result that rests on it is a lead at most.
+- `mail_sink.max_mails` is 34 instead of 12: the reset flow's five classes and the mail header check fit in one run, whatever they find.
+
 ### Writes that are counted, a mailbox of the run, sessions and passwords
 
 - **Every write a check sends counts against its finding's ceiling**, bursts by the number of their copies. Each check has its own

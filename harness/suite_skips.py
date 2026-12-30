@@ -13,6 +13,7 @@ Stdlib only and no harness import: the script half runs in a test's throwaway ch
 """
 from __future__ import annotations
 
+import faulthandler
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ import unittest
 import uuid
 
 REPORT_DIR_ENV = 'HARNESS_SKIP_REPORT_DIR'
+# After so many seconds the script writes to stderr where every thread stands, and goes on.
+STACKS_AFTER_ENV = 'HARNESS_STACKS_AFTER_SECONDS'
 ALLOWLIST = Path(__file__).with_name('skip_allowlist.toml')
 PLATFORMS = ('linux', 'win32')
 # Where a test module lives, relative to the repository root. A module of the evaluation
@@ -181,5 +184,7 @@ def problems(tests: set[str], skips, allowed: dict[tuple[str, str], str], *,
 if __name__ == '__main__':
     sys.path.insert(0, os.getcwd())   # as `python -m unittest` does
     _folder = _take_report_dir()
+    if _after := os.environ.pop(STACKS_AFTER_ENV, ''):
+        faulthandler.dump_traceback_later(float(_after))
     sys.argv[0] = 'python -m unittest'
     unittest.main(module=None, testRunner=_runner(_folder) if _folder else None)

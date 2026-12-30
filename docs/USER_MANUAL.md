@@ -244,6 +244,7 @@ engagement_terms:
   daily_hours: "08:00-18:00"        # "22:00-06:00" runs past midnight
   timezone: "+01:00"                # "UTC" or a fixed offset; no summer time
   excluded_hosts: ["pay.example.com", "*.partner.example.com"]
+  internal_addresses: ["10.0.0.5"]  # validators.ssrf.internal_services may ask these through the target
   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
   max_phase: "scanning"             # "recon", "scanning" or "exploitation"
 transport:
@@ -257,7 +258,8 @@ transport:
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
 | `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
-| `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
+| `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
+| `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
 | `excluded_path_prefixes` | Every request to such a path or below it, on every host, also as a redirect, in another spelling (`/%6cogout`, `/Logout`, `/logout.`), with a path parameter (`/logout;x=1`) or named by a rewrite header such as `X-Original-URL`. **Crawls and autonomous runs refuse to start (403)** while one is set | `/logout-help` and `/logout.html` (only whole path parts count); an action named in the query, such as `/?do=logout` |
 | `captured_only` | Every request to the target. Active routes answer 403 | Reviews of traffic you supply |
 
@@ -313,6 +315,12 @@ deserialization validator proves RCE by making the target call back to a
 local collaborator — treat that as a different class of test that your rules
 of engagement may require explicit sign-off for.
 
+**How long may one answer take, and how large may it be?** `transport.max_seconds_per_answer` (60) ends every
+send, from its start to the last byte of the answer, and `transport.max_answer_bytes` (32 MB) ends an answer
+that is larger, counted after it is unpacked. A proof by delay gets the seconds it asks the target to wait on
+top. An answer past either limit is recorded as an error that says "the answer was cut"; a check that got one
+reports `inconclusive` instead of `not_confirmed`. Raise them for a target with slow exports or large files.
+
 **Does the input run something?** Two switches, off as shipped, ask that question with one call to your
 own callback listener and nothing else. They need `validators.active_enabled` and, for a GET too,
 `validators.allow_mutating_replay`:
@@ -347,6 +355,24 @@ engagement:
 The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
+
+**Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
+pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
+shops: `drupal`, `joomla`, `magento`, `moodle`, `prestashop`, `wordpress`; operations: `github_enterprise`, `gitlab`,
+`grafana`, `jenkins`, `prometheus`, `spring_actuator`, `vault`) look once a run, on the tested origin and without a login, for
+settings that show too much: a debug mode, an open console or installer, a settings file or a copy of it, a list of accounts,
+a draft, a memory dump, a session cookie signed with a key from the documentation, a login check that a header switches off.
+Only `GET`; a console or an installer is seen and never used; no key is sent and no login is tried.
+
+- A pack sends nothing until its platform is recognised by two kinds of signs in the captures (a header, a cookie, the form of an
+  address, the text of a page), or by one and a harmless fixed address. The result names them.
+- An item confirms when its page has every marker 8 of 8 times and its controls never do, in a random order. That takes 17
+  requests; an item that is not there takes one for each address. At most 160 a pack and 240 a run.
+- No answer is stored. Of a settings file the evidence has the names of the keys, never a value.
+- An API description, an open sign-up and a version are observations. A version is compared with your own advisory file
+  (`github_advisories.snapshot_path`) by its number alone; nothing is looked up outside for it.
+- When a pack reaches its 160 requests, the result says so; its most serious items come first.
+- The report is under `crawl_loop.platform_packs`. A pack is a data file: see `harness/platform_packs/__init__.py`.
 
 **Databases and file stores the page talks to itself.** Many pages read a hosted database or
 file store directly (Supabase, Firebase, S3, Google or Azure storage) with a key every visitor
@@ -476,6 +502,22 @@ signed in; a frame or a script tag is signed in with `SameSite=None; Secure` alo
 seen a `Set-Cookie` for the login: in the capture, in an answer of this run (a declared login gives one) or in the
 page's own answer. Without one, and for a login in a header, the result is "not tested" with that reason.
 
+For a site whose `Set-Cookie` no run sees (a single sign-on, a login by hand), you can state how the login cookie is set; the
+browser's developer tools show it. Only names and attributes, never a value:
+
+```yaml
+validators:
+  browser_isolation:
+    enabled: true
+    stated_cookies:
+      "https://shop.example":                 # scheme, host and port, no path
+        session: {same_site: "None", secure: true}      # "Strict", "Lax", "None", or "" when the site does not say it
+```
+
+`secure` and `partitioned` are false unless stated; a combination no browser keeps is refused when the configuration is read. What a
+run saw always wins: where it differs, the statement is not used and the result says so. What rests on the statement is a lead, never
+confirmed, and a page that shows nothing is then "not decided", not a pass.
+
 Each proof takes 8 loads with and 8 without the login, in random order, each in a fresh browser context, and the
 address must answer on its own site as it did when it was captured. At most 6 loads to examine an address and 18
 for a proof; `max_pages` (40, at most 100) counts them for the run and covers about two findings. It counts
@@ -490,6 +532,15 @@ the gate and the budget there, and what does not pass is not sent.
 - `stored_credentials`: opens the page, closes the browser, starts it again on the same profile and reads localStorage,
   IndexedDB and Cache Storage. Confirmed when a text found there, sent alone, reads the account's text on a captured page 8 of 8
   times and with four characters changed 0 of 8 times. One in sessionStorage, which a closed tab forgets, stays an observation.
+- `login_form`: many single-page applications store their token only when somebody fills in the login form. This part types the login an
+  identity of the run declares into the page's own form, once for a site in a run, and then judges what is stored as above. Name the
+  page in the declaration (`role.login.page`, for example `"/signin"` or `"/#/login"`); without it a captured page whose HTML holds a password
+  field is used, which a page drawn by script does not. The form must be on the login's own origin, with one user and one password
+  field. "Not tested", and nothing sent: a captcha, a field for a second factor, several such forms, a page that speaks of a locked
+  account, a form that sends the password to another address than the declared login, into an address, or changed (hashed). After a
+  refusal nothing is tried again, and this check makes no other login on that site in the run. The password is in no log,
+  result or evidence. The session it made stays signed in, and the result says so. It is one write: `allow_mutating_replay` and
+  `mutating_ceiling_by_check: {browser_storage: 1}`, or the higher number the other parts need.
 - `logout`: signs in, uses the page's own logout, and looks at what is left. Confirmed when a credential is still in
   the browser and still works, after two logins and two logouts.
 - `cached_pages`: signs in, uses the logout, and opens the page again by the back button or in a new tab. Confirmed when the
@@ -533,14 +584,20 @@ Three switches, each also needs `active_enabled`:
   the objects Elasticsearch and a DynamoDB scan filter take where a JSON field holds a string.
 - `validators.type_confusion.enabled`: one JSON field of a read as another type, and the password field of the
   declared login of an identity the run owns.
+- `validators.pseudo_headers.enabled`: a page one identity is refused (401, 403) opens when the HTTP/2 headers `:path`, `:authority`,
+  `:scheme` and `Host` disagree. Needs HTTPS or `transport.http2`, and a second identity that may read the page; without one it is a
+  lead. Reads only. Every address the headers name must be in scope, so name a second host of the target in the scope to have it tried.
 - `validators.repeated_parameters.enabled`: one name twice, where a value is refused alone and gets through beside
   another. The result also says which of two values the application uses.
+- `validators.parser_disagreement.enabled`: one request that two parsers read differently: a JSON field twice, two `Content-Type`
+  headers over a body that is JSON and a form at once, a path that climbs from the caller's own object to another one. It asks only
+  for objects of another identity of the run (`authz.owners`, or a capture of that identity).
 
-The last two compare what comes back with who owns it: declare `authz.owners`, or give the run captures of a second
+The last three compare what comes back with who owns it: declare `authz.owners`, or give the run captures of a second
 identity. Without either, most inputs are reported as not tested. For the login, set `transport.session_probe.path` to a
 page of the account (or capture one), so that a guest's session is not taken for the account's. They read; a captured POST search or the login also needs
 `allow_mutating_replay` and, under `mutating_ceiling_by_check`, 20 for each check (`query_injection`,
-`type_confusion`, `repeated_parameters`); below 12 to 16 they do not start. See `docs/WRITE_CHECKS.md`.
+`type_confusion`, `repeated_parameters`, `parser_disagreement`); below 12 to 20 they do not start. See `docs/WRITE_CHECKS.md`.
 
 ### Values that change a mail, a mail command, an export or an output format (off by default)
 
@@ -572,6 +629,111 @@ validators:
   otherwise it is an observation.
 - **`format_string`**: a server error for a directive alone is a lead.
 
+### What an uploaded file really does (off by default)
+
+```yaml
+engagement:
+  practice_targets: [{host: 127.0.0.1, resettable: true}]    # only for the checks marked "practice"
+validators:
+  active_enabled: true
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {upload_photo: 4, upload_two_kinds: 4}
+  upload_depth: {photo_location: true, two_kinds: true}
+```
+
+| Switch | Check | What it asks | What proves it |
+|---|---|---|---|
+| `photo_location` | `upload_photo` | Does a picture still say where it was taken (CWE-1230)? | a visitor without a session reads both made-up coordinates, and none in a picture without them |
+| `two_kinds` | `upload_two_kinds` | Is a picture that is also a page served as a page (CWE-434)? Needs the browser | the script in the picture writes a computed number in the browser, on the application's own origin, and the same bytes named .gif write nothing |
+| `active_content` (practice) | `upload_active` | Does the server run an uploaded file (CWE-434)? The captures have to show PHP, JSP, ASP.NET or ASP | three files give the product of two random numbers, and the same files named .txt give their text |
+| `file_tools` (practice) | `upload_tools` | Does a picture tool fetch an address an SVG refers to (CWE-918)? Needs the callback listener | five files with a reference call our listener, and five that hold the address as text or in a comment do not |
+| `remote_include` (practice) | `remote_include` | Does a parameter that names a page take a page from another address (CWE-98)? PHP and a captured GET only | the harmless sum our listener serves as plain text is worked out, and two bare numbers are not |
+| `server_settings` (practice, resettable) | `upload_settings` | Does a settings file among the uploads change the server (CWE-434)? | a made-up extension gets the type with a new random parameter, 3 of 3 times, and loses it with the file; the same text under a harmless name does nothing; 8 of 8 reads agree each time |
+| `archive_paths` (practice, resettable) | `upload_archive` | Does an entry named `../` leave its folder (CWE-22)? | the entry is served one level up, 3 of 3 times; one without `../` stays in the folder |
+| `upload_race` (practice) | `upload_race` | Is a forbidden file served until it is removed (CWE-367)? | 2 of 3 are read during their upload, and never before or after it |
+
+- Every file is small and harmless: a random word, or the product of two random numbers. It is removed again, and a read shows that it
+  is gone. One that stays is named with its address in the first line of the result (`LEFT CHANGED`), and nothing more is uploaded.
+  `REMOVAL NOT VERIFIED` there means: a `DELETE` was accepted, but the file was served nowhere we looked, so no read shows that it is gone.
+- A check starts only when the way back is known: capture a `DELETE` of an uploaded object, or mark a practice target `resettable`.
+- For the practice checks add `upload_active: 12` and `upload_tools: 20` to `mutating_ceiling_by_check` (4 is enough for a lead of
+  `upload_tools`). `remote_include` only reads. `max_files` holds for each check in one run: `upload_active` takes 6 files for one upload,
+  `upload_tools` 10.
+- The checks marked practice run on the machines of `engagement.practice_targets` only. No setting changes that.
+
+### What a server-side fetch reaches (off by default)
+
+```yaml
+engagement_terms:
+  internal_addresses: ["10.0.0.5"]        # only for internal_services; single addresses or names
+validators:
+  active_enabled: true
+  ssrf: {cloud_metadata: true, internal_services: true, other_protocols: true, filter_ways: true}
+  # only where the address is in a POST, PUT or PATCH:
+  allow_mutating_replay: true
+  mutating_ceiling_by_check: {reach_metadata: 20, reach_services: 20, reach_protocols: 20, reach_filter: 20}
+```
+
+| Switch | Check | What it asks | What proves it |
+|---|---|---|---|
+| `cloud_metadata` | `reach_metadata` | Can the cloud's metadata service be read (AWS, Google, Azure, Oracle, Alibaba, DigitalOcean)? | the region, zone or instance type comes back every time, and not for a made-up path of the service |
+| `internal_services` | `reach_services` | Does it reach a service on the target's own loopback or an address of `internal_addresses`? | the page or greeting that service is known by |
+| `other_protocols` | `reach_protocols` | Does it read `file:` or speak `gopher:`, `dict:`, `ftp:`? | `/etc/hostname` or `win.ini`, or the protocol's first words at a port of ours |
+| `filter_ways` | `reach_filter` | Where 127.0.0.1 is refused: does another spelling, a redirect or a name get there? | the front page of the target itself |
+
+- They run only on an input for which `ssrf` saw a call to our listener in the same run, so `ssrf` and the listener have to be on.
+- Asked for is a fixed list and nothing else: no credentials, no user data, no command, no login. The sender refuses any other
+  address of a metadata service for **every** check, also with these switches off. It cannot know a foreign name that merely
+  resolves to such an address. A captured request that itself holds one is not sent again.
+- A finding says what was reached, not what an attacker could do there. "The port seems open" is a lead.
+- On a write, 15 is the least a ceiling has to allow; with less the check sends nothing. `other_protocols` needs a listener on this
+  machine for all but `file:`; a name for `filter_ways` needs `collaborator.dns_zone`.
+
+### Messages that are no plain request (off by default)
+
+```yaml
+validators:
+  active_enabled: true
+  allow_mutating_replay: true             # a message is a POST, and counts as a write unless it certainly only reads
+  messages: {soap: true, grpc_web: true, event_streams: true, websocket: true}
+```
+
+These switches are no checks. They let the existing checks read and change more kinds of traffic.
+
+| Switch | What becomes an input | What is left out, and named as untested |
+|---|---|---|
+| `soap` | the text of each field in a captured SOAP 1.1 or 1.2 body | header, attributes, empty elements, a message with a document type |
+| `grpc_web` | each text of a captured message in the text form (`application/grpc-web-text`), named by its number: `field_1`, `/field_3/field_2` | numbers, bytes, a field that could be a text or a message, compressed and binary messages |
+| `event_streams` | nothing: a stream is read for `connection_seconds`, so the access checks can compare it | |
+| `websocket` | each field of a captured JSON, GraphQL or socket.io message (HAR recordings) | binary messages |
+
+- A changed message differs from the captured one in the one value, and in gRPC-web in the lengths around it.
+- gRPC reports an error with HTTP status 200. The checks see the status that stands for it (7 as 403, 16 as 401, 5 as 404), and the
+  answer as text, a line for each field.
+- Proofs by delay and synchronised bursts read a gRPC-web answer as it came.
+
+Three checks look for flaws of these messages alone:
+
+```yaml
+validators:
+  message_checks: {soap_action: true, xml_value: true, stream_event: true}
+  mutating_ceiling_by_check: {soap_action: 20, xml_value: 16, stream_event: 16}
+```
+
+| Switch | What it asks | What proves it |
+|---|---|---|
+| `soap_action` | Does an account get a SOAP operation it is refused by sending the action of one it may use, or the reverse (CWE-436)? | the refused operation's own answer, known by its fields, every time with action and body crossed and never with both agreed |
+| `xml_value` | Is a value written into an XML document without escaping (CWE-91)? | a random word of ours comes back as the whole value of another field, and the same text escaped stays within its own |
+| `stream_event` | Does a line break in a value end an event and begin another (CWE-93)? | an event with a random type and a random word arrives, and the same text with spaces arrives inside an event of the application |
+
+- `soap_action` needs `messages.soap` and two captured operations of one address whose names say that they only read (`get...`, `list...`, or
+  a name in `messages.read_messages`), one of them refused to an account of the run. Capture the refused one too, best as the
+  account that may use it: then its answer is known. It never sends an operation that writes.
+- `xml_value` changes free text fields of a captured write, never credentials, names of persons or contact data. It reads the value in
+  the answer, or with a GET of the same address.
+- `stream_event` needs `messages.event_streams`. For a write it also needs a captured stream of the same origin. Everybody who listens to
+  that stream gets the test events.
+
 ### The password-reset flow, with a mailbox of the run (off by default)
 
 ```yaml
@@ -600,8 +762,9 @@ What it needs:
 - a captured page of each account (such as `/me`) or `transport.session_probe.path`, so that a session can be told to be its account's.
 
 The passwords are changed and put back, and the login is checked. If that fails, the result begins with `PASSWORD NOT RESTORED` and names
-the account; nothing more is sent. All classes together can need more than the 12 mails of `mail_sink.max_mails` (25 where the
-account page is captured): the result names what was left out. The `reset_token` check reads its samples from the same mailbox when its
+the account; nothing more is sent. All five classes and the mail header check fit in the 34 mails of `mail_sink.max_mails`: 15 and 7
+on a sound application, 17 and at most 17 where every flaw is proven. With a lower number, what does not fit is left out, and the
+result names it. The `reset_token` check reads its samples from the same mailbox when its
 captured request asks for a declared address. With a listener on another address than 127.0.0.1, others in that network can reach it.
 
 ### Finished OAuth and OpenID Connect flows (off by default)

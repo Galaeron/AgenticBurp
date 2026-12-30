@@ -33,6 +33,7 @@ from harness.coverage_tracker import (
     leg_table_problems,
 )
 from harness.safety_gate import reset_default_gate
+from harness.validators.factory import DESYNC, MESSAGE_CHECKS, SSRF_REACH, UPLOAD_DEPTH
 from harness.validators.registry import ValidatorRegistry
 
 
@@ -53,10 +54,15 @@ def _registered_names() -> set[str]:
                                                 "session_identity": dict.fromkeys(
                                                     ("puzzling", "parallel_sessions", "computable_ids",
                                                      "lookalike_names", "captcha", "passkeys"), True),
+                                                "upload_depth": dict.fromkeys(UPLOAD_DEPTH.values(), True),
+                                                "http_request_smuggling": {s: True for switches in DESYNC.values() for s in switches},
+                                                "ssrf": dict.fromkeys(SSRF_REACH.values(), True),
+                                                "message_checks": dict.fromkeys(MESSAGE_CHECKS.values(), True),
                                                 "mail_header": {"enabled": True},
                                                 "mail_command": {"enabled": True},
                                                 "export_formula": {"enabled": True},
                                                 "format_string": {"enabled": True},
+                                                "padding_oracle": {"enabled": True}, "weak_cipher": {"enabled": True}, "pseudo_headers": {"enabled": True}, "parser_disagreement": {"enabled": True},
                                                 "client_injection": {"enabled": True},
                                                 "browser_isolation": {"enabled": True},
                                                 "browser_storage": {"enabled": True},
@@ -66,6 +72,7 @@ def _registered_names() -> set[str]:
                                                 "jndi_injection": {"enabled": True},
                                                 "prompt_canary": {"enabled": True},
                                                 "public_backends": {"enabled": True},
+                                                "platform_packs": {"enabled": True},
                                                 "code_eval": {"enabled": True},
                                                 "argument_option": {"enabled": True},
                                                 "page_directives": {"enabled": True}}})
@@ -140,7 +147,7 @@ class DriveLegTableTests(unittest.TestCase):
             self.assertIn(name, _LEG_CONFIRMATIONS)
         self.assertEqual(set(UNDRIVEN_ROW_CONFIRMATIONS),
                          {"crypto", "recon", "web_cache_poisoning", "subdomain_takeover",
-                          "workflow_misuse", "public_backends"})
+                          "workflow_misuse", "public_backends", "platform_packs"})
         for name, why in UNDRIVEN_ROW_CONFIRMATIONS.items():
             self.assertNotIn(name, _LEG_CONFIRMATIONS)
             self.assertTrue(why.strip(), name)

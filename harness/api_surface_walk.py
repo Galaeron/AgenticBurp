@@ -97,6 +97,9 @@ class _WalkMixin:
         from harness import ffuf_runner, tool_runner, traffic_marker
         from harness.tool_proxy import ToolProxy
         run = self.run_context
+        terms = run.target_policy.terms
+        if terms is not None and (listed := terms.listed_login_denial(self.base_url + dir_path)):
+            return ffuf_runner.FfufResult(error=f"ffuf not launched: {listed}"), set(), 0
         proxy = await ToolProxy(run, self.base_url, capability="surface_discovery_ffuf",
                                 max_forwarded=share, withhold=self._withhold_url).start()
         try:

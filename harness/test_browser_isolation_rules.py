@@ -226,7 +226,7 @@ class _Context:
 
 
 class _RunCase(unittest.TestCase):
-    def judge(self, make, cls, times=1, *, capture=None, max_pages=60, seed=18):
+    def judge(self, make, cls, times=1, *, capture=None, max_pages=60, seed=18, stated=None):
         """[(status, loads, summary)] of `times` runs, each on a page of its own; the order comes from one
         fixed seed, so that a pass by design (one try in 12,870) cannot fail the test now and then."""
         order = random.Random(seed)
@@ -239,7 +239,7 @@ class _RunCase(unittest.TestCase):
                     for _ in range(times):
                         run._browser_isolation_pages = None
                         page = _Page(make())
-                        leg = bi.BrowserIsolationValidator(driver=page, max_pages=max_pages)
+                        leg = bi.BrowserIsolationValidator(driver=page, max_pages=max_pages, stated_cookies=stated)
                         leg.run_context = run
                         self.result = await leg.validate(_finding(cls), capture or _capture())
                         self.assertLessEqual(page.most, 1)

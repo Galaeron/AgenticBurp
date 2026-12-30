@@ -48,6 +48,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
+from harness import answer_limits
 from harness.target_request_policy import TargetRequestPolicy
 
 log = logging.getLogger("harness.safety_gate")
@@ -414,7 +415,7 @@ class SafetyGate:
         # so no probe (read-only or mutating) can be sent to a host outside the
         # engagement scope. Empty active scope fails closed; standalone passive
         # compatibility is retained, independently of malformed URL rejection.
-        from harness import masked_values, scope_lock
+        from harness import masked_values, scope_lock, socket_messages
         if not scope_lock.host_in_scope(url, self.config.allowed_hosts,
                                        active_mode=self.config.active_enabled):
             decision = AuthorizationDecision(
@@ -426,7 +427,8 @@ class SafetyGate:
             return decision
 
         restriction = self.config.target_policy.denial_reason(url)
-        masked = masked_values.refusal(url, body)
+        masked = masked_values.refusal(url, body) or (
+            "the address stands for a WebSocket message, which only the run's transport sends" if socket_messages.is_message(url) else "")
         if restriction or masked:
             code, setting = (("target_policy", "transport.excluded_path_prefixes") if restriction
                              else ("policy_other", ""))
@@ -614,6 +616,7 @@ class GatedAsyncClient:
         import httpx
         self._case_ref = case_ref
         self._client = httpx.AsyncClient(**httpx_kwargs)
+        answer_limits.limit_client(self._client)
         self._gate = gate
         # A client built with a run (the validator's bound run) sends through THAT run;
         # one built without a run authorizes on `gate` and sends on its own client.
@@ -737,7 +740,7 @@ def _transport_error(outcome, request):
     import httpx
     recorded = getattr(getattr(outcome, "artifact", None), "transport_outcome", "") or ""
     name = recorded.split(":", 1)[1] if recorded.startswith("error:") else ""
-    cls = getattr(httpx, name, None) if name else None
+    cls = (getattr(httpx, name, None) or getattr(answer_limits, name, None)) if name else None
     if not (isinstance(cls, type) and issubclass(cls, httpx.TransportError)):
         cls = httpx.ConnectError
     return cls(outcome.error or "transport error", request=request)

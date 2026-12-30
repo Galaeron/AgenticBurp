@@ -22,7 +22,7 @@ from urllib.parse import urlsplit, parse_qsl, quote
 import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle, guardrails
+from harness import global_throttle, guardrails, reach_addresses
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
@@ -43,7 +43,7 @@ _URL_VALUE = re.compile(r"^https?://", re.IGNORECASE)
 # the server may still have fetched the callback URL, so an out-of-band send
 # that fails this way still waits for its callback. A send that never
 # connected (ConnectError, ConnectTimeout, a refusal) is not waited on.
-_DELIVERED = ("ReadTimeout", "ReadError", "RemoteProtocolError")
+_DELIVERED = ("ReadTimeout", "ReadError", "RemoteProtocolError", "AnswerTooSlow", "AnswerTooLarge")
 
 # Connection-failure signatures a server-side fetcher surfaces when its target is
 # unreachable. Their presence/absence across two loopback targets is one candidate
@@ -306,6 +306,7 @@ class SsrfValidator(Validator):
         if reply is None and run.unsent[-1][0] != "delivered":
             return None  # never reached the target: no callback to wait for
         if await run.collab.wait_for_hit(token, timeout=self.timeout):
+            reach_addresses.note_fetched(self.run_context, run.exchange, loc, param)
             return await self._oob_confirmed(run, loc, param, reply)
         if reply is None:
             kind, why = run.unsent[-1]

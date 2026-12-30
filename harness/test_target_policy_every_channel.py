@@ -22,9 +22,11 @@ from unittest.mock import patch
 
 import httpx
 
+from harness.test_socket_messages import ON, OWNER, imported
 from harness.testing_fixtures.fake_store import module_temp_store
+from harness.testing_fixtures.socket_server import SocketServer
 from harness import admitted_socket, driver_capture, egress_proxy, scope_lock, wire_raw
-from harness import run_context_destination, tool_runner_sandbox
+from harness import message_settings, run_context_destination, tool_runner_sandbox
 from harness.browser_driver import PlaywrightDriver, playwright_available
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.run_context import RunContext, ScopePolicy, TypedRequest
@@ -304,6 +306,50 @@ class OwnSocketTargetPolicyTests(_RvpBase, unittest.TestCase):
         self.assertEqual((asked, self.connects),
                          (["xn--strae-oqa.test"], [(HOST, self.port)]))
 
+    def test_a_refusing_policy_sends_no_websocket_message(self):
+        messages = [{"type": "find", "name": "anna"}, {"type": "getOrder", "id": 7}, '42["find",{"name":"anna"}]']
+        policies = {**REFUSING, "excluded path": {"transport": {"excluded_path_prefixes": ["/plain", "/socket.io"]}}}
+
+        async def go(server, config, exchange):
+            async with _run(config) as run:
+                run.sessions.register("u", "u", dict(OWNER), allowed_origins=[server.base], role="user")
+                out = await run.target_transport().execute(TypedRequest(
+                    exchange.method, exchange.url, exchange.request_headers, exchange.request_body or None), capability="ssti", session_ref="u")
+                return out.outcome, run.budget.used
+        with SocketServer() as server, message_settings.bound(ON):
+            for message in messages:
+                path = "/socket.io/?EIO=4&transport=websocket" if isinstance(message, str) else "/plain"
+                said = [("send", "40"), ("receive", "40{}")] if isinstance(message, str) else []
+                exchange = imported(server.base, path, [*said, ("send", message), ("receive", {"type": "found"})], OWNER)[-1]
+                for name, config in policies.items():
+                    with self.subTest(message=message, policy=name):
+                        self.assertEqual(asyncio.run(go(server, config, exchange)), ("blocked", 0))
+                        self.assertEqual((server.opened, server.heard), ([], []))
+                with self.subTest(message=message, policy="control: it may go"):
+                    asyncio.run(go(server, None, exchange))
+                    self.assertEqual(len(server.opened), 1)
+                    server.opened.clear()
+                    server.heard.clear()
+
+    def test_a_websocket_message_goes_to_the_address_the_run_admitted(self):
+        with SocketServer() as server, message_settings.bound(ON):
+            port = server.base.rpartition(":")[2]
+            [exchange] = imported(server.base, "/plain", [("send", {"type": "echo", "name": "a"}), ("receive", {"type": "echo"})], OWNER)
+            asked = []
+
+            async def go(name):
+                async with _run(hosts=["shop.test"]) as run:
+                    origin = f"http://{name}:{port}"
+                    run.sessions.register("u", "u", dict(OWNER), allowed_origins=[origin], role="user")
+                    return (await run.target_transport().execute(TypedRequest(
+                        "POST", exchange.url.replace(server.base, origin), exchange.request_headers, exchange.request_body),
+                        capability="ssti", session_ref="u")).outcome
+            with patch.object(run_context_destination, "_default_resolver", lambda host: asked.append(host) or HOST):
+                self.assertEqual(asyncio.run(go("shop.test")), "ok")
+                self.assertEqual((asked, len(server.opened)), (["shop.test"], 1))
+                self.assertEqual(asyncio.run(go("other.test")), "out_of_scope")
+                self.assertEqual((asked, len(server.opened)), (["shop.test"], 1))
+
     def test_no_run_no_socket(self):
         with self.assertRaises(admitted_socket.SocketRefused):
             admitted_socket.open_socket(None, f"https://{HOST}:{self.port}/", capability="t",
@@ -328,6 +374,8 @@ class OwnSocketTargetPolicyTests(_RvpBase, unittest.TestCase):
             # admit each request first (_admit / run_context_send.admit_hop), then connect to
             # the address admitted_socket.connect_address gives
             "wire_raw.py", "transport_burst.py",
+            # the same for the handshake and every message, all of them before it connects
+            "socket_client.py",
             # the tool proxy: an allowlist fixed at start, each host pinned
             "egress_proxy.py"})
 

@@ -65,6 +65,7 @@ from urllib.parse import urlsplit
 import h11
 import httpx
 
+from harness import answer_limits
 from harness.admitted_socket import connect_address
 
 log = logging.getLogger("harness.transport_burst")
@@ -134,6 +135,7 @@ class _Copy:
     h11: Any = None
     stream_id: int = 0
     chunks: list = field(default_factory=list)
+    size: int = 0
     status: int | None = None
     headers: list = field(default_factory=list)
 
@@ -321,7 +323,7 @@ def _abandon_if_cancelled(ctx, primed: list[_Copy], dispatch: dict) -> bool:
 
 
 async def _last_byte(ctx, copies: list[_Copy], dispatch: dict) -> None:
-    timeout = float(ctx.timeout)
+    timeout = min(float(ctx.timeout), answer_limits.current().seconds)
 
     async def prime(c: _Copy):
         c.h11, c.data = _h11_bytes(c.request)
@@ -382,14 +384,15 @@ def _response(c: _Copy, status: int, headers: list, body: bytes, version: bytes)
     """The parsed answer as an httpx.Response (Content-Encoding decoded on read)."""
     resp = httpx.Response(status, headers=headers, stream=httpx.ByteStream(body),
                           request=c.request, extensions={"http_version": version})
-    resp.read()
-    return resp
+    return answer_limits.read_whole(resp, answer_limits.current())
 
 
 async def _read_h11(c: _Copy, timeout: float, dispatch: dict) -> None:
+    limits = answer_limits.current()
+
     async def read():
         conn = c.h11
-        status, headers, body = None, [], []
+        status, headers, body, size = None, [], [], 0
         while True:
             event = conn.next_event()
             if event is h11.NEED_DATA:
@@ -401,6 +404,9 @@ async def _read_h11(c: _Copy, timeout: float, dispatch: dict) -> None:
                            for k, v in event.headers.raw_items()]
             elif isinstance(event, h11.Data):
                 body.append(bytes(event.data))
+                size += len(event.data)
+                if size > limits.max_bytes:
+                    raise limits.too_large()
             elif isinstance(event, (h11.EndOfMessage, h11.ConnectionClosed)):
                 break
         if status is None:
@@ -411,6 +417,9 @@ async def _read_h11(c: _Copy, timeout: float, dispatch: dict) -> None:
         status, headers, body = await asyncio.wait_for(read(), timeout)
         _finish(c, dispatch)
         c.response = _response(c, status, headers, body, b"HTTP/1.1")
+    except asyncio.TimeoutError:
+        _finish(c, dispatch)
+        c.error = limits.too_slow(timeout)
     except Exception as e:  # boundary: recorded on the copy: an honest error outcome
         _finish(c, dispatch)
         c.error = e
@@ -423,7 +432,7 @@ async def _single_packet(ctx, copies: list[_Copy], dispatch: dict) -> str:
     live = [c for c in copies if c.error is None]
     if not live:
         return ""
-    timeout = float(ctx.timeout)
+    timeout = min(float(ctx.timeout), answer_limits.current().seconds)
     url = live[0].hop.url
     try:
         reader, writer, alpn = await asyncio.wait_for(_connect(ctx, url, ["h2", "http/1.1"]), timeout)
@@ -472,6 +481,8 @@ async def _single_packet(ctx, copies: list[_Copy], dispatch: dict) -> str:
         dispatch["spread_ms"] = round((end - start) * 1000.0, 3) if dispatch["sent"] else None
         await asyncio.wait_for(_read_h2(h2, conn, reader, writer, by_stream, dispatch), timeout)
     except Exception as e:  # boundary: recorded on every unanswered copy
+        if isinstance(e, asyncio.TimeoutError):
+            e = answer_limits.current().too_slow(timeout)
         for c in by_stream.values():
             if c.response is None and c.error is None:
                 c.error = e
@@ -495,6 +506,7 @@ def _h2_headers(request: httpx.Request) -> list:
 
 async def _read_h2(h2, conn, reader, writer, by_stream: dict, dispatch: dict) -> None:
     pending = {sid for sid, c in by_stream.items() if c.error is None}
+    limits = answer_limits.current()
     while pending:
         data = await reader.read(_READ_CHUNK)
         if not data:
@@ -508,13 +520,23 @@ async def _read_h2(h2, conn, reader, writer, by_stream: dict, dispatch: dict) ->
                     elif not k.startswith(b":"):
                         c.headers.append((k.decode("latin-1"), v.decode("latin-1")))
             elif isinstance(event, h2.events.DataReceived) and c is not None:
-                c.chunks.append(bytes(event.data))
+                if c.stream_id in pending:
+                    c.chunks.append(bytes(event.data))
+                    c.size += len(event.data)
+                    if c.size > limits.max_bytes:       # the other copies are read on
+                        _finish(c, dispatch)
+                        c.error = limits.too_large()
+                        c.chunks.clear()
+                        pending.discard(c.stream_id)
                 conn.acknowledge_received_data(event.flow_controlled_length, event.stream_id)
-            elif isinstance(event, h2.events.StreamEnded) and c is not None:
+            elif isinstance(event, h2.events.StreamEnded) and c is not None and c.stream_id in pending:
                 _finish(c, dispatch)
-                c.response = _response(c, c.status or 0, c.headers, b"".join(c.chunks), b"HTTP/2")
+                try:
+                    c.response = _response(c, c.status or 0, c.headers, b"".join(c.chunks), b"HTTP/2")
+                except httpx.HTTPError as e:    # this copy's body does not decode, or unpacks to too much
+                    c.error = e
                 pending.discard(c.stream_id)
-            elif isinstance(event, h2.events.StreamReset) and c is not None:
+            elif isinstance(event, h2.events.StreamReset) and c is not None and c.stream_id in pending:
                 _finish(c, dispatch)
                 c.error = ConnectionError(f"the server reset stream {c.stream_id} "
                                           f"(error code {event.error_code})")

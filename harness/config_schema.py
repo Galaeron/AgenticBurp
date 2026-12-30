@@ -208,8 +208,9 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
                           "this harness never tests one. Remove it.")
     # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
-    from harness import engagement_terms
+    from harness import engagement_terms, practice_targets
     errors.extend(engagement_terms.config_problems(cfg))
+    errors.extend(practice_targets.config_problems(cfg))
     from harness import unsafe_mode
     errors.extend(unsafe_mode.config_problems(cfg))
     from harness import ownership_declarations
@@ -359,6 +360,10 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     # P14: mails and objects are writes, the other two ask with values of their own.
     "validators.mail_header.enabled", "validators.mail_command.enabled",
     "validators.export_formula.enabled", "validators.format_string.enabled",
+    "validators.padding_oracle.enabled",
+    "validators.weak_cipher.enabled",
+    "validators.pseudo_headers.enabled",
+    "validators.parser_disagreement.enabled",
     # Finished OAuth flows sign in and redeem codes.
     "validators.oauth.complete_flows",
     # They log in, register and make objects with the run's accounts.
@@ -368,6 +373,33 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "validators.session_identity.lookalike_names",
     "validators.session_identity.captcha",
     "validators.session_identity.passkeys",
+    # Each uploads files of its own and removes them again.
+    "validators.upload_depth.photo_location",
+    "validators.upload_depth.two_kinds",
+    "validators.upload_depth.active_content",
+    "validators.upload_depth.server_settings",
+    "validators.upload_depth.file_tools",
+    "validators.upload_depth.remote_include",
+    "validators.upload_depth.archive_paths",
+    "validators.upload_depth.upload_race",
+    # Requests framed by hand, with a second one hidden in them.
+    "validators.http_request_smuggling.http2_downgrade",
+    "validators.http_request_smuggling.ignored_length",
+    "validators.http_request_smuggling.early_answer",
+    "validators.http_request_smuggling.request_capture",
+    # Messages: more inputs for the checks, and streams that are read for a while.
+    "validators.messages.soap",
+    "validators.messages.event_streams",
+    "validators.messages.grpc_web",
+    "validators.messages.websocket",
+    "validators.message_checks.soap_action",
+    "validators.message_checks.xml_value",
+    "validators.message_checks.stream_event",
+    # What an SSRF reaches: requests the target makes to itself, its cloud and its network.
+    "validators.ssrf.cloud_metadata",
+    "validators.ssrf.internal_services",
+    "validators.ssrf.other_protocols",
+    "validators.ssrf.filter_ways",
     # It tries passwords for the accounts the engagement terms list.
     "validators.password_checks.enabled",
     # Click exploration clicks page controls in the browser -- active traffic.

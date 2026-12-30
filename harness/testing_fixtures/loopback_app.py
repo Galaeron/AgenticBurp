@@ -9,7 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class LoopbackApp:
     """`handler(method, path, headers, body) -> (status, headers, body)`; every request
     is recorded in `sent` as (method, path, body). `path` keeps its query and raw
-    encoding, and `headers` are lower-cased."""
+    encoding, and `headers` are lower-cased. A handler with
+    `repeated_headers` gets every value of a header that came more than once, one a line."""
 
     def __init__(self, handler: Callable[..., tuple[int, dict[str, str], str]]) -> None:
         self.sent: list[tuple[str, str, str]] = []
@@ -19,11 +20,15 @@ class LoopbackApp:
         class Handler(BaseHTTPRequestHandler):
             def _serve(self) -> None:
                 length = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+                data = self.rfile.read(length) if length else b""
+                body = data.decode("utf-8", "replace")
                 headers = {k.lower(): v for k, v in self.headers.items()}
+                if getattr(handler, "repeated_headers", False):
+                    headers = {k: "\n".join(self.headers.get_all(k) or []) for k in headers}
                 sent.append((self.command, self.path, body))
                 headers_sent.append(headers)
-                status, out_headers, text = handler(self.command, self.path, headers, body)
+                status, out_headers, text = handler(self.command, self.path, headers,
+                                                    data if getattr(handler, "takes_bytes", False) else body)
                 raw = text if isinstance(text, bytes) else text.encode()
                 self.send_response(status)
                 for name, value in {"Content-Type": "text/html", **out_headers}.items():

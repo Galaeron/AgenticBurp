@@ -57,6 +57,10 @@ class Sender:
         out = await self.run.target_transport().execute(
             request, capability=self.leg, session_ref=session_ref, case_ref=self.case_ref, max_redirects=0,
             **({"allow_cancelled_cleanup": True} if cleanup else {}))
+        return self.answered(out, counted)
+
+    def answered(self, out: Any, counted: bool = True) -> Any:
+        """The outcome, counted; Stopped when it is none of the application's."""
         if not out.executed:
             raise Stopped(f"a request was not sent ({out.error or out.outcome})", guardrails.from_outcome(out))
         self.sent += counted
@@ -70,12 +74,12 @@ class Sender:
         return out
 
     async def close(self, attack: Callable[[], Awaitable[bool]], controls: list[Callable[[], Awaitable[bool]]],
-                    repeats: int) -> bool:
+                    repeats: int, order: list[bool] | None = None) -> bool:
         """The closing proof: `attack` and one of `controls` in turn, `repeats` times each, in a
-        secret random order; every answer must be its own side's."""
+        secret random order; every answer must be its own side's. `order`: one drawn already."""
         self.cap = self.sent + 2 * repeats
         turns = iter(controls[i % len(controls)] for i in shuffled(repeats))
-        return await follows(attack, lambda: next(turns)(), repeats) is True
+        return await follows(attack, lambda: next(turns)(), repeats, order) is True
 
 
 @dataclass

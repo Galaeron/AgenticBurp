@@ -14,7 +14,7 @@ import threading
 import httpcore
 import httpx
 
-from harness import cancel_guard
+from harness import answer_limits, cancel_guard
 from harness.address_ranges import special_purpose_reason
 
 
@@ -184,6 +184,9 @@ class _CancelSafeTransport(httpx.AsyncHTTPTransport):
     reported as a transport error. The connect itself is guarded by the backend."""
 
     async def handle_async_request(self, request):
+        return await answer_limits.forward(self._send, request)      # an end in time and size
+
+    async def _send(self, request):
         with cancel_guard.keep_cancel() as guard:
             response = await super().handle_async_request(request)
             if guard.lost():

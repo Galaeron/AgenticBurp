@@ -16,13 +16,15 @@ import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import chain, islice
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-from harness import burp_sitemap
+from harness import burp_sitemap, socket_messages
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_ENTRIES = 20_000
+MAX_SOCKET_MESSAGES = 5_000     # of one WebSocket
 MAX_BODY = 262_144              # characters kept of one body, as the browser driver keeps of a page
 MAX_BODIES = 100_000_000        # characters kept of all answers of an import together
 # Objects, lists, elements and list separators a file may hold. Each costs many times its
@@ -32,7 +34,7 @@ MAX_STRUCTURE = 4_000_000
 HAR, POSTMAN, BURP = "har", "postman", "burp"
 UNREADABLE = "unreadable"
 
-_TEXT_TYPE = re.compile(r"^$|^text/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv", re.I)
+_TEXT_TYPE = re.compile(r"^$|^text/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv|grpc-web-text", re.I)
 
 
 class ImportRefused(ValueError):
@@ -255,9 +257,30 @@ def _har_entry(raw: Any) -> Entry:
     return entry
 
 
-def read_har(log: dict, room: int) -> Reading:
+def _socket_entries(raw: Any) -> Iterator[Entry]:
+    """The messages sent over the WebSocket of an entry, each as the request that stands for it (socket_messages)."""
+    rows = as_list(as_dict(raw).get("_webSocketMessages"))
+    socket = _har_entry(raw) if rows else Entry(refused=UNREADABLE)
+    scheme, _, rest = socket.url.partition("://")
+    scheme = {"ws": "http", "wss": "https"}.get(scheme.lower(), scheme)
+    if socket.refused or scheme not in ("http", "https") or not host_named(f"{scheme}://{rest}"):
+        return
+    sent = [as_dict(m) for m in rows[:MAX_SOCKET_MESSAGES]]
+    messages = [(as_text(m.get("type")), as_text(m.get("data"))) for m in sent if m.get("opcode") == 1]
+    url = f"{scheme}://{rest}".partition("#")[0]
+    for ex, answered in socket_messages.from_recording(url, socket.headers, messages):
+        yield Entry(url=ex.url, method=ex.method, headers=list(ex.request_headers.items()), body=ex.request_body,
+                    status=200 if answered else None, answer_headers=list(ex.response_headers.items()),
+                    answer_type=ex.response_headers.get("Content-Type", ""), answer_body=text_reader(ex.response_body),
+                    at=socket.at, order=socket.order)
+
+
+def read_har(log: dict, room: int, *, sockets: bool = False) -> Reading:
     entries = log["entries"]
-    return Reading(HAR, (_har_entry(e) for e in entries[:room]), over=max(0, len(entries) - room))
+    taken = entries[:room]
+    found = (_har_entry(e) for e in taken)
+    messages = (m for e in taken for m in _socket_entries(e)) if sockets else iter(())
+    return Reading(HAR, chain(found, islice(messages, max(0, room - len(taken)))), over=max(0, len(entries) - room))
 
 
 # --- Burp --------------------------------------------------------------------

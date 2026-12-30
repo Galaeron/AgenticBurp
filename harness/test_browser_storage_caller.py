@@ -7,15 +7,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
 
-from harness import browser_driver, engagement, orchestrator_chain_coverage
+from harness import browser_driver, engagement, engagement_builder, orchestrator_chain_coverage
 from harness.chain_stage_patch import chain_patch
 from harness.coverage_model import CellStatus, CoverageMatrix
 from harness.role_crawl import RoleSession
-from harness.test_browser_storage import _CHROMIUM, Target, capture
+from harness.test_browser_storage import _CHROMIUM, LOGIN, Target, capture
 from harness.test_spa_route_xss import _config
 from harness.testing_fixtures import storage_pages as sp
 from harness.testing_fixtures.chromium import NOT_INSTALLED
 from harness.testing_fixtures.fake_store import module_temp_store
+from harness.testing_fixtures.login_pages import LoginShop
 from harness.validators import factory
 
 setUpModule, tearDownModule = module_temp_store()
@@ -23,18 +24,20 @@ STORAGE, POLICY = "WSTG-CLNT-12", "AV-CLNT-CSP-01"
 PAGES = ("/stored/local", "/stored/nothing")
 
 
-def drive(target: Target, *, on: bool, legs=()):
+def drive(target: Target, *, on: bool, legs=(), pages=PAGES, login=None):
     """investigate_engagement's coverage drive over the captured pages; every other browser leg is off."""
     from harness.orchestrator import Orchestrator
     from harness.orchestrator_helpers import per_run_gate_config
     from harness.run_context import RunContext
     token = target.shop.new_session()
-    role = RoleSession("customer", {"Cookie": f"sid={token}"})
+    role = RoleSession("customer", {"Cookie": f"sid={token}"}, login=login)
     principal = role.principal_id()
 
     def canned(base_url, roles, **kw):
+        if login:
+            engagement_builder.register_role_sessions(kw["run_context"], base_url, roles)     # as build_engagement does first
         state = engagement.EngagementState(host="127.0.0.1")
-        for path in PAGES:
+        for path in pages:
             state.ingest_role_crawl({"endpoints": [{
                 "method": "GET", "path": path, "by_role": {"customer": 200}, "reachable_roles": ["customer"],
                 "object_scoped": False}], "idor_findings": []})
@@ -44,6 +47,9 @@ def drive(target: Target, *, on: bool, legs=()):
 
     cfg = _config(enabled=legs)
     cfg["validators"]["browser_storage"].update(enabled=on, stored_credentials=on, wait_ms=100, max_pages=100)
+    if login:
+        cfg["validators"]["browser_storage"]["login_form"] = True
+        cfg["validators"].update(allow_mutating_replay=True, mutating_ceiling_by_check={"browser_storage": 1})
     orch = Orchestrator(cfg)
     orch.engagement_coverage_drive = orch.engagement_coverage_case_drive = True
     orch.run_active_probe = AsyncMock(return_value={
@@ -85,6 +91,19 @@ class CoverageDriveTests(unittest.TestCase):
 
     def test_no_write_reached_the_target(self):
         self.assertEqual({m for m, _, _ in self.sent}, {"GET"})
+
+
+@unittest.skipUnless(_CHROMIUM, NOT_INSTALLED)
+class LoginFormTests(unittest.TestCase):
+    def test_the_login_an_identity_declares_is_typed_once_in_a_run(self):
+        slow = browser_driver.PlaywrightDriver(launch_timeout_ms=60_000)
+        with Target(LoginShop("token")) as target, patch.object(browser_driver, "default_driver", lambda *a, **k: slow):
+            matrix, result, principal = drive(target, on=True, pages=("/account",), login={**LOGIN, "page": "/signin"})
+        self.assertEqual([p for p, _ in target.shop.posts], ["/login"])
+        self.assertEqual({r.status for _, r in matrix.cases_for_cell(principal, "GET /account", STORAGE)}, {CellStatus.CONFIRMED})
+        found = [f for f in result["findings"] if f.get("confirmed") and f["vulnerability_class"] == "stored_credential"]
+        self.assertTrue(found)
+        self.assertNotIn(sp.PASSWORD, repr(result))
 
 
 class OffTests(unittest.TestCase):

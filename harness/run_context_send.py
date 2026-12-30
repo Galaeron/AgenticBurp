@@ -28,8 +28,8 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from harness import (adaptive_pacing, global_throttle, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
-                     private_sends, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
+from harness import (adaptive_pacing, answer_limits, global_throttle, grpc_web, guardrails as _guardrails, listed_accounts, masked_values, origin_quiet,
+                     practice_targets, private_sends, reach_addresses, run_context_cookies, scope_lock, security, traffic_marker, transport_politeness, withheld_values)
 from harness.run_context_destination import DestinationBlocked
 from harness.run_context_requests import ExecutionOutcome, case_ref_of, without_unearned_note
 from harness.run_context_scope import ScopePolicy
@@ -110,6 +110,7 @@ class SendCall:
     cleanup: bool = False       # the request restores what an earlier one changed
     host_name: str = ""         # the Host header sent instead of the URL's (host_name_refusal)
     answer_note: Any = None     # what is kept of an answer with other people's data (TypedRequest)
+    raw_body: bytes | None = None       # the bytes of a body that is no text (TypedRequest)
 
     def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
                guardrail=None):
@@ -184,7 +185,7 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
                     allow_framing_headers=allow_framing_headers,
                     cleanup=bool(getattr(request, "restore_ref", "")),
                     host_name=getattr(request, "host_name", ""),
-                    answer_note=getattr(request, "answer_note", None))
+                    answer_note=getattr(request, "answer_note", None), raw_body=getattr(request, "raw_body", None))
     url = request.url
     if call.host_name:
         why = host_name_refusal(ctx, request, session_ref, capability)
@@ -300,10 +301,18 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         return call.refuse(transport, "blocked", url, "blocked", reason,
                            guardrail=_guardrails.make("target_policy", reason=reason))
     # 1a. a placeholder the model repeated (masked_values) is never sent as a value.
-    masked = masked_values.refusal(url, headers, body)
+    read = grpc_web.for_policy(headers, body)
+    masked = masked_values.refusal(url, headers, read)
     if masked:
         return call.refuse(transport, "blocked", url, "masked_value", masked,
                            guardrail=_guardrails.make("policy_other", reason=masked))
+    # 1a. practice targets -- a check that may run there only is asked at every send, redirects included.
+    if why := practice_targets.send_refusal(ctx, capability, url):
+        return call.refuse(transport, "blocked", url, "blocked", why, guardrail=_guardrails.make("policy_other", reason=why))
+    # 1a. an address inside the request: never one of a cloud's credentials, and for the checks of what an SSRF
+    #     reaches only one of a fixed list.
+    if why := reach_addresses.refusal(ctx, capability, url, headers, read):
+        return call.refuse(transport, "blocked", url, "blocked", why, guardrail=_guardrails.make("policy_other", reason=why))
     # 1b. withheld values -- a request built from a sanitised capture gets the session's
     #     live values; one whose withheld field the session has no value for is not sent.
     live = session.headers if session and ScopePolicy.origin_of(url) in session.allowed_origins else None
@@ -312,7 +321,10 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         ctx.withheld_refusals.append(filled.reason)
         return call.refuse(transport, "blocked", url, "withheld_value", f"not sent: {filled.reason}")
     url, headers, body = filled.url, filled.headers, filled.body
-    if listed := listed_accounts.refusal(ctx, capability, url, body):
+    # A body that is no text goes out as its own bytes, or not at all: policy must have read their text.
+    if call.raw_body is not None and isinstance(body, str) and body != call.raw_body.decode("utf-8", "replace"):
+        return call.refuse(transport, "blocked", url, "body_changed", "not sent: the text policy read is not that of the request's bytes")
+    if listed := listed_accounts.refusal(ctx, capability, url, grpc_web.for_policy(headers, body)):
         return call.refuse(transport, "blocked", url, "listed_account", listed, guardrail=_guardrails.make("policy_other", reason=listed))
     # 1c. route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
@@ -416,6 +428,23 @@ async def timed_send(transport, client, hop: SendHop, wait_seconds: float):
     return response, (marks.get("answered", _send_clock()) - marks.get("sent", started)) * 1000.0
 
 
+async def first_bytes_send(client, hop: SendHop, limit: int):
+    """The answer of a bodiless read with at most `limit` bytes of its body; the rest is never read. No packed
+    answer is asked for: a packed one would open into more than was read."""
+    import httpx
+    headers = {**{k: v for k, v in (hop.send_headers or {}).items() if k.lower() != "accept-encoding"},
+               "Accept-Encoding": "identity"}
+    kept = b""
+    async with client.stream(hop.method, hop.url, headers=headers) as resp:
+        async for chunk in resp.aiter_raw():
+            kept += chunk
+            if len(kept) >= limit:
+                break
+        fields = [(k, v) for k, v in resp.headers.multi_items()
+                  if k.lower() not in ("content-encoding", "transfer-encoding", "content-length")]
+        return httpx.Response(resp.status_code, headers=fields, content=kept[:limit], request=resp.request)
+
+
 def send_failed(transport, call: SendCall, url: str, exc: BaseException):
     """The outcome of a hop whose send raised (DestinationBlocked: nothing was sent)."""
     if isinstance(exc, DestinationBlocked):
@@ -423,10 +452,13 @@ def send_failed(transport, call: SendCall, url: str, exc: BaseException):
                            guardrail=_guardrails.make("destination_blocked", reason=str(exc)))
     if isinstance(exc, origin_quiet.RunCancelled) and not exc.sent:
         return call.refuse(transport, "cancelled", url, "cancelled", str(exc))
+    if isinstance(exc, answer_limits.AnswerCut):
+        answer_limits.note(transport.ctx, str(exc), lost=True)
     # transport error -> honest error artifact, never a crash
     # (the text of a protocol error can quote the answer: a withheld one gives its kind only)
     return call.refuse(transport, "error", url, f"error:{type(exc).__name__}",
-                       private_sends.shown_text(str(exc)) if call.answer_note is None else f"no readable answer ({type(exc).__name__})")
+                       private_sends.shown_text(str(exc)) if call.answer_note is None or isinstance(exc, answer_limits.AnswerCut)
+                       else f"no readable answer ({type(exc).__name__})")
 
 
 async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
@@ -449,6 +481,8 @@ async def after_response(transport, call: SendCall, hop: SendHop, resp) -> None:
     observations = getattr(ctx, "observations", None)
     if observations is not None:
         observations.observe_certificate(url, resp)
+        if not call.host_name:
+            observations.note_asked(hop.method, url, resp.status_code)
     if call.host_name:      # the rest describes the URL's own site
         global_throttle.observe_response(ScopePolicy.origin_of(url), resp.status_code, dict(resp.headers))
         return
@@ -513,8 +547,10 @@ def ok_outcome(transport, call: SendCall, hop: SendHop, resp, elapsed_ms: float)
             principal_id=session.principal_id if session and hop.credential_destination else "",
             response_body=resp.text, request_body=body if isinstance(body, str) else None)
     content = getattr(resp, "content", None)
+    if cut := str((getattr(resp, "extensions", None) or {}).get(answer_limits.CUT) or ""):
+        answer_limits.note(ctx, cut, lost=False)
     return ExecutionOutcome(
-        outcome="ok", status=resp.status_code, body=resp.text, headers=dict(resp.headers),
+        cut=cut, outcome="ok", status=resp.status_code, body=resp.text, headers=dict(resp.headers),
         final_url=hop.url, elapsed_ms=elapsed_ms, body_bytes=content if isinstance(content, bytes) else None,
         artifact=transport._artifact(
             hop.url, "ok", call.session_ref, status=resp.status_code, case_ref=call.case_ref,

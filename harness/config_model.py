@@ -49,6 +49,7 @@ from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Str
                       ValidationError, create_model)
 
 from harness import config_names, config_yaml
+from harness.stated_cookies import StatedCookies
 
 log = logging.getLogger("harness.config_model")
 
@@ -112,6 +113,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "engagement.max_precondition_legs": StrictInt | StrictStr,
     "engagement.phase_slices": dict[str, _Number],
     "engagement.access_expectations": list[_Mapping],
+    "engagement.practice_targets": list[Any],       # hosts, or {host, resettable} (practice_targets.py)
     "github_advisories.token": Optional[StrictStr],
     "kev_check.local_file": Optional[StrictStr],
     "effort_budget.total_tokens": Optional[StrictInt],
@@ -142,6 +144,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.execution_proof.repeats": Annotated[StrictInt, Field(ge=3, le=8)],
     "validators.execution_proof.wait_seconds": Annotated[StrictInt | StrictFloat, Field(ge=1, le=30)],
     "validators.write_integrity.restore_routes": list[StrictStr],
+    "validators.browser_isolation.stated_cookies": StatedCookies,
     "validators.business_flow.read_backs": list[StrictStr],
     "validators.business_flow.mfa_status_reads": list[StrictStr],
 }
@@ -256,6 +259,7 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement_terms.max_phase": (Optional[StrictStr], None),
     "engagement_terms.target": (Optional[StrictStr], None),
     "engagement_terms.operator": (Optional[StrictStr], None),
+    "engagement_terms.internal_addresses": (list[StrictStr], []),
     "engagement_terms.one_session_per_account": (StrictBool, False),
     "engagement_terms.password_accounts": (list[dict[str, StrictStr]], []),
     # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and

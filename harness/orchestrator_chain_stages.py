@@ -178,6 +178,7 @@ class LegsOut(_StageOutput):
     validators: EngagementValidators = UNSET
     ownership: Any = UNSET
     workflow_results: list = UNSET             # discovery's, replaced by declared workflows
+    platform_packs: Any = UNSET                # its report; None when it is off
     public_backends: Any = UNSET               # its report; None when it is off
     _all_captured: list = UNSET
     _as_finding: Callable = UNSET

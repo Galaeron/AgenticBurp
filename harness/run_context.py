@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import ipaddress
 import json
 import logging
@@ -42,7 +43,7 @@ import httpcore
 import httpx
 
 from harness import evidence
-from harness import global_throttle, private_sends
+from harness import answer_limits, event_streams, global_throttle, grpc_web, message_settings, private_sends, socket_messages
 from harness import scope_lock
 from harness.target_errors import ServerErrorLedger
 from harness import form_prerequisites
@@ -72,6 +73,7 @@ from harness.run_context_sessions import (  # noqa: E402
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
     split_set_cookie, _CASE_BOUND, _case_bound_class, WITHHOLDING_CAPABILITIES, without_unearned_note,
+    binary_request, wire_content,
 )
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
@@ -84,7 +86,7 @@ from harness.run_context_send import (  # noqa: E402
     _HOP_BY_HOP_HEADERS, _FRAMING_HEADERS, _HEALTH_CAPABILITY, _response_size, _case_attribution,
     _session_expired_message, _take_send, _SEARCH_CAPABILITIES, _headers_to_send, host_name_refusal,  # noqa: F401
     _OWN_HOST_CAPABILITIES,  # noqa: F401
-    timed_send, _CANCEL_POLL_S, _send_clock, WITHHELD, _kept_answer,  # noqa: F401
+    first_bytes_send, timed_send, _CANCEL_POLL_S, _send_clock, WITHHELD, _kept_answer,  # noqa: F401
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -419,7 +421,7 @@ class TargetTransport:
                   allow_framing_headers=allow_framing_headers)
         # A proof by delay judges each answer, and one that may hold other people's data is
         # asked for once: neither is resent.
-        if request.wait_seconds is not None or request.answer_note is not None:
+        if request.wait_seconds is not None or request.answer_note is not None or request.first_bytes is not None:
             outcome = await self._execute(request, **kw)
             self.observe(request, outcome, capability=capability, case_ref=case_ref)
             return outcome
@@ -461,6 +463,10 @@ class TargetTransport:
                        max_redirects: int = 5,
                        allow_cancelled_cleanup: bool = False,
                        allow_framing_headers: bool = False) -> ExecutionOutcome:
+        if socket_messages.is_message(request.url):     # it stands for a message over a WebSocket
+            from harness import socket_client
+            return await socket_client.send(self, request, capability=capability, session_ref=session_ref, case_ref=case_ref,
+                                            allow_cancelled_cleanup=allow_cancelled_cleanup)
         # The policy every send passes lives in run_context_send, shared with the
         # synchronised burst (transport_burst): admit the call, then each hop.
         call = await admit_call(self, request, capability=capability, session_ref=session_ref,
@@ -481,13 +487,19 @@ class TargetTransport:
                 async with (origin_quiet.entered(ScopePolicy.origin_of(hop.url), lambda: (
                                 self.ctx.cancel.cancelled and not allow_cancelled_cleanup)),
                             transport_politeness.in_flight(self.ctx, url, capability)):
-                    started = time.perf_counter()
-                    if request.wait_seconds is not None:
-                        resp, elapsed_ms = await timed_send(self, client, hop, request.wait_seconds)
-                    else:
-                        resp = await client.request(method, hop.url, headers=hop.send_headers or None,
-                                                    content=hop.body if isinstance(hop.body, str) else None)
-                        elapsed_ms = (time.perf_counter() - started) * 1000.0
+                    with answer_limits.for_run(self.ctx, request.wait_seconds):
+                        started = time.perf_counter()
+                        if request.wait_seconds is not None:
+                            resp, elapsed_ms = await timed_send(self, client, hop, request.wait_seconds)
+                        elif request.first_bytes is not None:
+                            resp = await first_bytes_send(client, hop, request.first_bytes)
+                            elapsed_ms = (time.perf_counter() - started) * 1000.0
+                        else:
+                            ask = (functools.partial(event_streams.request, client) if message_settings.current().event_streams
+                                   else client.request)
+                            resp = grpc_web.readable(await ask(method, hop.url, headers=hop.send_headers or None,
+                                                               content=wire_content(request, hop.body)))
+                            elapsed_ms = (time.perf_counter() - started) * 1000.0
             except Exception as e:  # boundary: transport error (or DestinationBlocked: refused at connect) -> honest artifact, never a crash
                 return send_failed(self, call, url, e)
             await after_response(self, call, hop, resp)
@@ -518,10 +530,11 @@ class TargetTransport:
         from harness import transport_burst
         requests = list(requests)
         async with origin_quiet.together(self.ctx, requests[0].url if requests else ""):
-            return await transport_burst.execute_burst(
-                self, requests, capability=capability, session_ref=session_ref,
-                session_refs=session_refs, case_ref=case_ref, sync=sync,
-                allow_cancelled_cleanup=allow_cancelled_cleanup)
+            with answer_limits.for_run(self.ctx):
+                return await transport_burst.execute_burst(
+                    self, requests, capability=capability, session_ref=session_ref,
+                    session_refs=session_refs, case_ref=case_ref, sync=sync,
+                    allow_cancelled_cleanup=allow_cancelled_cleanup)
 
     # -- E5a: session health ----------------------------------------------------
 
@@ -785,6 +798,8 @@ class RunContext:
     review_ledger: object = field(default=None, repr=False, compare=False)
     # Why a request was not sent for want of a withheld value (withheld_values.fill).
     withheld_refusals: list = field(default_factory=list, repr=False, compare=False)
+    # Messages sent over WebSockets in this run (socket_client; validators.messages.max_messages).
+    socket_messages: int = field(default=0, compare=False)
     # Inputs proofs by delay were tried on in this run (validators/timing_case.py): key -> result.
     timing_inputs: dict = field(default_factory=dict, repr=False, compare=False)
     # Inputs execution proofs were tried on in this run (validators/execution_proof.py): key ->

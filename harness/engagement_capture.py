@@ -13,6 +13,7 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
+from harness import message_inputs
 from harness.path_keys import is_object_id_segment
 
 def path_id_values(url_or_path: str) -> list[str]:
@@ -84,9 +85,10 @@ def template_from_exchange(ex) -> dict:
     # object_id is the LEAF id only. path_ids keeps every id in path order, so a
     # nested route (/accounts/17/orders/42) can be replayed with each parameter
     # intact rather than the leaf id copied into every slot.
+    kept = message_inputs.protocol_headers(headers)
     return {"method": method, "query": parts.query or "", "body": body,
             "content_type": ctype or "", "object_id": obj_id,
-            "path_ids": path_id_values(url)}
+            "path_ids": path_id_values(url), **({"protocol_headers": kept} if kept else {})}
 
 
 # Request headers that never say who is calling. Every other header may carry an
@@ -101,7 +103,7 @@ PUBLIC_REQUEST_HEADERS = frozenset({
 def is_public_request_header(name) -> bool:
     """True for a request header that carries no identity (Sec-* included)."""
     lowered = (name or "").lower()
-    return lowered in PUBLIC_REQUEST_HEADERS or lowered.startswith('sec-')
+    return lowered in PUBLIC_REQUEST_HEADERS or lowered.startswith('sec-') or message_inputs.is_protocol_header(lowered)
 
 
 def capture_identity_key(headers) -> str:

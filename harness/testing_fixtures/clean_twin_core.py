@@ -94,6 +94,7 @@ class Capture:
     body: str = ""
     type: str = ""
     headers: tuple[tuple[str, str], ...] = ()
+    said: tuple[tuple[str, str], ...] = ()      # a WebSocket: ("send" or "receive", text), the last sent one is the capture
 
 
 Handler = Callable[["Twin", Request, bool], Reply]
@@ -140,6 +141,10 @@ def page(name: str, *, legs: str, proves: str, captures: Captures, group: str, l
             dict(owners or {}), looks)
         return handler
     return register
+
+
+# The front page of the application itself; one line of it is long enough to know it by.
+FRONT = "<html><body><h1>Shop</h1><p>Seeds and garden tools since 1987</p></body></html>"
 
 
 class Twin:
@@ -222,7 +227,7 @@ class Twin:
             if request.path == root or request.path.startswith(root.rstrip("/") + "/"):
                 return p.handler(self, request, p.name in self.vulnerable)
         if request.path == "/":
-            return Reply("<html><body><h1>Shop</h1></body></html>")
+            return Reply(FRONT)
         if request.path == "/login":
             return Reply("<html><body><form method='post'><input name='username'>"
                          "<input name='password' type='password'></form></body></html>")

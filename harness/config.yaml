@@ -25,6 +25,7 @@ operating_profile: "none"
 #   daily_hours: "08:00-18:00"
 #   timezone: "+01:00"              # "UTC" (default) or a fixed offset
 #   excluded_hosts: ["pay.example.com"]
+#   internal_addresses: ["10.0.0.5"]   # validators.ssrf.internal_services may ask these through the target
 #   forbidden_tool_categories: ["sql_injection"]   # and/or "content_discovery"
 #   max_phase: "scanning"           # "recon", "scanning" or "exploitation"
 # transport:
@@ -92,6 +93,13 @@ transport:
   # At most this many transport sends to one origin await a response at once,
   # process-wide (the burst legs are counted, never held). 0 = unbounded.
   max_in_flight_per_origin: 0
+  # Every send has an end (harness/answer_limits.py). The first number holds for the whole send, from its start to the last
+  # byte of the answer, whatever the server does in between; a proof by delay adds the seconds it asks the target to wait.
+  # The second holds for the body as it is after its Content-Encoding is undone, and is counted while it is read. An answer
+  # past either is an error that says it was cut: never a proof, and never a sign that nothing is there. Zero or less gives
+  # the default, not "without end".
+  max_seconds_per_answer: 60.0
+  max_answer_bytes: 33554432
   # How a race leg's burst (race_condition, toctou, the business-flow settlement race)
   # is sent (harness/transport_burst.py). gather: today's path, one transport send per
   # copy released together. last_byte: HTTP/1.1 on pre-opened connections; each copy is
@@ -591,6 +599,10 @@ cross_site_poc:
 # GET /engagement/<host>), just not auto-executed -- drive it with
 # POST /engagement/<host>/advance instead.
 engagement:
+  # Machines the operator owns for practice, by exact host: "shop.test" or {host: shop.test, resettable: true} when the
+  # whole application can be put back. Loopback too: 127.0.0.1 counts only when it stands here (a tunnel can lead away). Checks marked
+  # "practice targets only" ask at every send and refuse everywhere else; no setting changes that (practice_targets.py).
+  practice_targets: []
   auto_escalate: false
   # Blast-radius guard for auto_escalate: hard ceiling on how many credential-
   # triggered re-crawls fire per host in one process lifetime (on top of the
@@ -1407,7 +1419,7 @@ validators:
   # In-band SQL / LDAP / XPath injection: a parser syntax error, or two independent
   # true/false pairs, on the captured request. Needs no sqlmap. OR conditions go out on
   # GET only; a captured write is replayed only under allow_mutating_replay and
-  # mutating_ceiling_by_check: {inband_injection: 12}. max_sends caps one check.
+  # mutating_ceiling_by_check: {inband_injection: 18}. max_sends caps one check.
   inband_injection:
     enabled: true
     timeout: 10.0
@@ -1523,6 +1535,17 @@ validators:
     timeout: 30.0
     max_redirects: 0
     raw_wire: false
+    # Two servers that cut a request differently (CWE-444), by a hidden GET for a random address that must answer our own next
+    # request on the same connection. All off. Each needs active_enabled, allow_mutating_replay and an entry in
+    # mutating_ceiling_by_check (in brackets). A front server that shares its connections between clients ends the check with a
+    # lead (unsafe_to_repeat): a hidden request could reach somebody else there. See docs/WRITE_CHECKS.md.
+    http2_downgrade: false         # HTTP/2 in front, HTTP/1.1 behind (desync_http2: 19); HTTPS, or transport.http2
+    ignored_length: false          # CL.0: the server behind ignores a body's length (desync_length: 20)
+    early_answer: false            # 0.CL and double desync, only where an address answers before it read the body (desync_length: 20)
+    request_capture: false         # practice: one client's request read or answered by another (request_capture: 20)
+    answer_timeout: 5.0            # seconds to wait for each answer; a missing one is a lead, never a proof
+    seconds_between_rounds: 0.2    # also the least
+    max_requests: 140              # for one address and check; at most 200
   # Web cache deception proof (WSTG-CONF-13), run by the web_cache_poisoning leg on a run
   # identity's own GET: opens the page at a random URL such as /account/<random>.css as that
   # identity, then with no credentials, plus a control URL nobody opened. Confirms only when
@@ -1600,6 +1623,38 @@ validators:
   public_backends:
     enabled: false
     shared_projects: []
+  # Known platforms and what is wrong with their settings (AV-PLATFORM-01): debug modes, open consoles (seen, never
+  # used), API descriptions, source maps, published example keys, settings files (names of keys, no values). Runs once
+  # a run, on the tested application's own origin, as a visitor without a login; GET only. A pack that is on sends
+  # nothing until its platform is recognised. OFF by default; needs active_enabled and at least one pack below.
+  platform_packs:
+    enabled: false
+    max_requests_per_pack: 160       # also the most; an item that is there takes 17
+    max_requests: 240                # all packs together, in one run; also the most
+    packs:
+      aspnet: false
+      django: false
+      drupal: false
+      fastapi: false
+      flask: false
+      github_enterprise: false
+      gitlab: false
+      go: false
+      grafana: false
+      jenkins: false
+      joomla: false
+      magento: false
+      moodle: false
+      nestjs: false
+      nextjs: false
+      php: false
+      prestashop: false
+      prometheus: false
+      rails: false
+      spring_actuator: false
+      spring_boot: false
+      vault: false
+      wordpress: false
   # File-filter bypass (exposure_leads, AV-FILTER-01) needs no section here. With
   # `filter_bypass: {retry_blocked_siblings: true}` a proven encoding is also tried once
   # on every other file this run saw refused below the same directory (at most 40 GETs),
@@ -1679,17 +1734,28 @@ validators:
   # browser. At most 6 loads to examine an address and 18 more to prove a hit. max_pages: the loads
   # of a run (at most 100), counted apart from the other browser checks. page_timeout: 15 s is also the most it
   # accepts. wait_ms: how long a page may work. Off by default.
+  # stated_cookies: how a site sets its login cookie, for a site whose Set-Cookie no run sees (a single sign-on). Per
+  # origin and cookie name, never a value: {"https://shop.example": {session: {same_site: "None", secure: true}}}.
+  # same_site ("Strict", "Lax", "None", or "" when the site does not say it) is needed; secure and partitioned are false
+  # unless stated. What a run saw always wins. A result that rests on a statement is a lead or "not decided", never
+  # confirmed and never a pass.
   browser_isolation:
     enabled: false
     max_pages: 40
     page_timeout: 15.0
     wait_ms: 800
+    stated_cookies: {}
   # What a page keeps in the browser, and whether its script policy holds, shown in a real browser whose
   # only way out is a port of the harness: its cache, its stores and its service workers work, and every request
   # they make still passes scope, gate and budget. Needs active_enabled and a local browser (not one over CDP).
   # Each part has a switch of its own, and `enabled` has to be on as well:
   # stored_credentials (WSTG-CLNT-12, CWE-922): a credential in localStorage, IndexedDB or Cache Storage that is still
   #   there after the browser was closed and, sent alone, reads the account. 1 page load, at most 35 reads.
+  # login_form (the same row): for an application that stores its token only when somebody fills in the login form.
+  #   Types the login an identity of the run declares (role.login) into the page's own form, once in a run, on that login's
+  #   own origin: 1 login, 1 page load. role.login.page names the page; else a captured page with a password field is
+  #   used. Needs allow_mutating_replay and mutating_ceiling_by_check: {browser_storage: 1}. A captcha, a second
+  #   factor, a form that is not one user and one password field, or one that posts elsewhere is "not tested".
   # logout (AV-CLNT-LOGOUT-01, CWE-613): such a credential is left, and good, after the page's own logout. 2 logins and
   #   2 logouts at most.
   # cached_pages (WSTG-ATHN-06, CWE-525): after the logout the browser shows the account's page without asking the
@@ -1705,6 +1771,7 @@ validators:
   browser_storage:
     enabled: false
     stored_credentials: false
+    login_form: false
     logout: false
     cached_pages: false
     script_policy: false
@@ -1727,6 +1794,13 @@ validators:
   # at least). The same limits. Off by default.
   repeated_parameters:
     enabled: false
+  # One request that two parsers read differently (CWE-436): a JSON field twice, two Content-Type headers over a body of both kinds, a
+  # path that climbs from the caller's own object to another one. Only objects of another identity of the run. GETs (32 requests at most
+  # for an input), and a POST search the capture shows, which also needs allow_mutating_replay and
+  # mutating_ceiling_by_check.parser_disagreement: 20 (all 20 are needed). 20 inputs a run. Off by default.
+  parser_disagreement:
+    enabled: false
+    timeout: 10.0
   # OAuth and OpenID Connect. The first three lines are the old check (one captured request, one changed
   # redirect_uri). complete_flows finishes the flows of the clients the captures show, with accounts the run
   # owns (a declared login or a stored session at the authorization server), and tries what the right client
@@ -1810,6 +1884,55 @@ validators:
   # allow_mutating_replay and mutating_ceiling_by_check: {export_formula: 20}.
   export_formula:
     enabled: false
+  # Messages that are no plain request. Each kind has its switch; all are off. No checks of their own: the existing ones run over
+  # them, with the same scope, policy, gate and budget for each message.
+  messages:
+    soap: false                    # the values of a captured SOAP body are inputs (a POST counts as a write unless the gate calls it a read)
+    event_streams: false           # an answer that is a stream of events is read for a while instead of until it ends
+    grpc_web: false                # the texts of a captured gRPC-web message in its text form (application/grpc-web-text) are inputs, and its answers are read
+    websocket: false               # a captured JSON, GraphQL or socket.io message is sent again on a connection of our own (recordings: HAR)
+    read_messages: []              # names of messages that only read, e.g. ["getOrder"]; every other one is a write, but for GraphQL queries
+    max_messages: 2000             # WebSocket messages a run may send, the ones that open a conversation included
+    connection_seconds: 3.0        # how long a stream is read, and how long a message waits for its answer
+    max_stream_bytes: 262144       # and how much of it
+  # Checks of messages. Each has its switch; all are off. A write also needs allow_mutating_replay and an entry of the check's own
+  # in mutating_ceiling_by_check (the least is in brackets). soap_action, and xml_value for the fields of a SOAP message, need messages.soap.
+  message_checks:
+    soap_action: false             # the SOAPAction names one operation and the body another (soap_action: 20), CWE-436; two captured operations that only read
+    xml_value: false               # a value that ends its XML element and adds one (xml_value: 16), CWE-91; free text fields of a captured write
+    stream_event: false            # a line break that makes an event of its own (stream_event: 16), CWE-93; needs messages.event_streams and a captured stream
+    timeout: 5.0
+    max_requests_per_input: 12     # before the closing repeats; 12 is also the most
+    max_inputs: 20
+  # What a confirmed SSRF reaches (CWE-918). Each check has its switch; all are off. They run only on an input for which the ssrf
+  # check saw a call to our listener in the same run. The addresses are a fixed list in the code (harness/reach_addresses.py),
+  # and the sender refuses any other: no credentials, tokens, user data or keys, no command, no login. On a write each needs
+  # allow_mutating_replay and 15 (20 asks for more addresses) in mutating_ceiling_by_check (reach_metadata, reach_services, reach_protocols, reach_filter).
+  ssrf:
+    cloud_metadata: false          # one harmless field of a cloud's metadata service (reach_metadata)
+    internal_services: false       # known pages on the target's loopback and engagement_terms.internal_addresses (reach_services)
+    other_protocols: false         # file: (two harmless files), gopher:, dict:, ftp: to a port of ours (reach_protocols)
+    filter_ways: false             # other spellings of 127.0.0.1, a redirect, a name (reach_filter)
+    timeout: 5.0
+    max_requests_per_input: 40     # before the closing repeats; 40 is also the most
+    max_inputs: 20
+  # What an uploaded file really does. Each check has its switch; all are off. Every file is small and harmless: a random word,
+  # or the product of two random numbers. Each is removed again; one that stays is named first in the result. They need a
+  # captured upload, a captured DELETE of an uploaded object (or a practice target marked resettable), active_enabled,
+  # allow_mutating_replay and an entry in mutating_ceiling_by_check (the least is in brackets). "practice" marks the checks
+  # that run on engagement.practice_targets only; no setting changes that. See docs/WRITE_CHECKS.md.
+  upload_depth:
+    photo_location: false          # a picture shown to visitors with the place it was taken (upload_photo: 4), CWE-1230
+    two_kinds: false               # a picture that is also a page (upload_two_kinds: 4), CWE-434; needs the browser
+    active_content: false          # practice: a file the server computes (upload_active: 12), CWE-434
+    server_settings: false         # practice: a settings file for one folder (upload_settings: 14), CWE-434; resettable targets only
+    file_tools: false              # practice: a picture tool that fetches an address (upload_tools: 4 for a lead, 20 to confirm), CWE-918
+    remote_include: false          # practice: a page included from our listener (remote_include: reads only), CWE-98
+    archive_paths: false           # practice: an archive entry one folder up (upload_archive: 16), CWE-22; resettable targets only
+    upload_race: false             # practice: a refused file that is there for a moment (upload_race: 8), CWE-367
+    max_files: 12                  # files each check uploads in one run; 12 is also the most
+    max_bytes: 65536               # the largest file; also the most
+    callback_timeout: 5.0          # seconds to wait for a call to our listener
   # A value used as a format string (WSTG-INJT-13, CWE-134): directives that only read, with a width of 21 to 60
   # characters. Off by default. The same limits as mail_command; a write needs mutating_ceiling_by_check: {format_string: 19}.
   format_string:
@@ -1817,6 +1940,30 @@ validators:
     timeout: 5.0
     max_requests_per_input: 12
     max_inputs: 20
+  # Whether a wrong padding of an encrypted value is answered in another way than a right one (WSTG-CRYP-02, CWE-649). It
+  # decrypts nothing. Query parameters of a GET whose value decodes to whole blocks; 18 requests an input, 16 more to confirm.
+  padding_oracle:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 18     # also the most; 8 more where blocks of 16 show nothing and blocks of 8 fit too
+    max_inputs: 20
+    seconds_between_requests: 0.2
+  # Values made with weak cryptography (CWE-327): a text of ours comes back encrypted in ECB or with a constant IV, or a value
+  # the application checks is a plain hash of another field. Query parameters of a GET; 1 to 4 requests an input, 16 more to confirm.
+  weak_cipher:
+    enabled: false
+    timeout: 5.0
+    max_requests_per_input: 6      # also the most
+    max_inputs: 20
+    seconds_between_requests: 0.2
+  # A refused page (401, 403) that opens when HTTP/2 pseudo-headers disagree with each other or with Host (CWE-444). Reads only, on
+  # HTTPS or with transport.http2. Every address such a header names must be in scope and allowed. 9 to 20 requests, 16 more to
+  # confirm; confirms only where another identity of the run may read the page.
+  pseudo_headers:
+    enabled: false
+    timeout: 5.0
+    max_requests: 60               # for one address; also the most
+    seconds_between_requests: 0.2
 
 # A mailbox of the run's own (harness/mail_sink.py), for the checks whose proof is a mail that arrived. Off
 # by default: no port is opened. Set exactly one of listen, folder and catcher. Only the addresses declared
@@ -1833,7 +1980,7 @@ mail_sink:
   connection_seconds: 30.0
   # Requests that make the target send a mail: at most max_mails in one run, all checks together, and one
   # every seconds_between_mails. wait_seconds: how long a mail may take to arrive.
-  max_mails: 12
+  max_mails: 34
   seconds_between_mails: 3.0
   wait_seconds: 15.0
 

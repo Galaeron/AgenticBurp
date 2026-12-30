@@ -650,20 +650,20 @@ and DELETE are never replayed.
 
 Tests: `harness/test_value_probes.py`, `harness/test_clean_twin_values.py`.
 
-## Odd types and repeated names (`validators.type_confusion`, `validators.repeated_parameters`, off by default)
+## Odd types and repeated names (`validators.type_confusion`, `validators.repeated_parameters`, `validators.parser_disagreement`, off by default)
 
-Both read. Two of their requests are writes to the gate and need `allow_mutating_replay` and an entry in
+All read. Two of their requests are writes to the gate and need `allow_mutating_replay` and an entry in
 `mutating_ceiling_by_check`:
 
 - a POST search, only when its capture shows one (`probe_inputs.not_a_search`): `type_confusion` needs 12,
-  `repeated_parameters` 14, `query_injection` 15. The closing repeats count, so 20 (the hard limit) gives the full proof;
+  `repeated_parameters` 14, `query_injection` 15, `parser_disagreement` 20 (up to ten to look, five times each way to close). The closing repeats count, so 20 (the hard limit) gives the full proof;
 - the declared login of an identity the run owns (`role.login`, JSON): `type_confusion` needs 16 and uses at most 20. Only
   the password field changes. It confirms only when the session it got is shown to be that account's: a JWT with the same
   `sub`, or the answer of `transport.session_probe.path` or of a captured GET of that identity (GETs, outside the
   ceiling). The answer has to name the account, be a `/me`, or differ for another identity of the run; else a lead. A right login goes out between the wrong ones and again at the end; when that
   last one fails, the result says `LEFT CHANGED` (the account may be locked). The sessions it opened are left to expire.
 
-Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_query_more_languages.py`.
+Tests: `harness/test_type_confusion.py`, `harness/test_repeated_parameters.py`, `harness/test_parser_disagreement.py`, `harness/test_query_more_languages.py`.
 
 ## The password-reset flow (`validators.reset_flow`, off by default)
 
@@ -810,10 +810,11 @@ entry of their own in `mutating_ceiling_by_check`; without it nothing is sent.
 Tests: `harness/test_output_checks.py`, `harness/test_output_checks_chance.py`, `harness/test_output_checks_drive.py`,
 `harness/test_clean_twin_outputs.py`.
 
-## browser_storage (`logout`, `cached_pages`)
+## browser_storage (`login_form`, `logout`, `cached_pages`)
 
 | Part | Logins | Logouts |
 |---|---|---|
+| `login_form`, whatever comes of it | 1 in a run, through the page's form | 0 |
 | `logout`, nothing left / proven | 1 / 2 | 1 / 2 |
 | `cached_pages`, nothing kept / proven | 1 / 9 | 1 / 9 |
 
@@ -822,8 +823,76 @@ Tests: `harness/test_output_checks.py`, `harness/test_output_checks_chance.py`, 
 - A logout of all devices, or of every session, is not used: it would end the operator's session too. Some applications end every
   session on any logout: the captured session is read again after each one, and when it no longer works the result says so
   and no further logout is made on that site in this run.
+- `login_form` lets one request through: to the declared login's address, by its method, with the declared name and password. The same password
+  to another address, in an address or a header, or a second time is held. A form with a captcha, a second factor or other fields is not
+  filled in. After a refusal, a second factor or a sign of a lockout no part of this check signs in there again in the run. **The session it made
+  stays signed in**; the result says so. The operator's captured session is read again afterwards.
 - The logout is the page's own: its control is pressed in the browser, and the one request that names a logout passes the gate as a
   write of the check, whatever its method. Every other write of the page is held.
-- Under `allow_mutating_replay` and `mutating_ceiling_by_check.browser_storage` (4 or 18); below that the part does not start.
+- Under `allow_mutating_replay` and `mutating_ceiling_by_check.browser_storage` (1 for `login_form`, 4 or 18 for the others); below that the part does not start.
 
-Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_cache.py`, `harness/test_browser_storage_rules.py`.
+Tests: `harness/test_browser_storage.py`, `harness/test_browser_storage_form.py`, `harness/test_browser_storage_cache.py`, `harness/test_browser_storage_rules.py`.
+
+# What an uploaded file really does (`validators.upload_depth`)
+
+All are off by default, each behind its own switch, and need `active_enabled`, `allow_mutating_replay` and an entry of their own in
+`mutating_ceiling_by_check`; without it nothing is sent. An upload is a write and so is its removal. Each check uploads at most
+`max_files` files in one run.
+
+| Check | Where | Writes | What stays | Entry needed |
+|---|---|---|---|---|
+| `upload_photo` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_two_kinds` | any target in scope | 2 uploads, 2 removals | nothing | 4 |
+| `upload_active` | practice targets only | 6 uploads, 6 removals | nothing | 12 |
+| `upload_tools` | practice targets only | 2 uploads, 2 removals; with a call 10 and 10 | nothing | 4, and 20 to confirm |
+| `remote_include` | practice targets only | none, it only reads | nothing | none |
+| `upload_settings` | practice targets marked `resettable` | 7 uploads, 7 removals | nothing | 14 |
+| `upload_archive` | practice targets marked `resettable` | 8 uploads (at most 10), a removal each | the unpacked files, unless they go with their archive | 16 (20 for a TAR) |
+| `upload_race` | practice targets | 4 uploads (at most 6), a removal for each that is kept | nothing | 8 (12 when the application keeps the first kind) |
+
+- A check starts only when a captured `DELETE` shows how an uploaded file goes away, or when the target is a practice target marked
+  `resettable`. An id or address that the captures name, or that two files of the run share, is never deleted.
+- A file that cannot be removed is named with its address first in the result (`LEFT CHANGED`), and no other is uploaded. That holds too when the target stops
+  answering in the middle: a file is named unless a read shows that it is gone.
+- A file that was served nowhere we looked is `REMOVAL NOT VERIFIED` when its `DELETE` was accepted, unless the address of the `DELETE`
+  answered before and answers 404 or 410 after. No other is uploaded then either.
+
+- `upload_settings` cannot put back a settings file that was there before, and a server can hide that one is there, whatever its address
+  answers. So it needs `resettable`, and it never writes over one that can be read. Reset the target afterwards.
+  Each of its nine states is read 8 times (about 110 requests for a confirmed run); the reads are no writes.
+- `upload_archive` puts files one level above the folder, where no `DELETE` reaches: reset the target afterwards. An entry
+  that was sent and not found again is named with the words "if the application unpacked it".
+
+What an SSRF reaches (`validators.ssrf`, off): `reach_metadata`, `reach_services`, `reach_protocols` and `reach_filter` only read. A
+captured write is sent as often as the check's entry in `mutating_ceiling_by_check` leaves: 15 is the least (4, then 5 a side, and
+the captured request once), 20 the most. What a POST stored stays, and the result says so;
+a PUT or PATCH ends with the captured value. Tests: `harness/test_ssrf_reach.py`, `harness/test_ssrf_reach_ways.py`.
+
+Checks of messages (`validators.message_checks`, off):
+
+| Check | Writes of one verdict | What stays |
+|---|---|---|
+| `soap_action` | at most 10 to look (each operation once an account, then crossed), then 5 a side: 20 | nothing: only operations whose names say that they read, or that `messages.read_messages` lists |
+| `xml_value` | at most 5, then 5 a side, and the captured request once: 16 | a PUT or PATCH ends with the captured values; what a POST stored stays, and the result says so |
+| `stream_event` | on a captured write the same 16; on a captured stream it only reads (at most 12, then 8 a side and the captured request) | what a POST stored; each event reached everybody who listened, and held two random words |
+
+Each needs its own entry in `mutating_ceiling_by_check` with that number at least. Tests: `harness/test_message_checks.py`,
+`harness/test_message_checks_drive.py`, `harness/test_clean_twin_protocols.py`.
+
+Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `harness/test_upload_race.py`,
+`harness/test_upload_depth_practice.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`, `harness/test_remote_include.py`,
+`harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,
+`harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+
+## Two servers that cut a request differently (`validators.http_request_smuggling`)
+
+| Check | Where | Writes | What stays | Least entry |
+|---|---|---|---|---|
+| `desync_http2` | any target in scope, over HTTP/2 | a form for each of 3 forms, 16 more to confirm | nothing | 19 |
+| `desync_length` | any target in scope | CL.0: 1, 17 more to confirm; 0.CL: 1 to see an early answer, 2, 16 more to confirm | nothing | 20 |
+| `request_capture` | practice targets | at most 20 | nothing; a connection that could not be put in order is named first in the result (LEFT CHANGED) | 20 |
+
+The forms go to an address that was captured with GET, without credentials, and carry no field of the application. The hidden request
+is always a GET, and policy, scope and the gate decide about it like about any other. Use them only where the owner agreed to it: on a
+front server that shares its connections between clients, one hidden request can reach somebody else before the check sees the
+sharing. It stops then (`unsafe_to_repeat`), and it stops at any answer that is not its own, of which it keeps nothing.

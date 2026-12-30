@@ -191,8 +191,17 @@ PER_PARAMETER_LOCATIONS = {
     "query_injection": frozenset({"query", "body_form", "body_json"}),
     "code_eval": frozenset({"query", "body_form", "body_json"}),
     "format_string": frozenset({"query", "body_form", "body_json"}),
+    "padding_oracle": frozenset({"query"}),
+    "weak_cipher": frozenset({"query"}),
     "argument_option": frozenset({"query", "body_form", "body_json"}),
     "page_directives": frozenset({"query", "body_form", "body_json"}),
+    "remote_include": frozenset({"query"}),
+    "reach_metadata": frozenset({"query", "body_form", "body_json"}),
+    "reach_services": frozenset({"query", "body_form", "body_json"}),
+    "reach_protocols": frozenset({"query", "body_form", "body_json"}),
+    "reach_filter": frozenset({"query", "body_form", "body_json"}),
+    "xml_value": frozenset({"body_form", "body_json"}),
+    "stream_event": frozenset({"query", "body_form", "body_json"}),
 }
 # Legs whose request-level attempt also tests an input that no parameter case
 # names, by the case location that input has: path traversal injects into the
@@ -207,6 +216,9 @@ REQUEST_LEVEL_INPUTS = {"path_traversal": "path", "dom_xss": "fragment"}
 # At most this many parameter cases of one cell are dispatched one by one (the
 # legs' own six-parameter cap); the rest stay inconclusive.
 PER_PARAMETER_FIELD_CAP = 6
+# A check that runs only on an input for which another one saw something in this run, and that other one. The coverage drive
+# and the confirmation of findings start it after its source.
+RUNS_AFTER = dict.fromkeys(("reach_metadata", "reach_services", "reach_protocols", "reach_filter"), "ssrf")
 
 
 def case_target(confirmation: str, case_key) -> tuple[str, str] | None:

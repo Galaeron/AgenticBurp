@@ -8,9 +8,9 @@ every request of a page or a worker is decided by the identity router.
 
 `TunnelSeat` stands in front of the router and only ever says no, with one exception a caller has
 to arm: the logout of a login the check made itself, and only one
-that ends that session alone. It answers two kinds of address here, in the
-browser, and never sends them: our own scripts, at a random name nobody has, and an empty page at a
-random path of the target's origin, from which the origin's stores can be read.
+that ends that session alone; or one sign-in through the page's own form (browser_driver_login).
+It answers two kinds of address here, in the browser, and never sends them: our own scripts, at a random
+name nobody has, and an empty page at a random path of the target's origin, from which its stores can be read.
 
 A stored value leaves this module only in `Stored.value`, which has no place in a record: evidence
 names the kind of store, the key and a digest. Page text is kept as digests of its lines.
@@ -28,8 +28,9 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from harness import destructive_urls
+from harness import destructive_urls, listed_accounts
 from harness.browser_driver_isolation import _STATE_JS, CookieRule, visitor_cookies
+from harness.browser_driver_login import FormLogin
 from harness.browser_driver_policy import _quietly, is_cancelled
 from harness.browser_driver_probe import _digest, PageObservation
 from harness.browser_driver_router import _IdentityRouter
@@ -196,6 +197,7 @@ class StorageObservation(PageObservation):
     asked_again: bool = False                               # the target was asked for it then
     placed: bool = False                                    # an element of our name stands in the page
     refused: str = ""                                       # the browser's word for a worker it did not take
+    with_password: list[Stored] = field(default_factory=list, repr=False)       # texts that hold the typed password
 
     def evidence_fields(self) -> dict:
         return {"url": self.url, "load_error": self.load_error, "navigation_status": self.navigation_status,
@@ -215,6 +217,7 @@ class TunnelSeat:
         # Armed by a caller that may end the session it made: (gate capability, case).
         self.logout: tuple[str, str] | None = None
         self.logged_out = asyncio.Event()
+        self.sign_in: FormLogin | None = None       # one sign-in through the page's form
 
     async def intercept(self, route, request) -> bool:
         method, url = request.method, request.url.split("#", 1)[0]
@@ -229,6 +232,8 @@ class TunnelSeat:
             kind, body = ours
             await route.fulfill(status=200, body=body, headers={
                 "content-type": kind, "cache-control": "no-store", "access-control-allow-origin": "*"})
+            return True
+        if self.sign_in is not None and await self.sign_in.decide(self, route, request):
             return True
         self.obs.asked.append(url)
         ends = self._ends_session(method, url)
@@ -255,39 +260,51 @@ class TunnelSeat:
                 and method in ("GET", "HEAD", "POST", "PUT", "DELETE"))
 
     async def _log_out(self, route, request) -> None:
-        """The one act: the logout the page itself offers, of a session the check made. It passes scope,
-        policy and budget as a page's own request, and the gate as a write of the check."""
+        """The logout the page itself offers, of a session the check made."""
         capability, case_ref = self.logout or ("", "")
         self.logout = None
-        gate = self.router.gate
-        method, path = request.method, urlsplit(request.url).path
+        response = await self.send_own(route, request, "logout", capability, case_ref)
+        if isinstance(response, str):
+            return
+        if response.status_code < 400:
+            self.obs.signed_out = f"{request.method} {urlsplit(request.url).path} answered {response.status_code}"
+        else:
+            self.obs.blocked_requests.append(f"the logout answered {response.status_code}")
+        self.logged_out.set()
+
+    async def send_own(self, route, request, what: str, capability: str, case_ref: str, *,
+                       own_login: bool = False) -> Any:
+        """The one act of a visit, a logout or a login. It passes scope, policy and budget as a page's own request,
+        and the gate as a write of the check. `own_login` marks the declared login a
+        check typed: it may go to a listed login's address, for a listed account only with its own declared password.
+        The answer, which the page has too, or why there is none."""
+        gate, method = self.router.gate, request.method
         if gate is None or not gate.config.allow_mutating_replay:
-            refused = "a logout needs validators.allow_mutating_replay"
+            refused = f"a {what} needs validators.allow_mutating_replay"
         else:
             verdict = gate.authorize(validator_name=capability, method="POST", url=request.url, finding_id=case_ref)
             refused = "" if verdict.allowed else verdict.reason
+        run = self.router.run_context if own_login else None
+        if not refused and run is not None:
+            refused = listed_accounts.refusal(run, capability, request.url, request.post_data_buffer)
         if not refused:
             decision = await self.router._decide_send(request.url, "GET" if method == "GET" else method, "fetch", False,
-                                                      dict(request.headers), request.post_data_buffer)
+                                                      dict(request.headers), request.post_data_buffer, **({"own_login": True} if run is not None else {}))
             refused = "" if decision.allow else decision.reason
         if refused:
-            self.obs.blocked_requests.append(f"the logout was not sent: {refused}")
+            self.obs.blocked_requests.append(f"the {what} was not sent: {refused}")
             await _IdentityRouter._drop_held(route, request)
-            return
+            return f"the {what} was not sent: {refused}"
         self.obs.requests_sent += 1
         try:
             response = await self.router._send(request.url, method, dict(request.headers), request.post_data_buffer, {})
-        except Exception as e:  # boundary: a logout that was not answered is no logout
-            self.obs.blocked_requests.append(f"the logout was not answered ({type(e).__name__})")
+        except Exception as e:  # boundary: a logout that was not answered is no logout, and a login no login
+            self.obs.blocked_requests.append(f"the {what} was not answered ({type(e).__name__})")
             await route.abort()
-            return
-        if response.status_code < 400:
-            self.obs.signed_out = f"{method} {path} answered {response.status_code}"
-        else:
-            self.obs.blocked_requests.append(f"the logout answered {response.status_code}")
+            return f"the {what} was not answered ({type(e).__name__})"
         await route.fulfill(status=response.status_code, body=response.content,
                             headers=self.router._response_headers(response, request.url))
-        self.logged_out.set()
+        return response
 
 
 def _wide(text: str) -> bool:
@@ -558,19 +575,25 @@ class StorageProbe:
         await context.add_init_script(_WATCH_JS % {"key": json.dumps(self.key), "mark": json.dumps(self.mark)})
         return TunnelContext(self, context, router, tunnel)
 
-    async def kept(self, url: str, headers: dict) -> StorageObservation:
+    async def kept(self, url: str, headers: dict, sign_in: FormLogin | None = None) -> StorageObservation:
         """Open `url` in a browser with a profile of its own, close that browser, start it again on the
         same profile and read the origin's stores from an empty page. `stored` holds what stayed, and
         what the first page had in its session storage."""
+        # With `sign_in` the page's own login form is used first; texts that hold the typed password are only named.
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
             router, tunnel = await self._way_out(headers)
             first = await self._made(await self._open_profile(profile, **context_options(tunnel)), router, tunnel)
 
             async def steps(page, obs: StorageObservation, seat: TunnelSeat) -> None:
+                if sign_in is not None:
+                    seat.sign_in = sign_in
+                    await sign_in.fill_in(page, self.key, first.settle)
+                    if not sign_in.sent:
+                        return
                 obs.stored = [s for s in await first.stores(page) if s.store == "sessionStorage"]
             obs = await first.visit(url, steps, seconds=2 * self.page_seconds)
             await self._shut(self._open.pop())
-            if not obs.loaded or is_cancelled(router.cancel):
+            if not obs.loaded or is_cancelled(router.cancel) or (sign_in is not None and not sign_in.sent):
                 return obs
             router, tunnel = await self._way_out({})
             again = await self._made(await self._open_profile(profile, **context_options(tunnel)), router, tunnel)
@@ -581,6 +604,8 @@ class StorageProbe:
             except Exception as e:  # boundary: error recorded on the result
                 obs.load_error = f"the browser did not start again: {type(e).__name__}"
             await self._shut(self._open.pop())
+        if sign_in is not None:
+            obs.stored, obs.with_password = sign_in.without_password(obs.stored)
         return obs
 
     # -- the script policy -------------------------------------------------------------

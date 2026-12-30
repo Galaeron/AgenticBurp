@@ -372,8 +372,10 @@ def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[s
     """Each in-scope, same-origin supplied capture with the roles that own it (the most
     specific declarations); the rest are recorded in `seed_errors`. One of another origin
     whose host is in scope is also put in `elsewhere`, when given: it never joins this engagement's surface."""
+    from harness import socket_messages
     from harness.models import HttpExchange
     from harness.run_context import ScopePolicy
+    socket_messages.learn(supplied)
     origin = ScopePolicy.origin_of(base_url)
     ownership = _CaptureOwnership(roles)
     seeds = []

@@ -330,6 +330,23 @@ async def bounded_gather(coros, limit: int, *, return_exceptions: bool = True):
     return await asyncio.gather(*[_one(c) for c in coros], return_exceptions=return_exceptions)
 
 
+async def gather_sources_first(coros, legs, limit: int):
+    """bounded_gather for checks, `legs` their names: those that run only where another check saw something (RUNS_AFTER)
+    start when every other one has ended. The results stand in the order of `coros`."""
+    from harness.validators.injection_targets import RUNS_AFTER
+    later = [i for i, leg in enumerate(legs) if leg in RUNS_AFTER]
+    first = [i for i in range(len(coros)) if i not in later]
+    results: list = [None] * len(coros)
+    try:
+        for wave in (first, later):
+            for i, result in zip(wave, await bounded_gather([coros[i] for i in wave], limit)):
+                results[i] = result
+    finally:
+        for i in later:
+            coros[i].close()        # not begun when the run is cancelled; without effect on one that ended
+    return results
+
+
 def second_order_identities(roles) -> tuple[dict, dict | None]:
     """Pick the (planter, other) identities for a second-order confirmation.
 

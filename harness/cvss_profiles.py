@@ -120,6 +120,12 @@ PROFILES: dict[str, Profile] = {
     "http_request_smuggling": _p("H", "H", "N", _LLN, ac="H",
                                  ac_basis="class default: desync needs a shared connection "
                                           "with other users' requests"),
+    "h2_downgrade_smuggling": _p("L", "L", "N", _LLN, ac="H",
+                                 ac_basis="class default: whether other users share the connection was not tried"),
+    "ignored_length_smuggling": _p("L", "L", "N", _LLN, ac="H",
+                                   ac_basis="class default: whether other users share the connection was not tried"),
+    "request_capture": _p("H", "H", "N", _LLN, ac="H",
+                          ac_basis="class default: the other request must come right after ours"),
     "web_cache_poisoning": _p("L", "L", "N", _NLN),
     # -- browser context ---------------------------------------------------------------
     "xss": _p("L", "L", "N", _LLN, ui="R", s="C",
@@ -167,6 +173,8 @@ PROFILES: dict[str, Profile] = {
     # the operator's end state (or counter) read back. One object's state, so I:L by
     # default proof; I:H only as the "if confirmed" default (money or approval flows).
     "workflow_circumvention": _p("L", "H", "N", _NLN, pr="L"),
+    # platform_packs: a debug page, console or description read as a visitor.
+    "platform_exposure": _p("L", "N", "N", _LNN, pr="N"),
     # public_backends: a visitor reads one test identity's private row or file (C:L proven);
     # C:H is the "if confirmed" default, since a missing rule opens every row alike.
     "public_backend_exposure": _p("H", "N", "N", _LNN, pr="N"),
@@ -238,7 +246,31 @@ PROFILES: dict[str, Profile] = {
     "mail_command_injection": _p("L", "L", "N", _LNN, pr="L",
                                  note="commands that read proved it; the others run with the session's own mailbox rights"),
     "formula_injection": _p("L", "L", "N", _NLN, ui="R", ac="H", ac_basis="class default: a spreadsheet asks before it runs one", pr="L"),
+    "padding_oracle": _p("H", "L", "N", _LNN, ac="H", ac_basis="class default: many requests, and a value somebody wants to read"),
+    "pseudo_header_bypass": _p("H", "N", "N", _LNN, pr="L"),
+    "parser_disagreement": _p("H", "N", "N", _LNN, pr="L"),
+    "weak_cipher": _p("H", "L", "N", _LNN, ac="H", ac_basis="class default: what a value gives away depends on its text"),
     "format_string": _p("L", "L", "N", _LNN, note="a chosen width proves the directive, not what else can be read"),
+    # P27, validators.upload_depth.
+    "two_kind_upload": _p("L", "L", "N", _LLN, ui="R", s="C"),
+    "active_upload": _p("H", "H", "H", _LLN, pr="L", note="a harmless sum proved it; the same way runs any program"),
+    "file_tool_fetch": _p("L", "N", "N", _LNN, pr="L", note="a call to our own listener proved it, not what else can be reached"),
+    # P24, validators.ssrf.
+    "cloud_metadata_read": _p("H", "N", "N", ("H", "N", "N"), note="a harmless field proved it; the same service hands out the machine's credentials"),
+    "internal_service_reach": _p("L", "L", "N", _LNN, note="a page or greeting proved it, not what the service lets do"),
+    "fetch_protocol_reach": _p("H", "N", "N", _LNN, note="one harmless file or our own port proved it"),
+    "fetch_filter_bypass": _p("L", "N", "N", _LNN, note="the target's own front page proved it"),
+    # P25, validators.message_checks.
+    "soap_action_mismatch": _p("H", "N", "N", _LNN, pr="L", note="an operation that only reads proved it; one that writes was not tried"),
+    "xml_value_injection": _p("N", "L", "N", _NLN, pr="L", note="a free text field of the same record proved it, not one that carries rights"),
+    "stream_event_injection": _p("N", "L", "N", _NLN, ui="R", note="an event with random words proved it; what a page does with one of its own types was not tried"),
+    "remote_file_inclusion": _p("H", "H", "H", _LLN, note="a harmless sum proved it; the same way runs any program"),
+    "photo_location": _p("L", "N", "N", _LNN, ac="H", ac_basis="class default: the reader needs the address of somebody's picture"),
+    "upload_server_settings": _p("H", "H", "N", _NLN,
+                                 note="a changed type proves that the file is followed; making another file run was not tried"),
+    "archive_path_traversal": _p("N", "H", "L", _NLN,
+                                 note="a new file one level up proves it; that an existing one is replaced was not tried"),
+    "upload_race": _p("L", "L", "N", _NLN, ac="H", ac_basis="class default: the file is there for a moment only"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",

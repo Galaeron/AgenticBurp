@@ -80,6 +80,7 @@ or no-leg classes) or return a passive "held" audit:
 - `header_injection`, `http_request_smuggling`, `oauth`, `password_change`, `race_condition`
 - `rate_limit`, `recon`, `reset_token`, `security_headers`, `subdomain_takeover`
 - `toctou`, `verb_tamper`, `verbose_error`, `web_cache_poisoning`, `websocket`
+- `platform_packs` (no control outcome: it confirms, or names in its report what was not seen or did not hold)
 - `public_backends` (no control outcome: it reports a confirmation or an observation, never a
   held control; a second identity's read is `cross_identity`'s own result)
 - `code_eval`, `argument_option`, `page_directives` (`partial_coverage` when an input or the calls to the listener were
@@ -96,11 +97,20 @@ or no-leg classes) or return a passive "held" audit:
   `control_failed` / `not_run` / `""` otherwise)
 - `mail_header`, `export_formula` (never `control_held`; `partial_coverage` when a field was left out, `not_run` when nothing could be
   judged; `inconclusive` for the observation that only the author exports), `mail_command`, `format_string` (as `code_eval`)
+- `upload_photo`, `upload_two_kinds`, `upload_active`, `upload_tools` (never `control_held`; `not_run` when nothing could be judged)
+- `remote_include`, `reach_metadata`, `reach_services`, `reach_protocols`, `reach_filter` (as `code_eval`)
+- `xml_value`, `stream_event` (as `code_eval`; a stream that had not ended leaves a negative `inconclusive`), `soap_action` (never
+  `control_held`; `not_run` when nothing could be judged)
+- `upload_settings`, `upload_archive`, `upload_race` (the same)
+- `padding_oracle` (as `code_eval`)
+- `weak_cipher` (as `code_eval`)
+- `pseudo_headers` (never `control_held`; `not_run` when nothing could be judged)
+- `desync_http2`, `desync_length`, `request_capture` (never `control_held`; `not_run` when nothing could be judged)
 - `reset_flow` (never `control_held`; `partial_coverage` for a lead, or when headers or the plain flow were not tested
   for want of mails; `not_run` when it is undecided)
 - `oauth_flow` (never `control_held`: a negative covers the ways that were tried; `partial_coverage` when one was not,
   `not_run` when none was)
-- `type_confusion`, `repeated_parameters` (never `control_held`: a negative covers the types or
+- `type_confusion`, `repeated_parameters`, `parser_disagreement` (never `control_held`: a negative covers the types or
   pairs that were sent; `partial_coverage` when an input was left out, `not_run` when none was decided)
 - `browser_messages` (`control_held` when a step up in the address stayed inside the path the page
   builds, as the plain value did; `not_run` when no page was opened; `""` otherwise;

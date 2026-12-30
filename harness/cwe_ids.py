@@ -135,6 +135,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                            "Within a Web Page", _A03),
     # workflow-misuse-20261201: a declared step skipped, repeated or switched.
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
+    # platform packs (P28): each item names its own number in the summary; this is the class's.
+    "platform_exposure": CweRef(497, "Exposure of Sensitive System Information to an Unauthorized Control Sphere", _A01),
     # public-backends (P12): no rule limits the rows or files of a hosted back end.
     "public_backend_exposure": CweRef(862, "Missing Authorization", _A01),
     # validators.session_identity. CWE-841: each page is right alone, the order between them is not checked;
@@ -168,6 +170,36 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                          "('Command Injection')", _A03),
     "formula_injection": CweRef(1236, "Improper Neutralization of Formula Elements in a CSV File", _A03),
     "format_string": CweRef(134, "Use of Externally-Controlled Format String", _A03),
+    # P27, validators.upload_depth.
+    "two_kind_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
+    "photo_location": CweRef(1230, "Exposure of Sensitive Information Through Metadata", _A01),
+    "active_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
+    "file_tool_fetch": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "cloud_metadata_read": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "internal_service_reach": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "fetch_protocol_reach": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "fetch_filter_bypass": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "soap_action_mismatch": CweRef(436, "Interpretation Conflict", _A01),
+    "xml_value_injection": CweRef(91, "XML Injection (aka Blind XPath Injection)", _A03),
+    "stream_event_injection": CweRef(93, "Improper Neutralization of CRLF Sequences ('CRLF Injection')", _A03),
+    "remote_file_inclusion": CweRef(98, "Improper Control of Filename for Include/Require Statement in PHP Program "
+                                        "('PHP Remote File Inclusion')", _A03),
+    "upload_server_settings": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
+    "archive_path_traversal": CweRef(22, "Improper Limitation of a Pathname to a Restricted Directory "
+                                         "('Path Traversal')", _A01),
+    "h2_downgrade_smuggling": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                          "('HTTP Request/Response Smuggling')", _A04),
+    "ignored_length_smuggling": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                            "('HTTP Request/Response Smuggling')", _A04),
+    "request_capture": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                   "('HTTP Request/Response Smuggling')", _A04),
+    # The message only shows it (CWE-209); the missing check of integrity is the flaw.
+    "padding_oracle": CweRef(649, "Reliance on Obfuscation or Encryption of Security-Relevant Inputs without Integrity Checking", _A02),
+    "pseudo_header_bypass": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                   "('HTTP Request/Response Smuggling')", _A01),
+    "parser_disagreement": CweRef(436, "Interpretation Conflict", _A01),
+    "weak_cipher": CweRef(327, "Use of a Broken or Risky Cryptographic Algorithm", _A02),
+    "upload_race": CweRef(367, "Time-of-check Time-of-use (TOCTOU) Race Condition", _A04),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),
     "repeated_parameter": CweRef(235, "Improper Handling of Extra Parameters", _A04),

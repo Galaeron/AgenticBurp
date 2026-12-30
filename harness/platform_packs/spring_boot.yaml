@@ -1,0 +1,35 @@
+name: spring_boot
+label: Spring Boot
+signs:
+  - {kind: cookie, name: JSESSIONID}
+  - {kind: header, name: x-application-context}
+  - {kind: text, pattern: '<h1>Whitelabel Error Page</h1>|"timestamp":"[^"]+","status":\d{3},"error":"[^"]+","path":"'}
+fixed:
+  - path: /actuator/health
+    markers: ['^\s*\{', '"status"\s*:\s*"(UP|DOWN|OUT_OF_SERVICE|UNKNOWN)"']
+items:
+  - id: spring-description
+    observation: true
+    title: The description of the whole API is readable without a login
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-200
+    severity: low
+    fix: Set springdoc.api-docs.enabled=false in production, or require a login.
+    source: https://springdoc.org/#properties
+    paths: [/v3/api-docs]
+    json: [openapi, info/title, paths, components]
+    markers: ['"operationId"']
+    count: paths
+  - id: spring-h2-console
+    title: The console of the H2 database is open (seen, not used)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-489
+    severity: high
+    fix: Set spring.h2.console.enabled=false in production.
+    source: https://docs.spring.io/spring-boot/reference/data/sql.html#data.sql.h2-web-console
+    paths: [/h2-console/]
+    markers: ['<title>H2 Console</title>', 'location\.href = .login\.jsp\?jsessionid=']

@@ -80,12 +80,16 @@ MUTATING_LEGS = frozenset({
     "password_change_session", "prompt_canary", "oauth_flow", "reset_flow",
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
     "password_checks",
-    "mail_header", "export_formula"})
+    "mail_header", "export_formula", "soap_action", "xml_value", "upload_two_kinds",
+    "upload_photo", "upload_active", "upload_tools",
+    "upload_settings", "upload_archive", "upload_race",
+    "desync_http2", "desync_length", "request_capture"})
 # Legs whose write cases (a POST/PUT capture, a stored payload) need it; reads still run.
 PARTIAL_WRITE_LEGS = frozenset({
     "auth_sequence", "mail_command", "format_string", "code_eval", "argument_option", "page_directives", "query_injection", "inband_injection", "graphql", "nosql", "cross_identity", "stored_xss", "csrf", "file_upload", "sequence",
     "verb_tamper", "command_injection", "ssti", "xxe", "deserialization_oob",
-    "jndi_injection", "type_confusion", "repeated_parameters"})
+    "jndi_injection", "type_confusion", "repeated_parameters", "parser_disagreement",
+    "reach_metadata", "reach_services", "reach_protocols", "reach_filter", "stream_event"})
 # leg -> (writes needed per finding, an explicit mutating_ceiling_by_check entry required).
 # Kept equal to the legs' own constants by test_guardrails.
 CEILING_LEGS: dict[str, tuple[int, bool]] = {
@@ -96,7 +100,12 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "oauth_flow": (16, True), "reset_flow": (20, True), "session_puzzling": (15, True), "parallel_sessions": (2, True),
     "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (19, True), "passkey": (19, True),
     "password_checks": (9, True),
-    "mail_header": (9, True), "export_formula": (20, True)}
+    "mail_header": (9, True), "export_formula": (20, True),
+    "soap_action": (20, True), "xml_value": (16, True),
+    "upload_two_kinds": (4, True),
+    "upload_photo": (4, True), "upload_active": (12, True), "upload_tools": (4, True),
+    "upload_settings": (14, True), "upload_archive": (16, True), "upload_race": (8, True),
+    "desync_http2": (19, True), "desync_length": (20, True), "request_capture": (20, True)}
 # Legs that race a burst of copies (validators.max_burst_size >= 2).
 BURST_LEGS = frozenset({"race_condition", "toctou", "rate_limit", "uniqueness_race",
                         "one_time_credential"})
@@ -112,7 +121,9 @@ OWNER_FLAGS = {"graphql_authz": ("validators.graphql_authz.query_as_read",
 # Legs that need a callback listener (validators.oob_callbacks_enabled): leg -> every
 # case needs one (True), or only the out-of-band cases do and the in-band ones run.
 CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False,
-                 "jwt_forge": False, "argument_option": False, "page_directives": False}
+                 "jwt_forge": False, "argument_option": False, "page_directives": False,
+                 "upload_tools": True, "remote_include": True,
+                 "reach_metadata": True, "reach_services": True, "reach_protocols": True, "reach_filter": True}
 
 
 @dataclass(frozen=True)

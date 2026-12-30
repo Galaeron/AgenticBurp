@@ -551,6 +551,15 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # is never passed to a request. This is the opposite of the danger
             # this test guards against.
             "cross_identity_validator.py",
+            # The same guard; the desync checks build each request themselves.
+            "desync_leg.py",
+            # Its only exchange.method reference is the GET guard of candidates().
+            "padding_oracle_validator.py",
+            "weak_cipher_validator.py",
+            "pseudo_headers_validator.py",
+            # The same guard, for anything but a GET and a POST its capture shows to be a search; the method itself goes
+            # out through probe_leg's gated sender and wire_raw only.
+            "parser_disagreement_validator.py",
             # request_inputs reads and rewrites a captured body. Its only exchange.method
             # reference is the GET/HEAD guard of untested_inputs; it holds no client.
             "request_inputs.py",
@@ -692,6 +701,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             "password_checks_validator.py",
             # P14: the method in the test of the capture's shape; probe_leg.Sender and the run's transport send.
             "export_formula_validator.py", "mail_header_validator.py",
+            # P25: which capture is a SOAP call (a POST) or a write with free text; probe_leg.Sender and value_probe send.
+            "soap_action_validator.py", "xml_value_validator.py",
+            # P27: which captured request is an upload or its DELETE (guards), and the check's own upload and removal,
+            # sent through run_visitor.PlacedSender and the run's transport.
+            "upload_leg.py",
         }
 
         violations = []

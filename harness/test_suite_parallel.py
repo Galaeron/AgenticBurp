@@ -138,6 +138,7 @@ class RunTests(unittest.TestCase):
         result = suite_parallel.run_module('harness.test_h', timeout=3)
         self.assertEqual(result.returncode, 124)
         self.assertIn('stopped after 3 s', result.output)
+        self.assertRegex(result.output, r'File ".*test_h\.py", line \d+ in test_')   # where it hung
 
 
 class ResultTests(unittest.TestCase):

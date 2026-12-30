@@ -184,6 +184,7 @@ class EngagementServerErrorsSettings(BaseModel):
 
 
 class EngagementSettings(BaseModel):
+    practice_targets: list[Any]
     auto_escalate: bool
     max_auto_escalations: int
     driver_execute: bool
@@ -238,6 +239,7 @@ class EngagementTermsSettings(BaseModel):
     max_phase: str | None
     target: str | None
     operator: str | None
+    internal_addresses: list[str]
     one_session_per_account: bool
     password_accounts: list[dict[str, str]]
 
@@ -458,6 +460,12 @@ class SessionProbe(BaseModel):
     expect_status: int | list[int] | None
 
 
+class StatedCookie(BaseModel):
+    same_site: str
+    secure: bool
+    partitioned: bool
+
+
 class StoreSettings(BaseModel):
     evidence_retention_days: int | float
     engagement_retention_days: int | float
@@ -521,6 +529,8 @@ class TransportSettings(BaseModel):
     route_circuit_cooldown_seconds: int
     backoff: TransportBackoffSettings
     max_in_flight_per_origin: int
+    max_seconds_per_answer: int | float
+    max_answer_bytes: int
     burst_sync: str
     identification: TransportIdentificationSettings
     http2: bool | None
@@ -602,6 +612,7 @@ class ValidatorsBrowserIsolationSettings(BaseModel):
     max_pages: int
     page_timeout: int | float
     wait_ms: int
+    stated_cookies: dict[str, dict[str, StatedCookie]]
 
 
 class ValidatorsBrowserMessagesSettings(BaseModel):
@@ -614,6 +625,7 @@ class ValidatorsBrowserMessagesSettings(BaseModel):
 class ValidatorsBrowserStorageSettings(BaseModel):
     enabled: bool
     stored_credentials: bool
+    login_form: bool
     logout: bool
     cached_pages: bool
     script_policy: bool
@@ -721,6 +733,13 @@ class ValidatorsHttpRequestSmugglingSettings(BaseModel):
     timeout: int | float
     max_redirects: int
     raw_wire: bool
+    http2_downgrade: bool
+    ignored_length: bool
+    early_answer: bool
+    request_capture: bool
+    answer_timeout: int | float
+    seconds_between_rounds: int | float
+    max_requests: int
 
 
 class ValidatorsIdentityDriftSettings(BaseModel):
@@ -761,6 +780,28 @@ class ValidatorsMailHeaderSettings(BaseModel):
     own_forms: list[Any]
 
 
+class ValidatorsMessageChecksSettings(BaseModel):
+    soap_action: bool
+    xml_value: bool
+    stream_event: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    enabled: bool | None
+
+
+class ValidatorsMessagesSettings(BaseModel):
+    soap: bool
+    event_streams: bool
+    grpc_web: bool
+    websocket: bool
+    read_messages: list[Any]
+    max_messages: int
+    connection_seconds: int | float
+    max_stream_bytes: int
+    enabled: bool | None
+
+
 class ValidatorsOauthSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -792,11 +833,24 @@ class ValidatorsOptimisticLockSettings(BaseModel):
     token_required_paths: list[Any]
 
 
+class ValidatorsPaddingOracleSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    seconds_between_requests: int | float
+
+
 class ValidatorsPageDirectivesSettings(BaseModel):
     enabled: bool
     timeout: int | float
     max_requests_per_input: int
     max_inputs: int
+
+
+class ValidatorsParserDisagreementSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
 
 
 class ValidatorsPasswordChecksSettings(BaseModel):
@@ -813,9 +867,49 @@ class ValidatorsPathTraversalSettings(BaseModel):
     timeout: int | float
 
 
+class ValidatorsPlatformPacksPacksSettings(BaseModel):
+    aspnet: bool
+    django: bool
+    drupal: bool
+    fastapi: bool
+    flask: bool
+    github_enterprise: bool
+    gitlab: bool
+    go: bool
+    grafana: bool
+    jenkins: bool
+    joomla: bool
+    magento: bool
+    moodle: bool
+    nestjs: bool
+    nextjs: bool
+    php: bool
+    prestashop: bool
+    prometheus: bool
+    rails: bool
+    spring_actuator: bool
+    spring_boot: bool
+    vault: bool
+    wordpress: bool
+
+
+class ValidatorsPlatformPacksSettings(BaseModel):
+    enabled: bool
+    max_requests_per_pack: int
+    max_requests: int
+    packs: ValidatorsPlatformPacksPacksSettings
+
+
 class ValidatorsPrototypePollutionSettings(BaseModel):
     enabled: bool
     timeout: int | float
+
+
+class ValidatorsPseudoHeadersSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests: int
+    seconds_between_requests: int | float
 
 
 class ValidatorsPublicBackendsSettings(BaseModel):
@@ -916,6 +1010,7 @@ class ValidatorsSettings(BaseModel):
     identity_drift: ValidatorsIdentityDriftSettings
     workflow_misuse: ValidatorsWorkflowMisuseSettings
     public_backends: ValidatorsPublicBackendsSettings
+    platform_packs: ValidatorsPlatformPacksSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
@@ -925,6 +1020,7 @@ class ValidatorsSettings(BaseModel):
     browser_storage: ValidatorsBrowserStorageSettings
     type_confusion: ValidatorsTypeConfusionSettings
     repeated_parameters: ValidatorsRepeatedParametersSettings
+    parser_disagreement: ValidatorsParserDisagreementSettings
     oauth: ValidatorsOauthSettings
     session_identity: ValidatorsSessionIdentitySettings
     password_checks: ValidatorsPasswordChecksSettings
@@ -932,7 +1028,14 @@ class ValidatorsSettings(BaseModel):
     mail_header: ValidatorsMailHeaderSettings
     mail_command: ValidatorsMailCommandSettings
     export_formula: ValidatorsExportFormulaSettings
+    messages: ValidatorsMessagesSettings
+    message_checks: ValidatorsMessageChecksSettings
+    ssrf: ValidatorsSsrfSettings
+    upload_depth: ValidatorsUploadDepthSettings
     format_string: ValidatorsFormatStringSettings
+    padding_oracle: ValidatorsPaddingOracleSettings
+    weak_cipher: ValidatorsWeakCipherSettings
+    pseudo_headers: ValidatorsPseudoHeadersSettings
     plan_dispatch_max: int | None
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
@@ -948,6 +1051,17 @@ class ValidatorsSqlmapSettings(BaseModel):
     create_endpoint_max_requests: int
     endpoint_family_seconds: int
     container_image: str | None
+
+
+class ValidatorsSsrfSettings(BaseModel):
+    cloud_metadata: bool
+    internal_services: bool
+    other_protocols: bool
+    filter_ways: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    enabled: bool | None
 
 
 class ValidatorsSstiSettings(BaseModel):
@@ -979,10 +1093,33 @@ class ValidatorsUniquenessRaceSettings(BaseModel):
     mail_domains: list[Any]
 
 
+class ValidatorsUploadDepthSettings(BaseModel):
+    photo_location: bool
+    two_kinds: bool
+    active_content: bool
+    server_settings: bool
+    file_tools: bool
+    remote_include: bool
+    archive_paths: bool
+    upload_race: bool
+    max_files: int
+    max_bytes: int
+    callback_timeout: int | float
+    enabled: bool | None
+
+
 class ValidatorsVerbTamperSettings(BaseModel):
     enabled: bool
     timeout: int | float
     try_mutating_methods: bool
+
+
+class ValidatorsWeakCipherSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_requests_per_input: int
+    max_inputs: int
+    seconds_between_requests: int | float
 
 
 class ValidatorsWebCacheDeceptionSettings(BaseModel):
@@ -1454,6 +1591,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['workflow_mi
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['public_backends']) -> ValidatorsPublicBackendsSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['platform_packs']) -> ValidatorsPlatformPacksSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_race']) -> ValidatorsUniquenessRaceSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['one_time_credential']) -> ValidatorsOneTimeCredentialSettings: ...
@@ -1472,6 +1611,8 @@ def validator_section(validators: ValidatorsSettings, name: Literal['type_confus
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['repeated_parameters']) -> ValidatorsRepeatedParametersSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['parser_disagreement']) -> ValidatorsParserDisagreementSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['oauth']) -> ValidatorsOauthSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['session_identity']) -> ValidatorsSessionIdentitySettings: ...
@@ -1486,7 +1627,21 @@ def validator_section(validators: ValidatorsSettings, name: Literal['mail_comman
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['export_formula']) -> ValidatorsExportFormulaSettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['messages']) -> ValidatorsMessagesSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['message_checks']) -> ValidatorsMessageChecksSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['ssrf']) -> ValidatorsSsrfSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['upload_depth']) -> ValidatorsUploadDepthSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['format_string']) -> ValidatorsFormatStringSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['padding_oracle']) -> ValidatorsPaddingOracleSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['weak_cipher']) -> ValidatorsWeakCipherSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['pseudo_headers']) -> ValidatorsPseudoHeadersSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
 def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

@@ -19,7 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from harness import server_routes_unsafe_agent as routes
+from harness import egress_proxy, server_routes_unsafe_agent as routes
 from harness.test_server_routes_unsafe_agent import _config, _Fixture, _Handler as _Quiet
 from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.server_app import auth_client
@@ -604,7 +604,7 @@ def note(word):
         f.write(word + chr(10))
 if args[0] == "logs":
     print('{{"decision": "ready", "method": "START", "reason": '
-          '"{{\\"pins\\": {{\\"host.docker.internal\\": \\"10.0.0.5\\"}}, \\"agent_policy\\": 3}}"}}')
+          '"{{\\"pins\\": {{\\"host.docker.internal\\": \\"10.0.0.5\\"}}, \\"agent_policy\\": {version}}}"}}')
     for _ in range(4):
         print('{{"decision": "allowed", "method": "GET"}}')
 elif args[0] == "rm":
@@ -639,7 +639,7 @@ class CommandEndTests(RouteCase):
         self.state = Path(tempfile.mkdtemp(prefix="docker_"))
         self.addCleanup(shutil.rmtree, self.state, True)
         docker = self.state / "docker"
-        docker.write_text(_DOCKER.format(python=sys.executable, state=str(self.state),
+        docker.write_text(_DOCKER.format(version=egress_proxy.AGENT_POLICY, python=sys.executable, state=str(self.state),
                                          site=self.base), encoding="utf-8")
         docker.chmod(0o755)
         for patcher in (mock.patch.object(tool_runner, "DOCKER", str(docker)),

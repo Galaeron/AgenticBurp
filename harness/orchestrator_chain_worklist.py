@@ -21,6 +21,7 @@ from harness import (
     review_outcome,
     run_queue,
     scope_discovery,
+    socket_messages,
 )
 from harness.intermediary_block import intermediary_block, throttled
 from harness.models import HttpExchange
@@ -558,10 +559,14 @@ class ChainWorklistMixin:
             import harness.second_order as _so
             if run_gate(args.run_context).config.allow_mutating_replay:
                 oracles = _SecondOrderOracles(self, args)
+
+                def plantable(url: str) -> bool:
+                    # A socket message has fields of its own; a body of ours says nothing to its server.
+                    return scope_discovery.is_host_allowed(url, self.allowed_hosts) and not socket_messages.is_message(url)
                 _cands = _chaining.second_order_candidates(wl.all_findings)
                 _confirmed_so = await _so.auto_confirm_candidates(
                     _cands, confirm_sqli=oracles.confirm_sqli, confirm_idor=oracles.confirm_idor,
-                    is_allowed=lambda u: scope_discovery.is_host_allowed(u, self.allowed_hosts))
+                    is_allowed=plantable)
                 for cf in _confirmed_so:
                     wl.all_findings.append(cf)
                     disc.state.ingest_findings(cf["url"], "GET", [cf])
@@ -570,7 +575,7 @@ class ChainWorklistMixin:
                     _disc_confirmed = await _so.auto_confirm_candidates(
                         _disc_as_so, confirm_sqli=oracles.confirm_sqli,
                         confirm_idor=oracles.confirm_idor,
-                        is_allowed=lambda u: scope_discovery.is_host_allowed(u, self.allowed_hosts))
+                        is_allowed=plantable)
                     for cf in _disc_confirmed:
                         wl.all_findings.append(cf)
                         disc.state.ingest_findings(cf["url"], "GET", [cf])

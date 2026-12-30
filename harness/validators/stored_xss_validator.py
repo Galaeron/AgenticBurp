@@ -419,6 +419,9 @@ class StoredXssValidator(Validator):
             return False
         if (exchange.method or "").upper() not in ("POST", "PUT", "PATCH"):
             return False
+        from harness import socket_messages
+        if socket_messages.is_message(exchange.url):
+            return False   # A message has no page that shows it, so nothing could be read back or restored
         from .injection_targets import guessed_body
         if guessed_body(exchange):
             return False   # A guessed body's fields are not the endpoint's inputs

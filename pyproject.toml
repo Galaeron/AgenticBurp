@@ -28,6 +28,7 @@ dependencies = [
   "idna==3.19",
   "pydantic==2.14.4",
   "pyyaml==6.0.3",
+  "websockets==17.1",      # harness/socket_client.py
 ]
 
 [project.optional-dependencies]
@@ -67,6 +68,8 @@ include-package-data = false
 harness = ["config.yaml", "ui/*.html", "ui/*.js", "ui/*.css"]
 # Agent prompt text (refactor item 13): harness/prompts/__init__.py loads these.
 "harness.prompts" = ["*.md", "agents/*.md"]
+# The platform packs (harness/platform_packs/__init__.py loads these).
+"harness.platform_packs" = ["*.yaml"]
 
 [tool.pytest.ini_options]
 # Most tests use unittest; three pytest-native modules need a separate runner.

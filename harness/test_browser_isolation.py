@@ -98,7 +98,7 @@ class IsolationCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def judge(self, page: ip.Page, cls: str, address: str = "/account", *, set_cookie: str | None = FREE,
-              headers=None, owner: str = "", max_pages: int = 40, before=None, first: str = ""):
+              headers=None, owner: str = "", max_pages: int = 40, before=None, first: str = "", stated=None):
         self.went.clear()
         with Target(page) as target:
             url = f"http://127.0.0.1:{target.port}{address}"
@@ -116,6 +116,7 @@ class IsolationCase(unittest.TestCase):
                         ledger.declare(url, owner=owner)
                     leg = bi.BrowserIsolationValidator(
                         page_seconds=60.0, wait_ms=self.wait_ms, max_pages=max_pages, ownership=ledger,
+                        stated_cookies={f"http://127.0.0.1:{target.port}": stated} if stated else None,
                         driver=PlaywrightDriver(launch_timeout_ms=60_000))
                     leg.run_context = run
                     result = await leg.validate(finding(cls), taken)

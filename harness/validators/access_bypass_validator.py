@@ -4,7 +4,8 @@ A front end that decides access on the raw path while the application routes on 
 normalised one (or trusts a rewrite or client-address header) denies `/admin` and
 serves `/%2e/admin`. verb_tamper changes the method of a denied request; nothing
 changed its path or these headers. This leg replays a captured GET that answers
-401/403, as the same principal, with one spelling at a time:
+401/403, as the same principal, with one spelling at a time. Where the caller may read the page, the
+first other identity of the run that is refused it takes its place, and the caller's answer is the reference:
 
 - the path: dot segment (encoded once or twice), encoded climb, doubled or encoded slash, trailing slash, matrix parameter,
   encoded letter, changed case, a format suffix;
@@ -110,6 +111,10 @@ def duplicated_parameters(exchange: HttpExchange, captured) -> list[tuple[Attemp
     return out[:_MAX_DUPLICATED]
 
 
+def _readable(out) -> bool:
+    return out is not None and out.status == 200 and len((out.body or "").strip()) > 10
+
+
 def path_spellings(path: str) -> list[tuple[str, str]]:
     """(label, spelling) of `path` that many routers read as the same resource. Left out:
     `/./` (the HTTP client resolves it) and an encoded control character such as `%09`
@@ -213,6 +218,22 @@ class AccessBypassValidator(Validator):
         return duplicated_parameters(exchange, [c if isinstance(c, HttpExchange) else HttpExchange(**c)
                                                 for c in context.get("captured") or []])
 
+    async def _as_others(self, send, plain: Attempt, own_ref):
+        """(identity, its answer to the captured request) for at most _MAX_REFERENCES other identities of the run."""
+        others = [i for i in self.run_context.sessions.identities() if i.session_id != own_ref and i.headers]
+        for ident in others[:_MAX_REFERENCES]:
+            yield ident, await send(plain, ident.session_id)
+
+    async def _refused_instead(self, send, plain: Attempt, own_ref, seen):
+        """The caller may read the page (`seen`), and the check is about an identity of the run that may not:
+        (its session, its answer, the caller's answer as the reference, the caller's name, words for the evidence)."""
+        name = next((i.name or i.principal_id for i in self.run_context.sessions.identities() if i.session_id == own_ref), "")
+        async for ident, answer in self._as_others(send, plain, own_ref):
+            if answer is not None and answer.status in _DENIED:
+                words = f" to identity {ident.name or ident.principal_id!r} of this run, asked in place of the captured one"
+                return ident.session_id, answer, seen if _readable(seen) else None, name or "of the capture", words
+        return own_ref, seen, None, "", ""
+
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.crawler import _DESTRUCTIVE_NAVIGATION
         ctx = self.run_context
@@ -228,34 +249,33 @@ class AccessBypassValidator(Validator):
         from harness.run_context import TypedRequest
         from .transport import bind_session
         own_ref, headers = bind_session(ctx, replay_headers(exchange))
+        captured_ref = own_ref
         dropped = {h.lower() for h in (*_REWRITE_HEADERS, *_ADDRESS_HEADERS)}
         headers = {k: v for k, v in headers.items() if k.lower() not in dropped}
         case_ref = getattr(finding, "finding_id", "") or ""
 
-        async def send(attempt: Attempt, session_ref=own_ref, base_headers=headers):
+        async def send(attempt: Attempt, session_ref=None):
             await global_throttle.acquire(self.run_context)
             out = await ctx.target_transport().execute(
-                TypedRequest("GET", attempt.url(parts), headers={**base_headers, **dict(attempt.headers)}),
-                capability=self.name, session_ref=session_ref, case_ref=case_ref, max_redirects=0)
+                TypedRequest("GET", attempt.url(parts), headers={**headers, **dict(attempt.headers)}),
+                capability=self.name, session_ref=session_ref or own_ref, case_ref=case_ref, max_redirects=0)
             return out if out.ok and out.status is not None else None
 
         plain = Attempt("captured request", path)
         denied = await send(plain)
+        reference, ref_name, asked_as = None, "", ""
+        if denied is not None and denied.status not in _DENIED:
+            own_ref, denied, reference, ref_name, asked_as = await self._refused_instead(send, plain, own_ref, denied)
         if denied is None or denied.status not in _DENIED:
             got = "no answer" if denied is None else f"HTTP {denied.status}"
-            return self._result("skipped", f"the captured request is not denied on replay ({got})")
+            return self._result("skipped", f"the captured request is not denied on replay ({got}), nor to another identity")
         missing = "/".join(path.rstrip("/").split("/")[:-1] + [f"zz{uuid.uuid4().hex[:10]}"])
         front = await send(Attempt("front page", "/"))
-
-        reference, ref_name, tried = None, "", 0
-        for ident in list(ctx.sessions.identities()):
-            if ident.session_id == own_ref or not ident.headers or tried >= _MAX_REFERENCES:
-                continue
-            tried += 1
-            seen = await send(plain, ident.session_id)
-            if seen is not None and seen.status == 200 and len((seen.body or "").strip()) > 10:
-                reference, ref_name = seen, ident.name or ident.principal_id
-                break
+        if reference is None:
+            async for ident, answer in self._as_others(send, plain, own_ref):
+                if _readable(answer):
+                    reference, ref_name = answer, ident.name or ident.principal_id
+                    break
 
         def served(out) -> bool:
             return (out is not None and len((out.body or "").strip()) > 10
@@ -264,7 +284,7 @@ class AccessBypassValidator(Validator):
         def alike(a, b) -> bool:
             return a is not None and b is not None and similarity(a.body, b.body) >= _SAME
         unanswered, leads = 0, []
-        for attack, control in attempts(path, missing, self.older_api_versions) + self._duplicated(exchange):
+        for attack, control in attempts(path, missing, self.older_api_versions) + ([] if own_ref != captured_ref else self._duplicated(exchange)):
             hit = await send(attack)
             if hit is None:
                 unanswered += 1
@@ -288,7 +308,7 @@ class AccessBypassValidator(Validator):
                     f"through {shown} ({attack.label}): HTTP {hit.status}, {len(hit.body or '')} bytes, "
                     f"the content identity {ref_name!r} is allowed to read.",
                     confidence=0.95, severity="high",
-                    evidence=f"Denied at the plain path; served twice through the {attack.label}; matches the "
+                    evidence=f"Denied at the plain path{asked_as}; served twice through the {attack.label}; matches the "
                              f"allowed identity's answer; the control "
                              f"({control.differs()}) answered "
                              f"HTTP {check.status}.")

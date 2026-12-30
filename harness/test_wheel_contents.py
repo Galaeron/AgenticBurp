@@ -57,6 +57,11 @@ def shipped_modules(is_test_only=None) -> list[str]:
     return out
 
 
+def platform_pack_patterns() -> list[str]:
+    data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    return data["tool"]["setuptools"]["package-data"]["harness.platform_packs"]
+
+
 def package_data() -> list[str]:
     """pyproject.toml's package-data patterns for `harness`."""
     data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))

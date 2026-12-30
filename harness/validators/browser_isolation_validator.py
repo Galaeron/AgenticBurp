@@ -18,7 +18,8 @@ for everybody proves nothing. The headers that should prevent all this are not j
 decides (browser_driver_isolation says which of its rules the driver has to apply itself).
 
 The login travels only when a Set-Cookie line for it was seen: in the capture, in any answer of this
-run (a login among them) or in the page's own. A login in a
+run (a login among them) or in the page's own. Where none was seen, the operator may state how the cookie is set
+(`stated_cookies`): what then follows the login is a lead, what does not is not decided. A login in a
 header never does: no other site can make a browser send one.
 
 Limits: 6 loads to examine an address, 16 to 18 more to prove one hit, `max_pages` in a run, one at
@@ -28,17 +29,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from harness import destructive_urls, guardrails, scope_lock
+from harness.browser_driver_router import _cookie_pair
 from harness.browser_driver_isolation import CookieRule, IsolationObservation, IsolationProbe, cookie_rules
 from harness.categories import finding_class
 from harness.models import Finding, HttpExchange
 from harness.run_context_requests import split_set_cookie
 from harness.security import is_identity_credential_header
 from harness.session_freshness import route_key
+from harness.stated_cookies import StatedCookie, attributes, stated_for
 
 from . import address_parts as ap
 from . import effects as fx
@@ -67,6 +70,9 @@ _SANDBOX = "allow-forms allow-scripts allow-same-origin"      # a frame that may
 class _Attempt(Attempt):
     """One part on one address, with what is known of the login's cookies."""
     rules: dict[str, CookieRule] = field(default_factory=dict)
+    lines: list[str] = field(default_factory=list, repr=False)          # the Set-Cookie lines seen for this host
+    stated: dict[str, StatedCookie] = field(default_factory=dict)       # the operator's word for this origin
+    by_word: set[str] = field(default_factory=set)          # the cookies whose rule is that word only
 
     @property
     def url(self) -> str:
@@ -99,12 +105,32 @@ class _Attempt(Attempt):
         for name, rule in cookie_rules(obs.set_cookies).items():
             if name in self.cookie_names:
                 self.rules.setdefault(name, rule)
+        self.lines += obs.set_cookies
         return obs
+
+    def use_stated(self) -> None:
+        """Take the operator's word for a cookie that may be the login and that nobody saw being set."""
+        for name in [n for n in self.unknown if n not in self.rules and n in self.stated]:
+            self.rules.update(cookie_rules([self.stated[name].line(name)]))
+            self.by_word.add(name)
+
+    def compared(self) -> tuple[set[str], dict[str, str]]:
+        """(the stated cookies the site was seen setting, {name: where it was seen setting it another way})."""
+        seen: dict[str, set[str]] = {}
+        for line in self.lines:
+            name, _value, deletes = _cookie_pair(line)
+            if name in self.stated and name in self.cookie_names and not deletes:
+                seen.setdefault(name, set()).add(str(attributes(line)))
+        return set(seen), {
+            name: f"for the cookie {name} the operator states {self.stated[name]}, and the site was seen setting it with "
+                  f"{' / '.join(sorted(how))}" for name, how in sorted(seen.items()) if how != {str(self.stated[name])}}
 
     async def visit(self, signed_in: bool, load: Callable[[Any], Awaitable[IsolationObservation]]) -> IsolationObservation:
         """One load from the other site, in a fresh context."""
         context = await self.probe.visitor(self.headers, self.rules if signed_in else None)
-        return await self.take(lambda: load(context))
+        obs = await self.take(lambda: load(context))
+        self.lines += obs.set_cookies
+        return obs
 
 
 def _cookie_names(headers: dict) -> set[str]:
@@ -126,11 +152,12 @@ class BrowserIsolationValidator(Validator):
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, max_pages: int = 40,
                  page_seconds: float = PAGE_SECONDS, wait_ms: int = 800, cdp_endpoint: str | None = None,
-                 driver=None, ownership=None):
+                 driver=None, ownership=None, stated_cookies=None):
         self.allowed_hosts = allowed_hosts or []
         self.max_pages, self.page_seconds, self.wait_ms = max_pages, page_seconds, wait_ms
         self.cdp_endpoint = cdp_endpoint or None
         self.ownership = ownership
+        self.stated_cookies = stated_cookies or {}
         self._driver = driver
 
     # -- what it applies to ------------------------------------------------------------
@@ -213,9 +240,10 @@ class BrowserIsolationValidator(Validator):
                     gate=run.gate, budget=run.budget, run_context=run, page_seconds=self.page_seconds,
                     wait_ms=self.wait_ms, probe_type=IsolationProbe) as probe:
                 s = _Attempt(probe, exchange, loads, run, origin_text(urlsplit(exchange.url)),
-                             rules=self._known_rules(exchange))
+                             rules=self._known_rules(exchange), lines=self._seen_lines(exchange),
+                             stated=stated_for(self.stated_cookies, exchange.url))
                 try:
-                    return await self._examine(part, s, owned)
+                    return self._weighed(part, s, await self._examine(part, s, owned))
                 except OutOfPages as stop:
                     return self._open(part, f"stopped before a decision: {stop} are used up")
                 except NotLoaded as failed:
@@ -231,19 +259,39 @@ class BrowserIsolationValidator(Validator):
         if not 200 <= status < 300 or (before and before != status):
             return self._open(part, f"on its own site the address now answers {status or 'nothing'}, the capture "
                                     f"had {before or 'no status'}")
+        s.use_stated()
         if not any(n in s.rules and s.rules[n].kept for n in s.cookie_names):
             return self._skipped(part, f"how the login cookie ({', '.join(sorted(s.cookie_names))[:200]}) was set is not "
                                        f"known: no Set-Cookie for it was seen, so whether a browser sends it from "
-                                       f"another site cannot be told")
+                                       f"another site cannot be told; the operator can state it "
+                                       f"(validators.browser_isolation.stated_cookies)")
         if part == FRAMING:
             return await self._framing(s, own)
         if part == INCLUSION:
             return await self._inclusion(s, own)
         return await self._leak(s, own, owned)
 
-    def _known_rules(self, exchange: HttpExchange) -> dict[str, CookieRule]:
-        """How the target set the capture's cookies: from this run's answers and its captures of this host.
-        Where they differ, the rule that takes the cookie to the fewest places."""
+    def _weighed(self, part: str, s: _Attempt, result: ValidationResult) -> ValidationResult:
+        """The result, no stronger than what it rests on: a rule the operator stated and nobody saw proves nothing."""
+        s.lines += self._seen_lines(s.exchange)         # an answer of these loads may have set the cookie
+        seen, differs = s.compared()
+        if late := [differs[n] for n in sorted(s.by_word) if n in differs]:
+            return self._open(part, f"the pages were opened as the operator states the login cookie is set, and that is not so: "
+                                    f"{'; '.join(late)}", result.evidence)
+        if left := sorted(s.by_word - seen):
+            word = "; ".join(f"{n}: {s.stated[n]}" for n in left)
+            rests = f"this rests on how the operator states the login cookie is set ({word}), which this run did not see"
+            if result.status == "confirmed":
+                return self._lead(part, f"{rests}. {result.summary.replace(' confirmed:', ':', 1)}", result.evidence)
+            if result.status == "not_confirmed":
+                return self._open(part, f"{result.summary}; but {rests}", result.evidence)
+            return replace(result, summary=f"{result.summary}; {rests}")
+        if differs:
+            return replace(result, summary=f"{result.summary}. The operator's statement was not used: {'; '.join(differs.values())}")
+        return result
+
+    def _seen_lines(self, exchange: HttpExchange) -> list[str]:
+        """The Set-Cookie lines for this host, from this run's answers and its captures."""
         host = (urlsplit(exchange.url).hostname or "").lower()
         notes = getattr(self.run_context, "cookie_attributes", {})
         lines = [line for (where, _name), seen in notes.items() if where == host for line in sorted(seen)]
@@ -252,9 +300,13 @@ class BrowserIsolationValidator(Validator):
                 for name, value in (one.response_headers or {}).items():
                     if name.lower() == "set-cookie":
                         lines += [x for part in str(value).split("\n") for x in split_set_cookie(part)]
+        return lines
+
+    def _known_rules(self, exchange: HttpExchange) -> dict[str, CookieRule]:
+        """How the target set the capture's cookies. Where lines differ, the rule that takes the cookie to the fewest places."""
         names = _cookie_names(dict(exchange.request_headers or {}))
         rules: dict[str, CookieRule] = {}
-        for line in lines:
+        for line in self._seen_lines(exchange):
             for name, rule in cookie_rules([line]).items():
                 if name in names and (name not in rules or _REACH[rule.same_site] < _REACH[rules[name].same_site]):
                     rules[name] = rule

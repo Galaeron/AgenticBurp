@@ -178,6 +178,32 @@ class TargetRequestPolicy:
                 return reason
         return ""
 
+    def listed_login_denial(self, url: str) -> str:
+        """Why no login may be sent to `url`, or "": every path a server may read in it is compared."""
+        if self.terms is None or not self.terms.listed_logins:
+            return ""
+        at = parse_scope_url(url)
+        try:
+            paths = _target_paths(urlsplit(url).path or '/')
+        except (UnicodeError, ValueError):
+            paths = None
+        if at is None or paths is None:
+            return 'ambiguous target path'
+        return next(filter(None, (self.terms.listed_login_denial(at.origin + quote(path)) for path in paths)), "")
+
+    def listed_wire_denial(self, origin: str, target: str | bytes, headers: Any = ()) -> str:
+        """`listed_login_denial` for a request target as it stands on the wire, sent to `origin`; a path that a
+        rewrite header names and the host its Host header names are judged too."""
+        if self.terms is None or not self.terms.listed_logins:
+            return ""
+        headers = list(headers)
+        origins = [origin, *(f"http://{value.strip()}" for name, value in headers if name.strip().lower() == "host")]
+        targets = [target.encode("latin-1") if isinstance(target, str) else target,
+                   *(named.encode("utf-8", "surrogateescape") for named in request_meaning.rewrite_targets(headers))]
+        return next(filter(None, (self.listed_login_denial(at + quote(reading, safe=_WIRE_SAFE))
+                                  for at in origins for raw in targets
+                                  for reading in dict.fromkeys((raw, raw.split(b"#", 1)[0])))), "")
+
     def write_denial(self, origin: str) -> str:
         """Why no request that changes data may be sent to `origin` (max_phase), or ""."""
         return self.terms.mutating_denial(origin) if self.terms is not None else ""

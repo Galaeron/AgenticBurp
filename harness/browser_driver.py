@@ -68,6 +68,7 @@ log = logging.getLogger("harness.browser_driver")
 from harness.browser_driver_policy import (  # noqa: E402
     _ALLOWED_SCHEMES, _ALLOWED_RESOURCE_TYPES, BrowserRequestDecision, evaluate_browser_request,
     is_cancelled, _JS_ISSUED_RESOURCE_TYPES, _with_identity, _extra_headers_and_cookies, _quietly,
+    _policy_denial,
 )
 from harness.browser_driver_router import (  # noqa: E402
     _REDIRECT_STATUSES, _MAX_REDIRECT_HOPS, _MAX_NAVIGATION_BODIES, _NAVIGATION_BODY_BYTES,

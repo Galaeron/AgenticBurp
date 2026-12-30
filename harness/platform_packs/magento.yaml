@@ -1,0 +1,74 @@
+name: magento
+label: Magento
+signs:
+  - {kind: header, name: x-magento-cache-debug}
+  - {kind: header, name: x-magento-tags}
+  - {kind: cookie, pattern: '^(X-Magento-Vary|mage-(cache|messages)\b.*|private_content_version)$'}
+  - {kind: path, pattern: '^/(pub/)?static/(version\d+/)?(frontend|adminhtml)/|^/skin/frontend/'}
+  - {kind: text, pattern: 'text/x-magento-init|data-mage-init=|Mage\.Cookies'}
+items:
+  - id: magento-settings
+    title: The settings file, or a copy of it, is served as text
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-530
+    severity: high
+    fix: Point the web root at the folder pub, delete the copy, then change the password of the database and the encryption key.
+    source: https://experienceleague.adobe.com/en/docs/commerce-operations/configuration-guide/files/deployment-files
+    paths: [/app/etc/env.php.bak, /app/etc/env.php.old, /app/etc/env.php~]
+    markers: ["'crypt'\\s*=>", "'(backend|db|session|MAGE_MODE)'\\s*=>"]
+    names: "(?m)^ {4}'(\\w+)'\\s*=>"
+  - id: magento-1-settings
+    title: The settings file of Magento 1 is readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-538
+    severity: high
+    fix: Block the folder app in the web server, then change the password of the database and the encryption key.
+    source: https://github.com/OpenMage/magento-lts
+    paths: [/app/etc/local.xml]
+    markers: ['<config>', '<crypt>', '<default_setup>']
+    names: '<(crypt|resources|session_save|admin|cache)>'
+  - id: magento-installer
+    title: The installer is still open (seen, nothing sent)
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-1188
+    severity: high
+    fix: Finish the installation and block the address /setup.
+    source: https://experienceleague.adobe.com/en/docs/commerce-operations/installation-guide/overview
+    paths: [/setup/]
+    password_page: true
+    markers: ['<title[^>]*>[^<]*Setup Tool', 'ng-app="magentoSetup"']
+  - id: magento-description
+    title: The description of the whole API is readable without a login
+    proof: page
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: low
+    fix: Leave the anonymous part of the description only, or block the address.
+    source: https://developer.adobe.com/commerce/webapi/rest/
+    paths: ['/rest/all/schema?services=all']
+    json: [swagger, info/title, paths, definitions]
+    markers: ['"operationId"\s*:\s*"\w+V1\w+"']
+    count: paths
+  - id: magento-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; hiding the number does not protect it.
+    source: https://experienceleague.adobe.com/en/docs/commerce-operations/release/versions
+    paths: [/magento_version]
+    markers: ['\A\s*Magento/\d', '\((Community|Enterprise|Commerce)[^)]*\)\s*\Z']
+    setting: '\A\s*Magento/([\d.]+) \('
+    ecosystem: composer
+    package: magento/community-edition

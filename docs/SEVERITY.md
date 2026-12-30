@@ -81,6 +81,7 @@ its own variant account, and the run identity the proof names is the victim.
 - `client_template_injection`, `client_prototype_pollution`, `dom_clobbering`, `html_injection`;
 - `framed_action`, `script_inclusion`, `cross_site_leak`;
 - `stored_credential`, `credential_kept_after_logout`, `cached_account_page`, `script_policy_gap`, `service_worker_script`;
+- `two_kind_upload`;
 - `csp` (clickjacking), `cors`, `websocket`;
 - `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
 
@@ -116,12 +117,15 @@ The profile defaults, and the score of the "if confirmed" vector:
 | Class | AC | PR | UI | S | Default C/I/A | Base C/I/A | If confirmed |
 |---|---|---|---|---|---|---|---|
 | account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
+| active_upload | L | L | N | U | H/H/H | L/L/N | 8.8 high |
+| archive_path_traversal | L | N | N | U | N/H/L | N/L/N | 8.2 high |
 | argument_injection | L | N | N | U | H/H/L | L/L/N | 9.4 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | cached_account_page | H | N | R | U | L/N/N | L/N/N | 3.1 low |
 | client_prototype_pollution | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | client_request_path | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | client_template_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
+| cloud_metadata_read | L | N | N | U | H/N/N | H/N/N | 7.5 high |
 | code_eval | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
@@ -133,17 +137,23 @@ The profile defaults, and the score of the "if confirmed" vector:
 | deserialization | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | dom_clobbering | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
+| fetch_filter_bypass | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
+| fetch_protocol_reach | L | N | N | U | H/N/N | L/N/N | 7.5 high |
+| file_tool_fetch | L | L | N | U | L/N/N | L/N/N | 4.3 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
 | format_string | L | N | N | U | L/L/N | L/N/N | 6.5 medium |
 | formula_injection | H | L | R | U | L/L/N | N/L/N | 3.7 low |
 | framed_action | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
+| h2_downgrade_smuggling | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | header_identity_trust | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | html_injection | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | http_request_smuggling | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | idor | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| ignored_length_smuggling | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | info_disclosure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | insecure_transport | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| internal_service_reach | L | N | N | U | L/L/N | L/N/N | 6.5 medium |
 | jndi_injection | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | jwt | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | ldap_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
@@ -162,14 +172,22 @@ The profile defaults, and the score of the "if confirmed" vector:
 | open_redirect | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | page_directive_injection | L | N | N | U | H/L/N | L/L/N | 8.2 high |
+| padding_oracle | H | N | N | U | H/L/N | L/N/N | 6.5 medium |
+| parser_disagreement | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
+| pseudo_header_bypass | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
+| weak_cipher | H | N | N | U | H/L/N | L/N/N | 6.5 medium |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
+| photo_location | H | N | N | U | L/N/N | L/N/N | 3.7 low |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
+| platform_exposure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | public_backend_exposure | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | query_language_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
 | refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| remote_file_inclusion | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
+| request_capture | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | reset_account_swap | L | L | N | U | H/H/N | L/L/N | 8.1 high |
 | reset_link_poisoning | L | N | R | U | H/H/N | L/L/N | 8.1 high |
 | reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
@@ -184,17 +202,23 @@ The profile defaults, and the score of the "if confirmed" vector:
 | session_expiry | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | session_fixation | L | N | R | U | H/H/N | L/L/N | 8.1 high |
 | session_timeout | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| soap_action_mismatch | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
 | sqli | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | ssrf | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | ssti | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | stored_credential | H | N | R | U | L/L/N | L/L/N | 4.2 medium |
+| stream_event_injection | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
+| two_kind_upload | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | type_confusion | L | L | N | U | H/L/N | L/N/N | 7.1 high |
+| upload_race | H | N | N | U | L/L/N | N/L/N | 4.8 medium |
+| upload_server_settings | L | N | N | U | H/H/N | N/L/N | 9.1 critical |
 | web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | web_messaging | L | N | R | U | L/L/N | L/N/N | 5.4 medium |
 | websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |
 | workflow_circumvention | L | L | N | U | L/H/N | N/L/N | 7.1 high |
+| xml_value_injection | L | L | N | U | N/L/N | N/L/N | 4.3 medium |
 | xpath_injection | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | xxe | L | N | N | U | H/N/L | L/N/N | 8.2 high |

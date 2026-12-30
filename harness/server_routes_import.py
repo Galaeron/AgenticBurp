@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool, ValidationError
 
-from harness import session_import
+from harness import message_settings, session_import
 from harness.api_models import SessionImportReply, documented
 from harness.server_admission import _admit_active_traffic
 from harness.session_import_readers import MAX_FILE_BYTES, ImportRefused
@@ -75,7 +75,8 @@ def _imported(srv: HarnessServer, req: SessionImportRequest) -> session_import.I
     return session_import.import_recordings(
         [text.encode("utf-8", "replace") for text in req.files], target=req.target,
         allowed_hosts=srv.orchestrator.allowed_hosts,
-        environment=None if req.environment is None else req.environment.encode("utf-8", "replace"))
+        environment=None if req.environment is None else req.environment.encode("utf-8", "replace"),
+        sockets=message_settings.current().websocket)
 
 
 def _answer(imported: session_import.Imported, choices: dict[str, session_import.Choice],

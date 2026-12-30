@@ -341,7 +341,20 @@ _LEG_CONFIRMATIONS = {
     # P14. AV-MAIL-HEADER-01 and WSTG-INJT-21 write: readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check: {mail_header: 9, export_formula: 20}. WSTG-INJT-10 and -13 are reads, plus captured
     # writes only when the write gates admit them.
-    "mail_header", "mail_command", "export_formula", "format_string",
+    "mail_header", "mail_command", "export_formula", "format_string", "padding_oracle", "weak_cipher", "pseudo_headers", "parser_disagreement",
+    # validators.upload_depth (P27): each uploads and removes, so it needs the write gate and its own ceiling entry.
+    "upload_two_kinds",
+    "upload_photo",
+    "upload_active", "upload_tools",
+    # Practice targets only, a captured GET of a PHP application.
+    "remote_include",
+    # validators.ssrf (P24): only where ssrf saw a call in the same run.
+    "reach_metadata", "reach_services", "reach_protocols", "reach_filter",
+    # validators.message_checks (P25). A write needs the write gate and a ceiling entry of the check's own.
+    "soap_action", "xml_value", "stream_event",
+    "upload_settings", "upload_archive", "upload_race",
+    # validators.http_request_smuggling (P23): one connection at a time.
+    "desync_http2", "desync_length", "request_capture",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not
@@ -359,6 +372,8 @@ UNDRIVEN_ROW_CONFIRMATIONS: dict[str, str] = {
     "workflow_misuse": "runs only from engagement.declared_workflows misuse blocks (the "
                        "operator's end_state and counter oracle), never on a captured endpoint; "
                        "the row applies to no endpoint cell",
+    "platform_packs": "runs once per engagement on the application's origin, never on a captured endpoint; "
+                      "the row applies to no endpoint cell",
     "public_backends": "runs once per engagement on the hosted databases and file stores the run's "
                        "texts name, on hosts of another company, never on a captured endpoint; the "
                        "row applies to no endpoint cell",

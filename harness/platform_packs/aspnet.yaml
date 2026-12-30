@@ -1,0 +1,33 @@
+name: aspnet
+label: ASP.NET
+signs:
+  - {kind: header, name: x-aspnet-version}
+  - {kind: header, name: x-powered-by, pattern: '^ASP\.NET'}
+  - {kind: cookie, name: ASP.NET_SessionId}
+  - {kind: cookie, pattern: '^\.AspNetCore\.'}
+  - {kind: text, pattern: '<input type="hidden" name="(__VIEWSTATE|__RequestVerificationToken)"'}
+items:
+  - id: aspnet-trace
+    title: The trace of all requests is readable
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-489
+    severity: medium
+    fix: Set trace enabled="false" in web.config.
+    source: https://learn.microsoft.com/en-us/previous-versions/aspnet/wwh16fc6(v=vs.100)
+    paths: [/trace.axd]
+    markers: ['<h1>Application Trace</h1>', '<b>Requests to this Application</b>|Requests to this Application', 'Trace\.axd\?id=\d+|clear current trace']
+  - id: aspnet-settings
+    title: The settings file is served as text
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-538
+    severity: high
+    fix: Keep appsettings.json out of the web root and change every secret in it.
+    source: https://learn.microsoft.com/en-us/aspnet/core/fundamentals/configuration/
+    paths: [/appsettings.json, /appsettings.Development.json]
+    json: [Logging/LogLevel]
+    markers: ['"(AllowedHosts|ConnectionStrings)"\s*:']
+    names: '"([A-Za-z][\w.]{1,60})"\s*:'

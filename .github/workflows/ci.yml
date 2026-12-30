@@ -94,7 +94,9 @@ jobs:
           name: coverage-part-${{ strategy.job-index }}
           path: harness/.coverage_runs/**
           include-hidden-files: true
-          if-no-files-found: error
+          # Few modules write evidence, so a part may hold none of them. Evidence that is really
+          # missing fails the requirement-coverage gate in `full`, one file is enough.
+          if-no-files-found: warn
 
   full:
     name: Full suite + coverage gate (all Python tiers)

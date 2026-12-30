@@ -6,8 +6,9 @@ is a constant: a caller may ask for less, never for more.
 
 The count has a file of its own beside the harness's legacy store, whichever engagement store is selected: the
 engagement terms name no engagement, so nothing starts a new count, and neither a host wipe nor the close of an
-engagement ends one. An account is counted by its host and names, whatever address of the host the login has. A
-row holds keyed hashes, no name; the key is a file beside it. When one of the two files is missing or does
+engagement ends one. An account is counted by its host and names, whatever address of the host the login has;
+the spellings of a host or an address are one (scope_lock.login_address), and what was counted under another
+spelling is added. A row holds keyed hashes, no name; the key is a file beside it. When one of the two files is missing or does
 not fit the other, nothing may be tried (CountLost).
 """
 from __future__ import annotations
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from harness import store
+from harness import scope_lock, store
 from harness.listed_accounts import account_name
 
 MOST_TRIES = 5
@@ -85,25 +86,35 @@ class _Count:
 
     def __init__(self, conn: sqlite3.Connection, key: bytes, login: str, names: Sequence[str]):
         parts = urlsplit(login)
-        host = (parts.hostname or "").rstrip(".").lower()
+        origin, path = scope_lock.login_address(login)
+        shared, raw = urlsplit(origin), (parts.hostname or "").rstrip(".").lower()
+        host, port = shared.hostname or raw, str(shared.port or "")
+        # The one form first: it is written. The others are read, for what was counted under them.
+        hosts = dict.fromkeys((host, raw, *(scope_lock.LOOPBACK_NAMES if host in scope_lock.LOOPBACK_NAMES else ())))
+        ports = (port,) if port else ("", "80", "443")
 
         def subject(*what: str) -> str:
             return hmac.new(key, "\0".join(what).encode("utf-8"), hashlib.sha256).hexdigest()
         self.conn = conn
-        self.page = subject("page", host, str(parts.port or ""), parts.path.rstrip("/") or "/")
-        self.accounts = list(dict.fromkeys(subject("account", host, account_name(n)) for n in names if n.strip()))
+        self.pages = list(dict.fromkeys(subject("page", h, p, at) for at in (path, parts.path.rstrip("/") or "/")
+                                        for h in hosts for p in ports))
+        self.page = self.pages[0]
+        wanted = list(dict.fromkeys(account_name(n) for n in names if n.strip()))
+        self.spellings = [[subject("account", h, name) for name in wanted] for h in hosts]
+        self.accounts = self.spellings[0]
 
     def _row(self, subject: str) -> tuple[int, str]:
         return self.conn.execute("SELECT tries, ended FROM password_tries WHERE subject = ?", (subject,)).fetchone() or (0, "")
 
     def known(self) -> PasswordTries:
-        rows, (page_used, page_ended) = [self._row(a) for a in self.accounts], self._row(self.page)
-        others = self.conn.execute("SELECT COUNT(DISTINCT account) FROM password_tries WHERE page = ? AND ended != ''", (self.page,)).fetchone()[0]
-        ended = next((e for _, e in rows if e), "") or page_ended
+        rows, pages = [[self._row(a) for a in one] for one in self.spellings], [self._row(p) for p in self.pages]
+        others = self.conn.execute(f"SELECT COUNT(DISTINCT account) FROM password_tries WHERE page IN ({','.join('?' * len(self.pages))}) "
+                                   "AND ended != ''", self.pages).fetchone()[0]
+        ended = next((e for one in (*rows, pages) for _, e in one if e), "")
         if not ended and others >= ENDS_A_PAGE:
             ended = f"{others} accounts of this login showed a sign of a lockout"
         # Two names of one account share the higher count.
-        return PasswordTries(max((t for t, _ in rows), default=0), page_used, ended)
+        return PasswordTries(sum(max((t for t, _ in one), default=0) for one in rows), sum(t for t, _ in pages), ended)
 
     def _put(self, subject: str, page: str, tries: int, ended: str, now: float) -> None:
         self.conn.execute(
@@ -112,10 +123,10 @@ class _Count:
             "ended = CASE WHEN ended = '' THEN excluded.ended ELSE ended END", (subject, page, self.accounts[0] if page else "", tries, ended, now))
 
     def add(self) -> None:
-        known, now = self.known(), time.time()
+        now, used = time.time(), max((self._row(a)[0] for a in self.accounts), default=0)
         for account in self.accounts:
-            self._put(account, self.page, known.used + 1, "", now)
-        self._put(self.page, "", known.page_used + 1, "", now)
+            self._put(account, self.page, used + 1, "", now)
+        self._put(self.page, "", self._row(self.page)[0] + 1, "", now)
 
     def end(self, reason: str) -> None:
         """For the account; without a name, for the login."""

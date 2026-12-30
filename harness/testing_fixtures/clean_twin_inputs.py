@@ -8,7 +8,7 @@ import json
 from collections.abc import Callable
 from urllib.parse import parse_qsl, quote, urlsplit
 
-from . import odd_inputs as odd
+from . import odd_inputs as odd, parser_pages as parsers
 from .clean_twin_core import JSON, Capture, Reply, Request, Twin, page
 
 _G = "inputs"
@@ -88,3 +88,9 @@ for _number, _stub in enumerate(odd.STUBS[:3]):
            "an array is a batch that checks each id and says of the refused one only that it is", True)
     _quiet(f"batch-twice-{_number}", _TWICE, odd.batch(_stub), Capture(f"/batch-twice-{_number}?id=41", user="alice"),
            "a repeated id is a batch that checks each one and says of the refused one only that it is", True)
+page("orders-parsed", legs="parser_disagreement", proves="parser_disagreement", group=_G,
+     captures=Capture("/orders-parsed/search", "POST", "alice", '{"id": 41}', JSON), owners=_owners("orders-parsed"),
+     looks="checks and uses the last of two JSON fields of one name")(
+    _serve(parsers.SAFE_JSON["one reader, the last"], parsers.JSON_TWICE["first checked, last used"]))
+_quiet("orders-parsed-refused", "parser_disagreement", parsers.SAFE_JSON["a repeated field refused"],
+       Capture("/orders-parsed-refused/search", "POST", "alice", '{"id": 41}', JSON), "refuses a JSON object that holds a name twice", True)

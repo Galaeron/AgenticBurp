@@ -276,14 +276,16 @@ class AgentShell:
         """Why no command may run now (re-checked before every call), or ""."""
         return (self.check or (lambda: environment_problem(self.target)))()
 
-    def _limit(self, url: str) -> str:
-        """Why the engagement's limits refuse a command aimed at `url` now, or ""."""
+    def _limit(self, url: str, at_site: bool = False) -> str:
+        """Why the engagement's limits refuse a command aimed at `url` now, or "". `at_site`: a
+        bash command names no address of its own; the proxy judges each it asks for."""
         if self.policy is None:
             return "the engagement's target policy is not known"
         parts = urlsplit(url)
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         terms = self.policy.terms
-        return self.policy.wire_denial(self.target.origin, path) or (
+        listed = "" if at_site else self.policy.listed_wire_denial(self.target.origin, path)
+        return listed or self.policy.wire_denial(self.target.origin, path) or (
             terms.tool_denial(category=TERMS_CATEGORY, phase="exploitation")
             if terms is not None else "")
 
@@ -322,7 +324,7 @@ class AgentShell:
                        "writes": bool(writes_approved)}
         try:
             argv, argv_for, url = self._plan(tool, args)
-            reason = self._limit(url) or self.refusal()
+            reason = self._limit(url, tool == "bash") or self.refusal()
             if reason:
                 raise ShellRefused(reason.removeprefix("refused: "))
         except ShellRefused as e:

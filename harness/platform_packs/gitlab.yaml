@@ -1,0 +1,59 @@
+name: gitlab
+label: GitLab
+signs:
+  - {kind: header, name: x-gitlab-meta}
+  - {kind: cookie, pattern: '^_gitlab_session'}
+  - {kind: text, pattern: '<meta content="GitLab" property="og:site_name">|\bgon\.gitlab_url='}
+  - {kind: path, pattern: '^/(users/sign_in|assets/webpack/|-/(manifest\.json|graphql-explorer))'}
+items:
+  - id: gitlab-metrics
+    title: The server's own figures are readable without a token
+    proof: page
+    control: beside_and_known_page
+    class: platform_exposure
+    cwe: CWE-497
+    severity: medium
+    fix: Name only the monitoring server in gitlab_rails['monitoring_whitelist'].
+    source: https://docs.gitlab.com/administration/monitoring/ip_allowlist/
+    paths: [/-/metrics]
+    markers: ['(?m)^# (HELP|TYPE) gitlab_', '(?m)^# (HELP|TYPE) ruby_']
+  - id: gitlab-sign-up
+    title: Anyone may open an account
+    proof: page
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-284
+    severity: low
+    fix: Switch sign-up off, or let an administrator approve each account, unless it is meant for everyone.
+    source: https://docs.gitlab.com/administration/settings/sign_up_restrictions/
+    paths: [/users/sign_up]
+    password_page: true
+    markers: ['name="new_user\[username\]"', 'name="new_user\[password\]"']
+  - id: gitlab-projects
+    title: Projects are readable without a login
+    proof: page
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: low
+    fix: Restrict the visibility "public" in the settings, unless these projects are meant for everyone.
+    source: https://docs.gitlab.com/api/projects/
+    paths: [/api/v4/projects]
+    markers: ['\A\s*\[\s*\{"id":\d+', '"path_with_namespace"\s*:', '"http_url_to_repo"\s*:']
+    count: /
+  - id: gitlab-version
+    title: The version is told
+    proof: version
+    control: beside_and_known_page
+    observation: true
+    class: platform_exposure
+    cwe: CWE-200
+    severity: info
+    fix: Keep the version current; only a logged-in user should see the number.
+    source: https://docs.gitlab.com/api/metadata/
+    paths: [/api/v4/version, /api/v4/metadata]
+    json: [version, revision]
+    markers: ['"revision"\s*:']
+    setting: '"version"\s*:\s*"(\d+(?:\.\d+)+)'
