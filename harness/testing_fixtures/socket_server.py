@@ -60,7 +60,7 @@ class SocketServer:
             pass
 
     def _answer(self, socket: Any, account: str, message: dict[str, Any]) -> None:
-        kind = message.get("type")
+        kind = message.get("type") if isinstance(message, dict) else None
         if kind == "getOrder":
             allowed = account == "owner" or not self.owner_only
             socket.send(json.dumps({"type": "order", "id": message.get("id"), "owner": "owner", "total": 1299, "street": "Elm Road 5"} if allowed

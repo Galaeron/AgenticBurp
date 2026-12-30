@@ -88,7 +88,7 @@ That led to four changes of behaviour:
 | `test_answer_limits` (dripping, endless, packed, never reading, slow but whole; every way of sending), also six at once | OK |
 | about 155 neighbouring modules, each alone; four failed and were repaired (inventory, census, declared test imports, the new test server) | OK |
 | `ruff check`, `mypy`, `tools/import_rules.py`, the settings stub, the size and complexity ratchets | clean |
-| `python -m harness.suite full --strict-skips` on the commit of part 2 | running when this was written |
+| `python -m harness.suite full --strict-skips` on the commit of part 2 | no result: the session ended before it did; the fifth session's run covers it |
 
 Not run: real servers that never end (only servers written for the test), Windows, Python 3.14, the smoke tier alone.
 
@@ -158,15 +158,15 @@ import rules are clean on the merge. The full suite on the merge was started; it
 | the new spelling test without the repair | fails |
 | `test_message_fields` and the neighbours (config, run_context, request_inputs, transport_inventory, passive) | OK |
 | `test_orchestrator_precondition`, `ruff check`, `mypy` (2.4.1), `tools/import_rules.py`, the settings stub | clean |
-| the smoke modules, four at a time, then the coverage gate | still running when this was written |
-| `python -m harness.suite full` | still running when this was written |
+| the smoke modules, four at a time, then the coverage gate | no result: the session ended before it did |
+| `python -m harness.suite full` | no result: the session ended before it did |
 
 ## Checks of the third session (WebSocket messages; Python 3.13.18, Linux)
 | Command | Result |
 |---|---|
 | `test_socket_messages` and 15 neighbours (import, transport, gate, config, inventory, the four of P24), each alone | OK |
 | `test_orchestrator_precondition`, `ruff check`, `mypy` (2.4.1), `tools/import_rules.py`, the settings stub | clean |
-| `python -m harness.suite smoke`, then `full`, on f9b380f | still running when this was written |
+| `python -m harness.suite full` on f9b380f | exit 1, five modules: `test_engagement_stage_contracts`, `test_target_policy_every_channel`, `test_dev_extra_and_testing_doc`, `test_unsafe_agent_network_census`, and the time of `test_ssrf_reach`. All repaired since (953b9d8 and the fifth session); each passes alone |
 
 `tools/import_rules_layers.txt`: `socket_client` joined the named cycle of the transport, as `transport_burst` had; no number was raised.
 

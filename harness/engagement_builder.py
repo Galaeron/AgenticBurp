@@ -372,8 +372,10 @@ def _bind_seeds(supplied: list, roles, base_url: str, scope, seed_errors: list[s
     """Each in-scope, same-origin supplied capture with the roles that own it (the most
     specific declarations); the rest are recorded in `seed_errors`. One of another origin
     whose host is in scope is also put in `elsewhere`, when given: it never joins this engagement's surface."""
+    from harness import socket_messages
     from harness.models import HttpExchange
     from harness.run_context import ScopePolicy
+    socket_messages.learn(supplied)
     origin = ScopePolicy.origin_of(base_url)
     ownership = _CaptureOwnership(roles)
     seeds = []
@@ -512,13 +514,11 @@ async def build_engagement(
     # as anonymous or import another origin's traffic into this engagement.
     from harness.run_context import ScopePolicy
     from harness.client_routes import ClientRouteMap
-    from harness import socket_messages
     # The app's client-side routes and their parameters (client_routes.py): from the
     # browser crawl's views, links and per-view calls, the HTML and scripts the
     # crawler fetched, and HTML or script captures supplied as seeds.
     client_routes = ClientRouteMap()
     supplied = list(seed_exchanges or [])[:MAX_SEED_CAPTURES]
-    socket_messages.learn(supplied)
     harvests: list = []
     capture_config = _typed_capture_config(driver_capture_config)
     seed_errors, spa_views = await _browser_captures(
