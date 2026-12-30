@@ -52,11 +52,13 @@ class RegisterTests(unittest.TestCase):
     def test_each_leg_with_a_page_has_a_vulnerable_form_or_says_why_not(self):
         shown = {leg for p in PAGES.values() if p.proves for leg in p.legs}
         self.assertEqual({leg for p in PAGES.values() for leg in p.legs} - shown,
-                         {"csrf", "http_request_smuggling"})
+                         {"csrf", "http_request_smuggling",
+                          # one HTTP server cannot disagree with itself: two_servers.py is their flawed pair (test_desync_checks)
+                          "desync_http2", "desync_length", "request_capture"})
 
     def test_only_the_noisy_group_has_no_vulnerable_form(self):
         shown = {p.group for p in PAGES.values() if p.proves}
-        self.assertEqual(set(groups()) - shown, {"noisy"})
+        self.assertEqual(set(groups()) - shown, {"noisy", "framing"})
 
     def test_every_group_has_its_test_module(self):
         for group in groups():

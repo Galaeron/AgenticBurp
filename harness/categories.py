@@ -98,6 +98,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "photo_location",
     "active_upload", "file_tool_fetch", "remote_file_inclusion",
     "upload_server_settings", "archive_path_traversal", "upload_race",
+    # P23, two servers that cut a request differently:
+    "h2_downgrade_smuggling", "ignored_length_smuggling", "request_capture",
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
@@ -225,6 +227,12 @@ _SYNONYMS: dict[str, str] = {
     "cl.te": "http_request_smuggling",
     "te.cl": "http_request_smuggling",
     "te.te": "http_request_smuggling",
+    "h2_downgrade_smuggling": "h2_downgrade_smuggling", "h2 downgrade smuggling": "h2_downgrade_smuggling",
+    "h2.cl": "h2_downgrade_smuggling", "h2.te": "h2_downgrade_smuggling",
+    "ignored_length_smuggling": "ignored_length_smuggling", "ignored length smuggling": "ignored_length_smuggling",
+    "cl.0": "ignored_length_smuggling", "0.cl": "ignored_length_smuggling", "double desync": "ignored_length_smuggling",
+    "request_capture": "request_capture", "request capture": "request_capture",
+    "response queue poisoning": "request_capture", "response_queue_poisoning": "request_capture",
     "web_cache_poisoning": "web_cache_poisoning",
     "web cache poisoning": "web_cache_poisoning",
     "cache poisoning": "web_cache_poisoning",

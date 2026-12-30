@@ -349,6 +349,8 @@ _LEG_CONFIRMATIONS = {
     # Practice targets only, a captured GET of a PHP application.
     "remote_include",
     "upload_settings", "upload_archive", "upload_race",
+    # validators.http_request_smuggling (P23): one connection at a time.
+    "desync_http2", "desync_length", "request_capture",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

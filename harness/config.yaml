@@ -1527,6 +1527,17 @@ validators:
     timeout: 30.0
     max_redirects: 0
     raw_wire: false
+    # Two servers that cut a request differently (CWE-444), by a hidden GET for a random address that must answer our own next
+    # request on the same connection. All off. Each needs active_enabled, allow_mutating_replay and an entry in
+    # mutating_ceiling_by_check (in brackets). A front server that shares its connections between clients ends the check with a
+    # lead (unsafe_to_repeat): a hidden request could reach somebody else there. See docs/WRITE_CHECKS.md.
+    http2_downgrade: false         # HTTP/2 in front, HTTP/1.1 behind (desync_http2: 19); HTTPS, or transport.http2
+    ignored_length: false          # CL.0: the server behind ignores a body's length (desync_length: 20)
+    early_answer: false            # 0.CL and double desync, only where an address answers before it read the body (desync_length: 20)
+    request_capture: false         # practice: one client's request read or answered by another (request_capture: 20)
+    answer_timeout: 5.0            # seconds to wait for each answer; a missing one is a lead, never a proof
+    seconds_between_rounds: 0.2    # also the least
+    max_requests: 140              # for one address and check; at most 200
   # Web cache deception proof (WSTG-CONF-13), run by the web_cache_poisoning leg on a run
   # identity's own GET: opens the page at a random URL such as /account/<random>.css as that
   # identity, then with no credentials, plus a control URL nobody opened. Confirms only when

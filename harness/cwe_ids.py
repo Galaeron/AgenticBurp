@@ -178,6 +178,12 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "upload_server_settings": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
     "archive_path_traversal": CweRef(22, "Improper Limitation of a Pathname to a Restricted Directory "
                                          "('Path Traversal')", _A01),
+    "h2_downgrade_smuggling": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                          "('HTTP Request/Response Smuggling')", _A04),
+    "ignored_length_smuggling": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                            "('HTTP Request/Response Smuggling')", _A04),
+    "request_capture": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                   "('HTTP Request/Response Smuggling')", _A04),
     "upload_race": CweRef(367, "Time-of-check Time-of-use (TOCTOU) Race Condition", _A04),
     # type_confusion_validator, repeated_parameters_validator.
     "type_confusion": CweRef(1287, "Improper Validation of Specified Type of Input", _A04),

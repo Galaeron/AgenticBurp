@@ -175,7 +175,7 @@ OVER_CLAIMS: dict[str, tuple[str, ...]] = {
     "race_condition": ("race_condition", "toctou", "uniqueness_race", "lost_update", "rate_limit"),
     "ssrf": ("ssrf",),
     "deserialization": ("Insecure Deserialization",),
-    "http_request_smuggling": ("http_request_smuggling",),
+    "http_request_smuggling": ("http_request_smuggling", "h2_downgrade_smuggling", "ignored_length_smuggling", "request_capture"),
     "web_cache_poisoning": ("web_cache_poisoning",),
     "open_redirect": ("open_redirect",),
     "websocket": ("cross-site websocket hijacking",),

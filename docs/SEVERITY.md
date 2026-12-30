@@ -141,11 +141,13 @@ The profile defaults, and the score of the "if confirmed" vector:
 | format_string | L | N | N | U | L/L/N | L/N/N | 6.5 medium |
 | formula_injection | H | L | R | U | L/L/N | N/L/N | 3.7 low |
 | framed_action | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
+| h2_downgrade_smuggling | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
 | header_identity_trust | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | html_injection | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | http_request_smuggling | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | idor | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| ignored_length_smuggling | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | info_disclosure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | insecure_transport | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | jndi_injection | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
@@ -176,6 +178,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | remote_file_inclusion | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | repeated_parameter | L | L | N | U | H/N/N | L/N/N | 6.5 medium |
+| request_capture | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | reset_account_swap | L | L | N | U | H/H/N | L/L/N | 8.1 high |
 | reset_link_poisoning | L | N | R | U | H/H/N | L/L/N | 8.1 high |
 | reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |

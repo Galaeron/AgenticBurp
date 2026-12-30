@@ -867,3 +867,16 @@ Tests: `harness/test_upload_settings.py`, `harness/test_upload_archive.py`, `har
 `harness/test_upload_depth_practice.py`, `harness/test_upload_active.py`, `harness/test_upload_tools.py`, `harness/test_remote_include.py`,
 `harness/test_upload_photo.py`, `harness/test_upload_two_kinds.py`,
 `harness/test_upload_depth_drive.py`, `harness/test_practice_targets.py`.
+
+## Two servers that cut a request differently (`validators.http_request_smuggling`)
+
+| Check | Where | Writes | What stays | Least entry |
+|---|---|---|---|---|
+| `desync_http2` | any target in scope, over HTTP/2 | a form for each of 3 forms, 16 more to confirm | nothing | 19 |
+| `desync_length` | any target in scope | CL.0: 1, 17 more to confirm; 0.CL: 1 to see an early answer, 2, 16 more to confirm | nothing | 20 |
+| `request_capture` | practice targets | at most 20 | nothing; a connection that could not be put in order is named first in the result (LEFT CHANGED) | 20 |
+
+The forms go to an address that was captured with GET, without credentials, and carry no field of the application. The hidden request
+is always a GET, and policy, scope and the gate decide about it like about any other. Use them only where the owner agreed to it: on a
+front server that shares its connections between clients, one hidden request can reach somebody else before the check sees the
+sharing. It stops then (`unsafe_to_repeat`), and it stops at any answer that is not its own, of which it keeps nothing.

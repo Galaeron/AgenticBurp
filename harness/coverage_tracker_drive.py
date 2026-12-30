@@ -113,6 +113,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "upload_photo",
     "upload_active", "upload_tools",
     "upload_settings", "upload_archive", "upload_race",
+    # validators.http_request_smuggling (P23): one connection at a time.
+    "desync_http2", "desync_length", "request_capture",
     # answers of one mail connection: a second request on it could read the first one's
     "mail_command",
 })

@@ -125,6 +125,9 @@ SESSION_IDENTITY = {"session_puzzling": "puzzling", "parallel_sessions": "parall
 UPLOAD_DEPTH = {"upload_photo": "photo_location", "upload_two_kinds": "two_kinds", "upload_active": "active_content",
                 "upload_tools": "file_tools", "remote_include": "remote_include",
                 "upload_settings": "server_settings", "upload_archive": "archive_paths", "upload_race": "upload_race"}
+# leg -> its switches in validators.http_request_smuggling; one of them is enough.
+DESYNC = {"desync_http2": ("http2_downgrade",), "desync_length": ("ignored_length", "early_answer"),
+          "request_capture": ("request_capture",)}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
                     **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()}}
@@ -132,6 +135,11 @@ _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESS
 
 def _session_identity(_section, factory) -> dict:
     settings = importlib.import_module("harness.validators.run_visitor").Settings.of(factory.section("session_identity"))
+    return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
+
+
+def _desync(_section, factory) -> dict:
+    settings = importlib.import_module("harness.validators.desync_leg").DesyncSettings.of(factory.section("http_request_smuggling"))
     return {"allowed_hosts": factory.allowed_hosts, "settings": settings}
 
 
@@ -166,6 +174,10 @@ SPECS: dict[str, _Spec] = {
                                lambda s, f: {"timeout": _t(s, 30.0), "raw_wire": s.raw_wire,
                                              "max_redirects": _redirects(0)(s),
                                              "allowed_hosts": f.allowed_hosts}),
+    # P23, two servers that cut a request differently; each has its switch in validators.http_request_smuggling. Default off.
+    "desync_http2": (".desync_http2_validator:DesyncHttp2Validator", _desync),
+    "desync_length": (".desync_length_validator:DesyncLengthValidator", _desync),
+    "request_capture": (".request_capture_validator:RequestCaptureValidator", _desync),
     "web_cache_poisoning": (".web_cache_poisoning_validator:WebCachePoisoningValidator",
                             lambda s, f: {"timeout": _t(s, 15.0),
                                           "max_redirects": _redirects(5)(s),
@@ -477,6 +489,10 @@ class ValidatorFactory:
         if name in _SHARED_SECTIONS:    # each is a switch of one section
             section, switch = _SHARED_SECTIONS[name]
             return getattr(self.section(section), switch, None) is True \
+                and self.section(name).enabled is not False
+        if name in DESYNC:
+            shared = self.section("http_request_smuggling")
+            return any(getattr(shared, switch, None) is True for switch in DESYNC[name]) \
                 and self.section(name).enabled is not False
         if name == "oauth_flow":        # a part of the oauth section, not one of its own
             return self.section("oauth").complete_flows is True and self.section(name).enabled is not False

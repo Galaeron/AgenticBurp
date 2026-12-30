@@ -730,6 +730,13 @@ class ValidatorsHttpRequestSmugglingSettings(BaseModel):
     timeout: int | float
     max_redirects: int
     raw_wire: bool
+    http2_downgrade: bool
+    ignored_length: bool
+    early_answer: bool
+    request_capture: bool
+    answer_timeout: int | float
+    seconds_between_rounds: int | float
+    max_requests: int
 
 
 class ValidatorsIdentityDriftSettings(BaseModel):

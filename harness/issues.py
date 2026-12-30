@@ -598,6 +598,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "upload_active": ("active_upload",), "upload_tools": ("file_tool_fetch",), "remote_include": ("remote_file_inclusion",),
     "upload_settings": ("upload_server_settings",), "upload_archive": ("archive_path_traversal",),
     "upload_race": ("upload_race",),
+    "desync_http2": ("h2_downgrade_smuggling",), "desync_length": ("ignored_length_smuggling",),
+    "request_capture": ("request_capture",),
     "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
@@ -1111,6 +1113,9 @@ _CLASS_INVARIANTS: dict[str, str] = {
     "remote_file_inclusion": "User input must never choose the file or the address a page is included from.",
     "upload_server_settings": "An uploaded file must never be read by the web server as its settings.",
     "archive_path_traversal": "An entry of an archive must never be written outside the folder the archive is unpacked in.",
+    "h2_downgrade_smuggling": "A request rewritten from HTTP/2 to HTTP/1.1 must end where the HTTP/2 request ended.",
+    "ignored_length_smuggling": "Every server must read the length of a request, also where it expects no body.",
+    "request_capture": "One client's request must never become part of another one's.",
     "upload_race": "An uploaded file must be judged before it lies where it is served.",
     "open_redirect": "A redirect target must be validated against an allowlist.",
     "xxe": "The XML parser must not resolve external entities / DTDs.",

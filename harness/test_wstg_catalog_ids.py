@@ -204,6 +204,10 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-UPLOAD-SETTINGS-01": ("upload_server_settings", "upload_settings"),
     "AV-UPLOAD-ARCHIVE-01": ("archive_path_traversal", "upload_archive"),
     "AV-UPLOAD-RACE-01": ("upload_race", "upload_race"),
+    # P23: WSTG-INJT-16's row is http_request_smuggling's.
+    "AV-DESYNC-H2-01": ("h2_downgrade_smuggling", "desync_http2"),
+    "AV-DESYNC-LENGTH-01": ("ignored_length_smuggling", "desync_length"),
+    "AV-DESYNC-CAPTURE-01": ("request_capture", "request_capture"),
     # P19: finished OAuth flows; WSTG-ATHZ-05's row is oauth_validator's, .1 and .2 are their references.
     "AV-OAUTH-REDIRECT-01": ("oauth_redirect_address", "oauth_flow"),
     "AV-OAUTH-PKCE-01": ("oauth_pkce_bypass", "oauth_flow"),
@@ -481,7 +485,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 140)
+        self.assertEqual(rep["totals"]["requirements"], 143)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

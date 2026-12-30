@@ -120,6 +120,12 @@ PROFILES: dict[str, Profile] = {
     "http_request_smuggling": _p("H", "H", "N", _LLN, ac="H",
                                  ac_basis="class default: desync needs a shared connection "
                                           "with other users' requests"),
+    "h2_downgrade_smuggling": _p("L", "L", "N", _LLN, ac="H",
+                                 ac_basis="class default: whether other users share the connection was not tried"),
+    "ignored_length_smuggling": _p("L", "L", "N", _LLN, ac="H",
+                                   ac_basis="class default: whether other users share the connection was not tried"),
+    "request_capture": _p("H", "H", "N", _LLN, ac="H",
+                          ac_basis="class default: the other request must come right after ours"),
     "web_cache_poisoning": _p("L", "L", "N", _NLN),
     # -- browser context ---------------------------------------------------------------
     "xss": _p("L", "L", "N", _LLN, ui="R", s="C",
