@@ -46,7 +46,8 @@ Apache it found nothing, and once ended with "Not tested: the connection has end
 ## Checks of this session
 Python 3.13.18, `requirements.lock`, `requirements-lint.txt`, playwright 1.63.0.
 - Each touched module in its own process, `testing/` (445 passed), test_orchestrator_precondition, ruff, mypy, import rules: clean.
-- Smoke and the full suite: **still running when this was written**; no result to report yet.
+- `python -m harness.suite smoke`: exit 0. `python -m harness.suite full`, once, on `f640028`: exit 0:
+  788 modules, 12,019 tests, 10 skipped, 0 modules failed; `testing/` 445 and `evaluation_integrity/` 60 passed. The browser tests ran here.
 
 # P23
 ## What there is
