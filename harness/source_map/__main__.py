@@ -71,18 +71,38 @@ def as_text(found: SourceMap, *, everything: bool = False) -> str:
     return "\n".join([f"Source: {found.root} ({files})", *_route_rows(found, most), *_call_rows(found), *_path_rows(found, most), *_rest(found)])
 
 
+def change_text(row: dict) -> str:
+    """What a change touches, for the terminal."""
+    out = [f"Changed since {row['since'][:12]}: {len(row['files'])} source files" + (f", {len(row['files_gone'])} gone" if row["files_gone"] else "")]
+    out += [f"  {name}" for name in row["files"][:_SHOWN]]
+    out.append(f"Routes it touches: {len(row['routes'])}")
+    out += [f"  {name}" for name in row["routes"][:_SHOWN]]
+    out.append(f"Checks to run again: {len(row['checks_to_run_again'])}")
+    out += [f"  {c['class']}  {c['route']}" + (f"  input {c['input']}" if c["input"] else "") + f"  ({c['why']})" for c in row["checks_to_run_again"][:_SHOWN]]
+    return "\n".join(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m harness.source_map", description="Read an application's source: routes, dangerous calls and the "
                                      "paths from an input to them. Nothing of it is run, and nothing is sent.")
     parser.add_argument("folder", metavar="FOLDER")
     parser.add_argument("--json", metavar="FILE", help="write the whole map as JSON")
+    parser.add_argument("--since", metavar="COMMIT", help="also say which routes and paths the change since then touches, and which checks to run again")
     parser.add_argument("--all", action="store_true", help=f"print every row, not the first {_SHOWN}")
     args = parser.parse_args(argv)
     try:
-        found = build(args.folder, Limits(**{name: getattr(load_config().typed.source, name) for name in Limits.__dataclass_fields__}))
-        print(as_text(found, everything=args.all))
+        limits = Limits(**{name: getattr(load_config().typed.source, name) for name in Limits.__dataclass_fields__})
+        found = build(args.folder, limits)
+        rows = found.rows()
+        if args.since:
+            from harness.source_fix import change
+            made = change.since(args.folder, args.since, limits)
+            rows["change"] = change.touched(found, made).rows(found, made)
+            print(change_text(rows["change"]))
+        else:
+            print(as_text(found, everything=args.all))
         if args.json:
-            Path(args.json).write_text(json.dumps(found.rows(), indent=1), encoding="utf-8")
+            Path(args.json).write_text(json.dumps(rows, indent=1), encoding="utf-8")
     except (ValueError, ConfigError) as exc:
         print(f"Not read: {exc}", file=sys.stderr)
         return 1

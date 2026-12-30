@@ -71,6 +71,8 @@ CHANNELS = {
         "package_registry_checks.py": ["PackageRegistryClient._check_npm",
                                        "PackageRegistryClient._check_pypi"],
         "leg_self_test.py": ["_reset", "_fixture_up"],              # its own loopback fixture
+        # The operator's own command: a copy of the application in our container without a network.
+        "source_fix/sandbox.py": ["_Containers.carry"],
         "run_queue.py": ["ReviewOverlap.start", "IdleReview.start"],    # a task, not a channel
         "unsafe_agent/patterns.py": ["_in_child"],                  # matches a pattern, sends nothing
         "server_routes_unsafe_agent.py": ["_add_start_routes", "_add_resume_routes"],

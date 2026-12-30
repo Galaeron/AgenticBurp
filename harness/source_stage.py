@@ -130,7 +130,7 @@ def finding_of(lead: Lead) -> dict:
     first = lead.places[0]
     return {"vulnerability_class": lead.kind, "severity": "info", "confidence": 0.3, "confirmed": False, "basis": BASIS, "method": lead.method, "url": lead.path,
             "parameter": lead.name, "parameter_name": lead.name, "parameter_location": lead.where if lead.where != rules.ANY else "",
-            "source_places": lead.places, "summary": f"Lead of the source: {lead.name or 'an input'} reaches {rules.WORDS[lead.kind]}",
+            "source_places": lead.places, "source_route": f"{lead.method} {lead.path}", "summary": f"Lead of the source: {lead.name or 'an input'} reaches {rules.WORDS[lead.kind]}",
             "evidence": f"In the source, {said} of {lead.method} {lead.path} reaches {first['call']} in {first['file']}:{first['line']} ({first['read']}). "
                         "That is a reading of the code: no check has proved it on the running application.",
             "suggested_test": "Send the request with a harmless marker in this input and compare the answer with one without it."}
@@ -245,9 +245,11 @@ def name_places(findings: list[dict], source: SourceRun | None, base_url: str) -
         places = finding.get("source_places") if finding.get("basis") == BASIS else None
         if finding.get("confirmed") and places is None:
             path, name = urlsplit(finding.get("url") or "").path or "/", finding.get("parameter_name") or finding.get("parameter") or ""
-            places = [p for lead in source.leads if lead.kind == canonicalize(finding.get("vulnerability_class") or "")
+            leads = [lead for lead in source.leads if lead.kind == canonicalize(finding.get("vulnerability_class") or "")
                       and lead.method == (finding.get("method") or "GET").upper() and shape(_under(base_url, lead.path)).match(path)
-                      and (not name or not lead.name or name == lead.name) for p in lead.places][:5]
+                     and (not name or not lead.name or name == lead.name)]
+            places = [p for lead in leads for p in lead.places][:5]
+            finding = dict(finding, source_route=f"{leads[0].method} {leads[0].path}") if leads else finding
         if finding.get("confirmed") and places:
             said = "; ".join(f"{p['file']}:{p['line']} ({p['call']})" for p in places)
             text = finding.get("evidence") or ""

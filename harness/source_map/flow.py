@@ -286,6 +286,7 @@ class Flow:
         self.memo: dict[tuple, V] = {}
         self.stack: list[tuple[Function, list[V]]] = []
         self.tree = FileTree("", "")
+        self.visited: dict[int, dict[int, Function]] = {}           # route -> the functions it runs through
         self.inputs: dict[int, dict[tuple[str, str], None]] = {}     # route -> what it reads
         for language in {t.language for t in project.files}:
             self.found[language] = (
@@ -318,6 +319,8 @@ class Flow:
         tree = self.project.by_path.get(made.file)
         if tree is None or len(self.stack) >= _DEPTH or any(f is made for f, _ in self.stack):
             return NOTHING
+        if self.route >= 0:
+            self.visited.setdefault(self.route, {})[id(made)] = made
         key = (id(made), self.route, tuple((name, tuple(t.key for t in v.taints), v.text, v.kind, v.made) for name, v in given if v is not NOTHING))
         if outer is None and key in self.memo:
             return self.memo[key]

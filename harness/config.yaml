@@ -2096,6 +2096,21 @@ source:
   # Without a file each comes from its fixed address, when privacy.external_lookups allows it.
   likelihood:
     epss_file: ""
+  # P40. From a confirmed finding to a fix, only by the operator's own command (python -m harness.source_fix; docs/USER_MANUAL.md).
+  # No run, model or agent calls it. Source text goes to a model that is not on this machine only with this switch, and redacted.
+  text_to_outside_models: false
+  # The application's own commands, each run by `sh -c` in a container without a network, on a copy of the source in /app.
+  build: ""
+  test: ""
+  start: ""
+  fix:
+    model: ""                      # "" = agent_defaults.model
+    image: ""                      # an image of yours that holds what the commands need; nothing can be fetched in it
+    port: 8000                     # where `start` listens, on 127.0.0.1 or everywhere
+    max_seconds: 600               # for each command
+    ready_seconds: 60              # until it answers
+  # The only repository a pull request may be opened in ("owner/name"), each time after you typed yes to its text and diff.
+  pull_request_repository: ""
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

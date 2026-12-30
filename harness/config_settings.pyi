@@ -575,6 +575,14 @@ class SessionProbe(BaseModel):
     expect_status: int | list[int] | None
 
 
+class SourceFixSettings(BaseModel):
+    model: str
+    image: str
+    port: int
+    max_seconds: int
+    ready_seconds: int
+
+
 class SourceLikelihoodSettings(BaseModel):
     epss_file: str
 
@@ -634,6 +642,12 @@ class SourceSettings(BaseModel):
     scanners: SourceScannersSettings
     packages: SourcePackagesSettings
     likelihood: SourceLikelihoodSettings
+    text_to_outside_models: bool
+    build: str
+    test: str
+    start: str
+    fix: SourceFixSettings
+    pull_request_repository: str
 
 
 class StatedCookie(BaseModel):

@@ -12,7 +12,7 @@ from .routes import Route
 from .routes_js import Script
 from .routes_other import Java, Net, Php, Ruby
 from .routes_python import Python
-from .tree import FileTree
+from .tree import FileTree, Function
 
 SURE = {FOLLOWED: "followed step by step", 2: "read by names and patterns", DOUBTED: "a check stands in it that was not understood"}
 _BROKEN = (SyntaxError, ValueError, RecursionError, MemoryError, LookupError, TypeError, AttributeError)
@@ -30,6 +30,8 @@ class SourceMap:
     examples: dict[str, list[str]] = field(default_factory=dict)        # what -> the first places of it
     left_out: dict[str, int] = field(default_factory=dict)
     ended: str = ""
+    functions: list[Function] = field(default_factory=list)             # all of them, outside tests
+    visited: dict[int, list[Function]] = field(default_factory=dict)    # a route's place -> what it runs through
 
     def miss(self, what: str, where: str = "", count: int = 1) -> None:
         self.not_understood[what] = self.not_understood.get(what, 0) + count
@@ -126,6 +128,8 @@ def of_reading(reading: Reading, clock: Clock) -> SourceMap:
     out.traces = _settled(list(flow.traces.values()))
     for number, route in enumerate(out.routes):
         route.params = list(dict.fromkeys([*route.params, *flow.inputs.get(number, {})]))
+    out.functions = [made for tree in trees if not tree.test for made in tree.functions]
+    out.visited = {number: list(found.values()) for number, found in flow.visited.items()}
     if flow.lost:
         out.miss("a call of a library or a value that is not followed further, with an input in it", count=flow.lost)
     return out

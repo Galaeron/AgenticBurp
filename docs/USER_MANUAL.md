@@ -1520,7 +1520,8 @@ engagement:
 - **Only the live check confirms.** The finding then names file and line (`source_places`). What stays open is a lead with severity "info".
 - `crawl_loop.source` holds the report. `same_version` says "no" when the running application lacks most plain routes of the source.
 - The folder counts as hostile: nothing of it is run, imported, installed or built, links are not followed, and `source.*` limits files, bytes, depth
-  and time. No source text goes to a model; a model hears the name of a parameter and the kind of call.
+  and time. In a run no source text goes to a model; a model hears the name of a parameter and the kind of call.
+- `python -m harness.source_map ../shop --since v1.4` says which routes and paths the change since a commit touches, and which checks to run again.
 - Not seen: what goes through a database or a field of an object, code made at run time, routes a program builds, and most library calls. An empty
   list is no proof.
 
@@ -1556,3 +1557,34 @@ A run with a source then holds the result under `crawl_loop.source.scans`; `pyth
   names it is asked for.** Names your lock file takes from a private registry are never asked. Nothing is registered.
 - Leads that name a CVE are ordered by CISA's list of exploited holes (`kev_check.local_file`) and FIRST's EPSS (`source.likelihood.epss_file`), or from their
   fixed addresses with `privacy.external_lookups`. Both change the order, never a severity.
+
+### From a finding to a fix (by hand, step by step)
+
+`python -m harness.source_fix` takes a finding that a live check confirmed and whose place in the source is known. Only you start it: no run, model
+or agent calls it, and no file of your source is changed. Settings, in `harness/config.local.yaml`:
+
+```yaml
+engagement: {source: /home/me/shop}
+source:
+  text_to_outside_models: false      # true: a model that is not on this machine may read the parts around the finding, redacted
+  build: "pip install --no-index --find-links wheels -r requirements.txt"
+  test: "python -m pytest -q"
+  start: "python app.py"
+  fix: {image: "my-shop-test:1", port: 8000}
+  pull_request_repository: ""        # "owner/name"
+```
+
+1. `python -m harness.source_fix write result.json --out fixes/1` : a model writes a patch into `fixes/1` (`patch.diff`, `fix.json`). `result.json` is the
+   result of a run with `engagement.source`. With several findings it lists them; choose with `--number`.
+2. `python -m harness.source_fix try fixes/1` runs your commands in a container **without a network**, on a copy, once before and once after the patch. The image is
+   yours and has to hold everything the commands need. Build `harness/egress-proxy:1` first; its container carries the requests. For a finding that is
+   no GET give the plain body (`--body 'name=a&n=1'`), and `--value` for a plain value the application answers.
+   It is a fix only when the attack worked before, none of five to seven other forms of it works after, the plain request is answered as before, no
+   attack is answered with an error of the server, and your tests pass before and after. A patch that changes a test or takes a route away is refused.
+   Known are SQL and command injection, template and code injection, path traversal, open redirect and XSS that the answer shows. For other classes, and without
+   `source.test`, the answer is "not known".
+3. `python -m harness.source_fix pull-request fixes/1` shows title, text and diff, says whether the repository is public, and asks you to type `yes` at the terminal. Then your
+   own `gh` and `git` clone the one repository you named, push a new branch and open the request; the harness holds no token. It refuses a patch that was not
+   proved, names the tested host, an address or something like a secret, or shows the place of another finding.
+
+Read the patch yourself: a model wrote it, and the forms and your tests can miss something.
