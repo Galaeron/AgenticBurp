@@ -2338,6 +2338,11 @@
       },
       "KnowledgeNoteRequest": {
         "properties": {
+          "client": {
+            "default": "",
+            "title": "Client",
+            "type": "string"
+          },
           "note": {
             "title": "Note",
             "type": "string"

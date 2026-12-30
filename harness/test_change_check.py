@@ -128,7 +128,8 @@ class ExitCodeTests(_Harness):
         self.change()
         code, said = self.check()
         self.assertEqual((code, self.started), (0, [["GET /hidden/go"]]), said)
-        self.assertIn("tested: GET /hidden/go, 1 checks, nothing proven", said)
+        self.assertIn("tested: GET /hidden/go, 1 of 1 checks reached a conclusion, nothing proven", said)
+        self.assertIn("the model's review of this run", said.replace("?", "'"))
         self.concluded = 0
         code, said = self.check()
         self.assertEqual(code, 2, said)
@@ -221,6 +222,15 @@ class JudgeTests(unittest.TestCase):
                     {"routes": [{"route": "GET /a", "checks_concluded": None}, self.TESTED[1]]}):
             self.assertEqual(self.judge(**run)[0], 2, run)
         self.assertEqual(self.judge()[0], 0)
+
+    def test_code_0_says_how_much_it_stands_on(self):
+        routes = [{"route": "GET /a", "checks_sent": 30, "checks_concluded": 1}, {"route": "GET /b", "checks_sent": 2, "checks_concluded": 2}]
+        code, lines = self.judge(routes=routes, unproven=3, model_review={"status": "failed"})
+        self.assertEqual((code, len(lines)), (0, 4))
+        self.assertIn("1 of 30 checks reached a conclusion", lines[0])
+        self.assertIn("3 leads", lines[2])
+        self.assertIn("failed", lines[3])
+        self.assertEqual(len(self.judge(routes=routes, model_review={"status": "complete"})[1]), 2)
 
     def test_what_is_printed_is_no_command_for_a_log(self):
         proven = [{"severity": "high", "class": "x\n::error::", "where": "##[set-env]\u202e"}]

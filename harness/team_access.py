@@ -103,9 +103,44 @@ def unbind(token: Token) -> None:
     _CURRENT.reset(token)
 
 
+# The client the run or analysis in progress is for: None while team.enabled is off (nothing
+# changes), "" for a host without a client. Tasks and worker threads of the run inherit it.
+_WORK: ContextVar[str | None] = ContextVar("harness_team_work_client", default=None)
+_CLIENT_NOTES = "client:"
+
+
+def work_for(client: str | None) -> None:
+    """Say, in the task that does the work, which client it is for."""
+    _WORK.set(client)
+
+
+def notes_scope() -> str:
+    """The partition of the knowledge notes this work reads and writes instead of the one all
+    sites share; "" for the shared one."""
+    client = _WORK.get()
+    return client_notes(client) if client else ""
+
+
+def client_notes(client: str) -> str:
+    return _CLIENT_NOTES + client
+
+
+def is_client_notes(partition: str) -> bool:
+    return partition.startswith(_CLIENT_NOTES)
+
+
 def leave() -> None:
     """From here on this task works for the harness (first line of a background task)."""
     _CURRENT.set(None)
+
+
+@contextmanager
+def working_for(client: str | None) -> Iterator[None]:
+    token = _WORK.set(client)
+    try:
+        yield
+    finally:
+        _WORK.reset(token)
 
 
 @contextmanager

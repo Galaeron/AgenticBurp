@@ -76,13 +76,13 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
-    async def run(req: AnalysisRequest, partition: dict, tag: str):
+    async def run(req: AnalysisRequest, partition: dict, tag: str, work: server_team.Work):
         # Every tool this analysis starts carries the job's tag, so the cancel route can
         # stop its process trees.
-        team_access.leave()
         tool_runner_tags.bind_run_tag(tag)
-        return await srv.orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,
-                                              **partition)
+        with work.begun():
+            return await work.own(srv.orchestrator.analyze)(
+                req.exchange, req.force_agents, req.attempt_rediscovery, **partition)
 
     @router.post("/analyze/jobs", responses=documented(AnalysisJob))
     async def analysis_job_start(req: AnalysisRequest, authorization: str | None = Header(default=None)):
@@ -96,11 +96,12 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                                 headers={"Retry-After": "5"})
         partition = admit_analysis(srv, req)
         await asyncio.to_thread(server_team.claim_target, srv, req.exchange.url)
+        work = await asyncio.to_thread(server_team.work_on, srv, req.exchange.url)
         url = security.redact_secrets_in_url(req.exchange.url)
         job: dict = {"job_id": _uuid.uuid4().hex, "host": store.host_of(req.exchange.url), "url": url,
                      "status": "running", "started_at": _time.time(), "finished_at": None,
                      "error": None, "error_status": None, "result": None}
-        task = asyncio.create_task(run(req, partition, _run_tag(job)))
+        task = asyncio.create_task(run(req, partition, _run_tag(job), work))
         job["task"] = task
         srv._ANALYSIS_JOBS[job["job_id"]] = job
         task.add_done_callback(lambda done: _finish(srv, job, done))

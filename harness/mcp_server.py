@@ -23,7 +23,7 @@ import sys
 from collections.abc import Callable
 from typing import Any, NamedTuple, TextIO
 
-from harness import security
+from harness import cloud_redaction, security
 from harness.harness_client import HarnessClient, HarnessError, token_of
 
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -69,7 +69,8 @@ TOOLS: dict[str, Tool] = {
 def as_data(value: Any) -> str:
     """An answer as marked data: redacted, without control characters, cut to MOST_CHARS."""
     text = value if isinstance(value, str) else json.dumps(value, indent=1, ensure_ascii=False)
-    text = _CONTROL.sub(" ", security.sanitize_text(text))
+    # The masking of prompts for outside models: the assistant's model is mostly one.
+    text = _CONTROL.sub(" ", cloud_redaction.redact_pair("", security.sanitize_text(text), known=[])[1])
     if len(text) > MOST_CHARS:
         text = text[:MOST_CHARS] + "\n[cut here: the rest is on the harness's page]"
     word = secrets.token_hex(8)
@@ -88,7 +89,8 @@ class McpServer:
             "required": list(tool.needs), "additionalProperties": False}} for name, tool in self.tools.items()]
 
     def _call(self, params: dict) -> dict:
-        tool = self.tools.get(params.get("name") or "")
+        name = params.get("name")
+        tool = self.tools.get(name) if isinstance(name, str) else None
         given = params.get("arguments") or {}
         if tool is None:
             return self._failed("no such tool")
@@ -138,6 +140,9 @@ class McpServer:
                 reply = self.answer(json.loads(line))
             except (ValueError, RecursionError):
                 reply = _error(None, -32700, "the line is no JSON")
+            except Exception as e:  # boundary: no single message ends the process; no detail goes to the other side
+                print(f"harness.mcp_server: a message failed: {type(e).__name__}", file=sys.stderr)
+                reply = _error(None, -32603, "internal error")
             if reply is not None:
                 out.write(json.dumps(reply) + "\n")
                 out.flush()

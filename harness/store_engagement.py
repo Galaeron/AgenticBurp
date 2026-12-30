@@ -171,9 +171,17 @@ def list_knowledge_notes(limit: int = 500, engagement_id: str | None = None) -> 
         notes. A private note saved under one engagement_id is therefore
         structurally unreachable from any other engagement_id or from the
         global-only default."""
+    own = team_access.notes_scope()
+    if engagement_id is not None and team_access.is_client_notes(engagement_id) and engagement_id != own:
+        engagement_id = None        # a client's notes are reached by work for that client, not by an engagement's name
     conn = store_schema._connect()
     try:
-        if engagement_id is None:
+        if own:     # work for a client: its own notes, never the ones all sites share
+            rows = conn.execute(
+                "SELECT tags_json, note, source, created_at, engagement_id FROM knowledge_notes "
+                "WHERE engagement_id = ? OR (engagement_id = ? AND engagement_id != '') ORDER BY created_at DESC LIMIT ?",
+                (own, engagement_id or "", int(limit))).fetchall()
+        elif engagement_id is None:
             rows = conn.execute(
                 "SELECT tags_json, note, source, created_at, engagement_id FROM knowledge_notes "
                 "WHERE engagement_id = '' ORDER BY created_at DESC LIMIT ?", (int(limit),)).fetchall()

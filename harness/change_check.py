@@ -100,11 +100,20 @@ def judge(run: dict, routes: list[str], fail_on: str) -> tuple[int, list[str]]:
         return PROVEN, [f"proven: {plain(p.get('severity'))} {plain(p.get('class'))} at {plain(p.get('where'))}" for p in proven]
     if run.get("status") != "done":
         return NOT_TESTED, [f"could not test: the run ended as {plain(run.get('status'))}"]
-    concluded = {row.get("route"): row.get("checks_concluded") or 0 for row in run.get("routes") or [] if isinstance(row, dict)}
+    rows = {row.get("route"): row for row in run.get("routes") or [] if isinstance(row, dict)}
+    concluded = {route: row.get("checks_concluded") or 0 for route, row in rows.items()}
     untested = [route for route in routes if not concluded.get(route)]
     if untested:
         return NOT_TESTED, [f"could not test: no check reached a conclusion on {plain(route)}" for route in untested]
-    return NOTHING_PROVEN, [f"tested: {plain(route)}, {concluded[route]} checks, nothing proven" for route in routes]
+    lines = [f"tested: {plain(route)}, {concluded[route]} of {rows[route].get('checks_sent') or concluded[route]} checks "
+             "reached a conclusion, nothing proven" for route in routes]
+    if run.get("unproven"):
+        lines.append(f"not proven: {plain(run['unproven'])} leads for a person to look at")
+    review = run.get("model_review")
+    if not isinstance(review, dict) or review.get("status") != "complete":
+        said = plain(review.get("status")) if isinstance(review, dict) else "not recorded"
+        lines.append(f"the model's review of this run: {said}, so what only it would see may be missing")
+    return NOTHING_PROVEN, lines
 
 
 def check(client: HarnessClient, routes: list[str], profile: str, fail_on: str, seconds: float, say: Callable[[str], Any],

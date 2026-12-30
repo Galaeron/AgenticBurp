@@ -17,11 +17,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import re
 import sqlite3
 import threading
 import time
+import types
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urljoin
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
@@ -235,6 +241,104 @@ def require_plain_run(req: Any) -> None:
         over.append("discovery_max_endpoints")
     if over:
         raise HTTPException(status_code=403, detail="only the owner may set, or raise: " + ", ".join(sorted(over)))
+
+
+_ADDRESS = re.compile(r"(?i)(?:https?|wss?):[\\/]{2}[^\s/?#\\\"'<>]*")
+_NAMES_HOST = frozenset({"host", "x-forwarded-host", "x-host", "forwarded", ":authority"})
+
+
+def require_captures(captures: Any) -> None:
+    """404 when a capture a request brings is of a host the account may not see, by its address
+    or by the header that names the host. Links in its text lead nowhere: the run's scope holds."""
+    if team_access.limited() is None:
+        return
+    for capture in captures or ():
+        named = [value for name, value in (capture.request_headers or {}).items() if name.strip().lower() in _NAMES_HOST]
+        if any(team_access.hidden(value) for value in [capture.url, *named]):
+            raise HTTPException(status_code=404, detail=NOT_FOUND)
+
+
+def _texts(value: Any) -> Iterator[tuple[str, str]]:
+    """Every (key, text) in a JSON value."""
+    waiting = [("", value)]
+    while waiting:
+        key, one = waiting.pop()
+        if isinstance(one, dict):
+            waiting += [(str(k), v) for k, v in one.items()]
+        elif isinstance(one, (list, tuple)):
+            waiting += [(key, v) for v in one]
+        elif isinstance(one, str):
+            yield key, one
+
+
+def require_logins(roles: Any, base_url: str) -> None:
+    """404 when any address in a run's logins is of a host the account may not see."""
+    if team_access.limited() is None:
+        return
+    for key, text in _texts(roles):
+        named = _ADDRESS.findall(text)
+        if key.strip().lower() in _NAMES_HOST:
+            named.append(text)
+        if key.strip().lower() in ("path", "url", "page", "start", "start_url", "base_url"):
+            try:
+                named.append(urljoin(base_url, text.replace("\\", "/")))
+            except ValueError:
+                named.append("")
+        if any(team_access.hidden(address) for address in named):
+            raise HTTPException(status_code=404, detail=NOT_FOUND)
+
+
+def require_endpoint(endpoint: str) -> None:
+    """404 for a steering word about an address of a host the account may not see."""
+    address = " ".join(endpoint.split()).partition(" ")[2].replace("\\", "/")
+    if team_access.limited() is not None and "//" in address.partition("?")[0]:
+        require_target(address if "://" in address else "http:" + address[address.index("//"):])
+
+
+@dataclass(frozen=True)
+class Work:
+    """A run or an analysis about to begin: its orchestrator, with the scope of its target's
+    client, and that client (None while team.enabled is off)."""
+    orchestrator: Any
+    client: str | None
+
+    def own(self, method: Any) -> Any:
+        """A method of the server's orchestrator, on this work's one. The caller names the
+        method on `srv.orchestrator`, where the admission scan of the routes finds it."""
+        made = getattr(method, "__func__", None)
+        return types.MethodType(made, self.orchestrator) if made is not None else method
+
+    def begin(self) -> None:
+        """The first line of the task that does the work."""
+        team_access.leave()
+        team_access.work_for(self.client)
+
+    @contextmanager
+    def begun(self) -> Iterator[None]:
+        """The same for work inside the request that asked for it."""
+        with team_access.as_harness(), team_access.working_for(self.client):
+            yield
+
+
+def work_on(srv: Any, url: str) -> Work:
+    """The work on a target. With team.enabled its scope holds the entries of the same client as the
+    target, and for a target without a client those without one, whoever starts it: the owner too. So no
+    link, capture, login or steering word leads it to a host of another client. Blocking."""
+    if not srv.settings.team.enabled:
+        return Work(srv.orchestrator, None)
+    clients = dict(team_accounts.hosts())
+    client = clients.get(team_access.host_key(url), "")
+    whole = list(srv.orchestrator.allowed_hosts or [])
+    kept = [entry for entry in whole if clients.get(team_access.host_key(entry), "") == client]
+    return Work(srv.orchestrator if kept == whole else _with_scope(srv.orchestrator, kept), client)
+
+
+def _with_scope(orchestrator: Any, allowed_hosts: list[str]) -> Any:
+    """The same live orchestrator, state and switches included, that knows only `allowed_hosts`."""
+    own = type(orchestrator)
+    view: Any = object.__new__(type(own.__name__, (own,), {"allowed_hosts": property(lambda _self: list(allowed_hosts))}))
+    object.__setattr__(view, "__dict__", vars(orchestrator))
+    return view
 
 
 def claim_target(srv: Any, url: str) -> None:

@@ -470,6 +470,8 @@ class HarnessServer:
         result is intact is checked where the result is read, not in the list."""
         out = {k: summary.get(k) for k in self._PUBLIC_JOB_FIELDS}
         out["persistence_error"] = summary.get("persistence_error")
+        if team_access.limited() is not None:
+            out["manifest_path"] = None     # a path on the operator's machine
         return out
 
     _PUBLIC_JOB_FIELDS = ("job_id", "host", "base_url", "status",
@@ -484,6 +486,8 @@ class HarnessServer:
         snapshot = JobStatusStore.public_snapshot(job)
         out = {k: snapshot.get(k) for k in self._PUBLIC_JOB_FIELDS}
         out['persistence_error'] = job.get('persistence_error')
+        if team_access.limited() is not None:
+            out['manifest_path'] = None
         if out.get('result_ref'):
             try:
                 self._job_store().read_result(job['job_id'])

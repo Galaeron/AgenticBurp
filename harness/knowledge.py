@@ -332,8 +332,9 @@ def remember_finding(vulnerability_class: str, url: str, evidence: str = "",
     to that engagement (see store.save_knowledge_note). Returns whether a new
     note was stored."""
     try:
-        from harness import store
+        from harness import store, team_access
         from urllib.parse import urlsplit
+        engagement_id = engagement_id or team_access.notes_scope()
         path = urlsplit(url).path or "/"
         note = (f"On this engagement, {vulnerability_class} was CONFIRMED at a "
                 f"{path}-shaped endpoint. Prioritize the same check on similar endpoints.")
