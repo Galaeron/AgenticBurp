@@ -455,6 +455,21 @@ class TunnelContext:
             await self._open_again(page, obs, url)
         return await self.visit(url, steps, seconds=2 * self.probe.page_seconds)
 
+    async def _back(self, page) -> bool:
+        """One step back; False when the browser shows its own error page there. It does so for the answer of a POST, the
+        logout, that it did not keep and does not ask for twice; the account's page lies behind it."""
+        for left in range(9, -1, -1):
+            try:
+                await page.go_back(timeout=self.probe.page_seconds * 1000, wait_until="load")
+                return True
+            except Exception as e:  # boundary: any other error goes on to the visit's own handler
+                if "ERR_CACHE_MISS" in str(e):
+                    return False
+                if "Not attached to an active page" not in str(e) or not left:
+                    raise
+                await asyncio.sleep(0.1)        # that error page is still on its way
+        return False
+
     async def _open_again(self, page, obs: StorageObservation, url: str) -> None:
         """By the back button, then in a new tab; the first way that does not ask the target counts."""
         wanted = url.split("#", 1)[0]
@@ -468,7 +483,8 @@ class TunnelContext:
             return not obs.asked_again
         obs.asked.clear()
         for _ in range(4):
-            await page.go_back(timeout=self.probe.page_seconds * 1000, wait_until="load")
+            if not await self._back(page):
+                continue
             if page.url.split("#", 1)[0] == wanted:
                 if await tried("back button", page):
                     return
