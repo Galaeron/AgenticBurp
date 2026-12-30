@@ -807,9 +807,9 @@ def _restrict_windows_file_acl(path: Path) -> None:
     # dependency or inherited custom module lookup is needed.
     environment.pop("PSModulePath", None)
     environment["AGENTIC_CREDENTIAL_TEMP_PATH"] = str(path.resolve())
-    try:
+    try:        # a busy machine needs many seconds only to start it
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                       env=environment, capture_output=True, check=True, timeout=15,
+                       env=environment, capture_output=True, check=True, timeout=90,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as error:
         raise PermissionError("credential file DACL could not be established") from error

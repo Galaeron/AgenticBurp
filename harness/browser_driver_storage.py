@@ -455,6 +455,17 @@ class TunnelContext:
             await self._open_again(page, obs, url)
         return await self.visit(url, steps, seconds=2 * self.probe.page_seconds)
 
+    async def _to_empty(self, page) -> None:
+        """To our empty page. The page a logout leads to may only now arrive and take our step's place: then once more."""
+        for left in (2, 1, 0):
+            try:
+                await page.goto(self.probe.empty_url, timeout=self.probe.page_seconds * 1000)
+                return
+            except Exception as e:  # boundary: any other error goes on to the visit's own handler
+                if not left or "interrupted by another navigation" not in str(e):
+                    raise
+            await page.wait_for_load_state("load", timeout=self.probe.page_seconds * 1000)
+
     async def _back(self, page) -> bool:
         """One step back; False when the browser shows its own error page there. It does so for the answer of a POST, the
         logout, that it did not keep and does not ask for twice; the account's page lies behind it."""
@@ -474,7 +485,7 @@ class TunnelContext:
         """By the back button, then in a new tab; the first way that does not ask the target counts."""
         wanted = url.split("#", 1)[0]
         obs.account = obs.account or set(obs.lines)
-        await page.goto(self.probe.empty_url, timeout=self.probe.page_seconds * 1000)
+        await self._to_empty(page)
 
         async def tried(way: str, at) -> bool:
             await self.settle(at)
