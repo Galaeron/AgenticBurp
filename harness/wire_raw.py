@@ -266,31 +266,30 @@ def _admit(send: _Send) -> None:
     send.headers = marker.apply_pairs(headers)
 
 
-async def _reserve(ctx: "RunContext", sends: list[_Send], carried: int = 0) -> None:
-    """Step 5: pace each request on its origin, then reserve the budget for all, and for the `carried` ones hidden in their bodies."""
-    for send in sends:
+async def _reserve(ctx: "RunContext", sends: list[_Send], hidden: tuple[WireRequest, ...] = ()) -> None:
+    """Step 5: pace each request on its origin, then reserve the budget for all. A `hidden` one, in the body of another,
+    is a request here as well."""
+    capability = sends[0].capability
+    for request in (*(send.request for send in sends), *hidden):
         if getattr(ctx.budget, "remaining", None) != 0 and not global_throttle.pacing_exempt(ctx):
-            await global_throttle.acquire_origin(ScopePolicy.origin_of(send.request.url),
-                                                 capability=send.capability)
+            await global_throttle.acquire_origin(ScopePolicy.origin_of(request.url), capability=capability)
     if ctx.cancel.cancelled:
         raise _Refused("cancelled", "run cancelled")
-    n = len(sends)
-    label = sends[0].capability
+    n = len(sends) + len(hidden)
     admission = getattr(ctx, "admission", None)
     if admission is not None:       # an unsafe agent run: each request is admitted as it leaves
-        for i, send in enumerate(sends):
-            refused = await admission.admit(send.request.method, send.request.url, send.headers,
-                                            send.request.body, capability=send.capability,
-                                            identity=send.session_ref or "")
+        asked = [(send.request, send.headers, send.session_ref or "") for send in sends] + [(h, list(h.headers), "") for h in hidden]
+        for i, (request, headers, identity) in enumerate(asked):
+            refused = await admission.admit(request.method, request.url, headers, request.body, capability=capability,
+                                            identity=identity)
             if refused is not None:
                 admission.give_back(i)
                 raise _Refused(refused.outcome, refused.reason, "not_admitted")
-    ok = (ctx.budget.reserve(n + carried, label=label) if hasattr(ctx.budget, "by_label")
-          else ctx.budget.reserve(n + carried))
+    ok = ctx.budget.reserve(n, label=capability) if hasattr(ctx.budget, "by_label") else ctx.budget.reserve(n)
     if not ok:
         if admission is not None:
             admission.give_back(n)
-        raise _Refused("budget_exhausted", f"request budget cannot cover {n + carried} request(s)")
+        raise _Refused("budget_exhausted", f"request budget cannot cover {n} request(s)")
 
 
 def _record(send: _Send, outcome: ExecutionOutcome) -> ExecutionOutcome:
@@ -561,6 +560,11 @@ def _request_line(req: WireRequest) -> bytes:
     return f"{req.method.upper()} {parts.path or '/'}{'?' + parts.query if parts.query else ''} HTTP/1.1".encode("latin-1", "replace")
 
 
+def carried(request: WireRequest, hidden: tuple[WireRequest, ...]) -> tuple[WireRequest, ...]:
+    """Those of `hidden` that are in the body of `request`: they reach the target, so each is a request of its own."""
+    return tuple(h for h in hidden if _request_line(h) in request.body)
+
+
 class KeptConnection:
     """One connection that carries requests one after the other, each answered before the next.
 
@@ -591,7 +595,7 @@ class KeptConnection:
                    held: bytes = b"", hold: float = 0.0) -> WireResult:
         """One request and its answer. `held`: the end of the body, written only after the answer came or
         `hold` seconds passed; `dispatch["early"]` says whether the answer came before it. `hidden`: requests that must be
-        allowed before this one goes out; each that is in its body counts in the budget."""
+        allowed before this one goes out; each that is in its body is paced, admitted and counted like a request of its own."""
         async with origin_quiet.together(self.ctx, request.url):
             return await self._send(request, hidden, held, hold)
 
@@ -612,7 +616,7 @@ class KeptConnection:
             if self._writer is None:
                 await self._connect(request.url)
                 self.origin = origin
-            await _reserve(self.ctx, [send], sum(_request_line(h) in request.body for h in hidden))
+            await _reserve(self.ctx, [send], carried(request, hidden))
         except _Refused as r:
             refused = _refuse_all([send], r)
             if r.artifact_outcome == MODE_NOT_H2:
@@ -722,6 +726,14 @@ class KeptConnection:
                     return WireResponse(status, headers, _decoded(bytes(body), headers))
             self._writer.write(conn.data_to_send())
             await self._writer.drain()
+
+    async def renew(self) -> None:
+        """When the server has ended the connection, the next send opens a new one."""
+        if self.usable and not (self._reader is not None and self._reader.at_eof()):
+            return
+        await self.close()
+        self._reader = self._writer = self._h2 = None
+        self.usable = True
 
     async def empty(self, seconds: float = 0.2) -> int:
         """Read what is still on the connection and throw it away; how many bytes came that belong to no request."""

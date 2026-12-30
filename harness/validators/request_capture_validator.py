@@ -159,7 +159,11 @@ class RequestCaptureValidator(DesyncLeg):
 
     async def _ordinary(self, sends: Desync, marks: Marks, at: Any, marked: WireRequest, shown: bool) -> Any:
         """The marked request answered in the ordinary way: with the marker only where the address itself shows it."""
-        got = await sends.send(at, marked)
+        for _ in range(2):      # once more when the server ended the connection just as we asked
+            await at.renew()
+            got = await sends.send(at, marked)
+            if got.response is not None or got.error.startswith("timeout"):
+                break
         self._stop_if_strange(marks)
         if got.response is None or self._seen(got) is not shown:
             raise Stopped("the marked request is not answered the same way each time")
@@ -185,7 +189,8 @@ class RequestCaptureValidator(DesyncLeg):
             base = await self._ordinary(sends, marks, other, marked, False)
             async with sends.open(status_only) as ours:
                 await sends.send(ours, (way.cut if real else way.whole)(sends.url, hidden), hidden=(WireRequest("GET", sends.url),))
-                got = await sends.send(other, marked) if other.usable else base
+                await other.renew()     # a front server may end a connection at any time; another one of ours serves as well
+                got = await sends.send(other, marked)
         self._stop_if_strange(marks)
         return self._seen(got), base, got
 
@@ -205,16 +210,18 @@ class RequestCaptureValidator(DesyncLeg):
                 await self._ordinary(sends, marks, ours, WireRequest("GET", sends.url), False)
                 touched, ours.screen = True, status_only
                 carrier = (way.cut if real else way.whole)(sends.url, hidden_get(sends.url, name, whole=True))
+                await ours.renew()
                 await sends.send(ours, carrier, hidden=(WireRequest("GET", address(sends.url, name)),))
                 ours.screen = marks.screen
-                if other.usable:
-                    await sends.send(other, marked)
-                got = await sends.read(ours) if ours.usable else None
+                await other.renew()
+                await sends.send(other, marked)
+                await ours.renew()
+                got = await sends.read(ours)
             self._stop_if_strange(marks)
         finally:
             if real and touched:
                 await self._repair(sends, marks, way)
-        return got is not None and self._seen(got), base, got
+        return self._seen(got), base, got
 
     async def _repair(self, sends: Desync, marks: Marks, way: Way) -> None:
         """End the connection behind, with the answer that is one too many on it, and look at the page again."""

@@ -1,11 +1,13 @@
 """The checks for two servers that cut a request differently (validators/desync_leg.py), against a front server and a
 server behind it on 127.0.0.1. Another client asks through the same front server all the while."""
 import asyncio
+import itertools
 import random
 import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import urlsplit
 
 from harness import run_context, traffic_marker, wire_raw
 from harness.models import Finding, HttpExchange
@@ -299,10 +301,19 @@ class CaptureTests(DesyncCase):
         self.assertEqual(pair.seen, [])
 
 
+    def test_a_connection_the_front_server_ends_is_opened_anew(self):
+        for every in (2, 3):
+            for flaws, status in (("shows_agent", "not_confirmed"), ("length_only shows_agent", "confirmed")):
+                answers = itertools.count()
+                pair = self.pair(flaws, upstream="shared", closes=lambda answer, n=answers, every=every: next(n) % every == 0)
+                result = self.judge(RequestCaptureValidator, pair)
+                self.assertEqual(result.status, status, (every, flaws, result.summary))
+
+
 class KeptConnectionTests(DesyncCase):
-    def send(self, run, *requests, capability="desync_length", **kw):
+    def send(self, run, *requests, capability="desync_length", acquire=_no_wait, **kw):
         async def go():
-            with mock.patch.object(run_context.global_throttle, "acquire_origin", _no_wait):
+            with mock.patch.object(run_context.global_throttle, "acquire_origin", acquire):
                 async with KeptConnection(run, capability=capability, case_ref="f1") as at:
                     out = [await at.send(r, **kw) for r in requests]
                 await run.aclose()
@@ -323,15 +334,47 @@ class KeptConnectionTests(DesyncCase):
             self.assertFalse(got.executed)
         self.assertEqual(pair.front.accepted, 0)
 
-    def test_a_hidden_request_counts_in_the_budget(self):
-        pair, run = self.pair("ignores_length"), run_for("desync_length")
+    def test_a_hidden_request_counts_as_a_request_everywhere(self):
+        pair, asked, paced = self.pair("ignores_length"), [], []
         url = pair.base + "/hrsa"
         body = "GET /hrsa HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode()
-        self.send(run, WireRequest("POST", pair.base + "/cart", (("Content-Length", str(len(body))),), body), hidden=(WireRequest("GET", url),))
-        self.assertEqual(run.budget.used, 2)
-        # One that is not in the body is asked about only.
-        self.send(run, WireRequest("POST", pair.base + "/cart", (("Content-Length", "1"),), b"x"), hidden=(WireRequest("GET", url),))
-        self.assertEqual(run.budget.used, 3)
+        carrier = WireRequest("POST", pair.base + "/cart", (("Content-Length", str(len(body))),), body)
+        without = WireRequest("POST", pair.base + "/cart", (("Content-Length", "1"),), b"x")     # it is asked about only
+        hidden = (WireRequest("GET", url),)
+
+        class Admission:
+            back, refuses = 0, ""
+
+            async def admit(self, method, url, headers=None, body=None, **_kw):
+                asked.append((method, urlsplit(url).path))
+                return SimpleNamespace(outcome="blocked", reason="no") if self.refuses in url and self.refuses else None
+
+            def give_back(self, sends=1):
+                self.back += sends
+
+        async def acquire(origin, **_kw):
+            paced.append(origin)
+        for request, count in ((carrier, 2), (without, 1)):
+            run = run_for("desync_length")
+            run.admission = Admission()
+            asked.clear(), paced.clear()
+            self.send(run, request, hidden=hidden, acquire=acquire)
+            self.assertEqual((run.budget.used, asked, paced), (count, [("POST", "/cart"), ("GET", "/hrsa")][:count], [pair.base] * count))
+        before, run = len(pair.seen), run_for("desync_length")
+        run.admission = Admission()
+        run.admission.refuses = "/hrsa"         # a no to the hidden one holds the other back too
+        [got] = self.send(run, carrier, hidden=hidden)
+        self.assertEqual((got.executed, len(pair.seen), run.budget.used, run.admission.back), (False, before, 0, 1))
+
+    def test_the_checks_own_limit_counts_a_hidden_request(self):
+        pair = self.pair("ignores_length")
+        result = self.judge(DesyncLengthValidator, pair, early_answer=False)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        short = self.judge(DesyncLengthValidator, pair, early_answer=False, max_requests=60)
+        self.assertEqual(short.status, "inconclusive", short.summary)
+        self.assertLessEqual(self.ctx.budget.used, 60)
+        self.assertGreaterEqual(self.ctx.budget.used, 59)
+        self.assertIn("max_requests", short.summary)
 
     def test_a_refused_request_is_no_write_and_the_ceiling_holds(self):
         pair, run = self.pair(), run_for("desync_length", ceiling=2)

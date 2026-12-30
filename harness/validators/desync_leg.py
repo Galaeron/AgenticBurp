@@ -197,14 +197,15 @@ class Desync:
     async def send(self, at: KeptConnection, request: WireRequest, *, hidden: tuple[WireRequest, ...] = (),
                    held: bytes = b"", hold: float = 0.0) -> Any:
         """The wire result of one request; it may have no answer. Raises Stopped when it was not sent."""
-        if self.sent >= self.settings.max_requests:
+        count = 1 + len(wire_raw.carried(request, hidden))
+        if self.sent + count > self.settings.max_requests:
             raise Stopped(f"the limit of {self.settings.max_requests} requests was reached (max_requests)")
         got = await at.send(request, hidden=hidden, held=held, hold=hold)      # `at` holds the finding it counts for
         if not got.executed:
             from harness import guardrails
             kind = NotHttp2 if got.mode == wire_raw.MODE_NOT_H2 else Stopped
             raise kind(f"a request was not sent ({got.error})", guardrails.from_outcome(got.outcomes[0]))
-        self.sent += 1
+        self.sent += count
         self.writes += request.method != "GET"
         if got.response is not None and got.response.status in (429, 503):
             raise Stopped(f"the target answered {got.response.status}")
