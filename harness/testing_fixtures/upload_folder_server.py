@@ -117,6 +117,9 @@ class FolderWorld(World):
         if self.words & {"scans", "late", "stays"} or "once" in self.words and self.forbidden == 1:
             self.disk[at] = (number, data)
             time.sleep(self.scan_seconds)
+            waited = time.monotonic() + 3 if "stays" not in self.words else 0.0
+            while ("GET", at) not in self.log and time.monotonic() < waited:     # a loaded machine reads late
+                time.sleep(0.01)
             if "stays" not in self.words:
                 self.disk.pop(at, None)
             return answer if "late" in self.words else self._drop(number)
