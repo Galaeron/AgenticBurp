@@ -263,7 +263,7 @@ class WithoutStarting(unittest.TestCase):
                 (Path(folder) / name).write_bytes(data)
             patch = Path(folder) / "p.diff"
             patch.write_bytes(judge.diff(files, patched).encode())
-            subprocess.run(["git", "apply", str(patch)], cwd=folder, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "core.autocrlf=false", "apply", str(patch)], cwd=folder, check=True, capture_output=True)
             self.assertEqual({name: (Path(folder) / name).read_bytes() for name in files}, patched)
 
     def test_where_a_value_goes(self):
@@ -427,9 +427,10 @@ class Writing(unittest.TestCase):
                     contextlib.redirect_stderr(said):
                 self.assertEqual(command.main(["write", str(result), "--out", str(out)]), 0)
                 with mock.patch.object(sandbox, "in_containers", lambda copy, commands: on_this_machine(copy)):
-                    self.assertEqual(command.main(["try", str(out), "--value", "one"]), 0 if os.name != "nt" else 1)
+                    self.assertEqual(command.main(["try", str(out), "--value", "one"]), 0)
                 self.assertEqual(command.main(["pull-request", str(out)]), 1)
             kept = json.loads((out / "fix.json").read_text(encoding="utf-8"))
+            self.assertEqual((out / "patch.diff").read_bytes(), kept["diff"].encode())      # no other ends of lines on Windows
             with self.assertRaisesRegex(ValueError, "not in the question"):
                 judge.patched_only([*kept["edits"], {"file": "data/a.txt", "old": "kept", "new": "x"}], {"app.py"})
             self.assertEqual({p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}, FILES)
@@ -523,7 +524,9 @@ class PullRequests(unittest.TestCase):
             branch = pull_request.propose(self.fix(), "me/shop", True).branch
             self.assertEqual(git("show", f"{branch}:app.py", cwd=bare).encode(), judge.apply(FILES, GOOD)["app.py"])
             self.assertEqual(git("show", "main:app.py", cwd=bare).encode(), FILES["app.py"])
-            self.assertEqual((Path(folder) / "said").read_text(encoding="utf-8").count("pr create --repo me/shop"), 1)
+            said = (Path(folder) / "said").read_text(encoding="utf-8")
+            self.assertEqual(said.count("pr create --repo me/shop"), 1)
+            self.assertRegex(said, r"repo clone me/shop .*-c core\.autocrlf=false")
 
     def test_nothing_else_calls_it(self):
         root = Path(__file__).parent
@@ -541,7 +544,7 @@ class ChangedCode(unittest.TestCase):
     def history(self, files):
         with tempfile.TemporaryDirectory() as folder:
             for name, text in files.items():
-                (Path(folder) / name).write_text(text, encoding="utf-8")
+                (Path(folder) / name).write_text(text, encoding="utf-8", newline="\n")
             for args in (("init", "-q"), ("add", "."), ("commit", "-qm", "a")):
                 subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a.test", *args], cwd=folder, check=True, capture_output=True)
             yield Path(folder)

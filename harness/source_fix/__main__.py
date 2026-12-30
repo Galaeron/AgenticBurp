@@ -78,7 +78,7 @@ async def _write(args: argparse.Namespace, settings: Any) -> int:
     others = [p for other in rows if other is not row for p in places(other) if p not in places(row)]
     (out / "fix.json").write_text(json.dumps({"kind": finding.kind, "host": finding.host, "finding": row, "edits": [vars(e) for e in edits], "why": why, "diff": text, "verdict": {},
                                               "others": others}, indent=1), encoding="utf-8")
-    (out / "patch.diff").write_text(text, encoding="utf-8", errors="surrogateescape")
+    (out / "patch.diff").write_bytes(text.encode("utf-8", "surrogateescape"))      # the ends of its lines as they are, on Windows too
     print(f"{text}\nWritten: {out / 'patch.diff'}. No file of the source was changed. Whether it is a fix is not known yet: python -m harness.source_fix try {out}")
     return 0
 

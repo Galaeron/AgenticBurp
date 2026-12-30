@@ -136,11 +136,12 @@ def confirmed(proposal: Proposal, public: bool | None, answers: TextIO, screen: 
 
 
 def open_it(proposal: Proposal) -> str:
-    """Clone, apply, commit, push a new branch, open the request; its address."""
+    """Clone, apply, commit, push a new branch, open the request; its address. No setting of this machine
+    changes the ends of lines, so the commit holds the patch and nothing else."""
     with tempfile.TemporaryDirectory(prefix="harness-fix-") as outer:
         folder, patch = str(Path(outer) / "clone"), Path(outer) / "fix.diff"
         patch.write_bytes(proposal.diff.encode("utf-8", "surrogateescape"))
-        _run("gh", "repo", "clone", proposal.repository, folder, "--", "--depth", "1", "--quiet")
+        _run("gh", "repo", "clone", proposal.repository, folder, "--", "--depth", "1", "--quiet", "-c", "core.autocrlf=false")
         quiet = ("git", "-c", f"core.hooksPath={os.devnull}", "-C", folder)
         _run(*quiet, "checkout", "--quiet", "-b", proposal.branch)
         _run(*quiet, "apply", "--index", str(patch))
