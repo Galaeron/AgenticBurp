@@ -53,7 +53,7 @@ Each new module in its own process: test_iterative_workers 14, test_backup_model
 test_run_steering 10, test_web_search 10, test_planted_secrets 11, test_unsafe_agent_scripts 10,
 test_function_fuzz 8. One worker: 12 prompts and 8 requests of a loopback sweep are identical to `f634a3a`
 (compared once by hash; the request list is pinned in the test). ruff, mypy, import rules, error policy, history
-references and the settings stub pass. Smoke and the full suite: see the last lines.
+references and the settings stub pass. Smoke and the full suite: last lines.
 
 ## Changelog lines
 - Several iterative agents at once, and backup models by role (P46).
@@ -62,4 +62,8 @@ references and the settings stub pass. Smoke and the full suite: see the last li
 - Scripts an agent writes on practice targets, and fuzzing a pure function in the sandbox (P49).
 
 ## Full suite
-Running on the final state; the result is added here.
+Linux, Python 3.14, on `2a48469`: smoke exit 0. `python -m harness.suite full --strict-skips` exit 1: 813 modules, 12351
+tests, 10 skipped, 2 modules failed (`test_api_contract`, `test_server_routes_unsafe_agent`): `api/openapi.json` lacked the
+two steering routes. The evaluation tests passed (445 and 60). The document was then written anew by
+`python -m harness.api_contract` (177 lines added, none removed); both modules and every other module that reads it pass.
+The whole suite was not run again after that one file. Not run: Windows, Docker, the Java extension.

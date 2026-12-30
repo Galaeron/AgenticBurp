@@ -4674,6 +4674,41 @@
         "title": "StageOutcome",
         "type": "object"
       },
+      "SteerRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "default": 0,
+            "title": "Agent",
+            "type": "integer"
+          },
+          "endpoint": {
+            "default": "",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          },
+          "word": {
+            "enum": [
+              "hint",
+              "first",
+              "leave_out",
+              "stop_agent"
+            ],
+            "title": "Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "word"
+        ],
+        "title": "SteerRequest",
+        "type": "object"
+      },
       "StoredTestPlan": {
         "additionalProperties": true,
         "description": "GET /test-plans/{plan_id}: the stored plan row (store.get_test_plan),\nkeyed `plan_id` (a TestPlan's `id`), with its current status.",
@@ -7261,6 +7296,148 @@
           }
         },
         "summary": "Engagement Investigate Result"
+      }
+    },
+    "/engagement/{host}/investigate/{job_id}/steer": {
+      "get": {
+        "description": "The words given so far and the agents at work, by number.",
+        "operationId": "engagement_investigate_steering_engagement__host__investigate__job_id__steer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "host",
+            "required": true,
+            "schema": {
+              "title": "Host",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Engagement Investigate Steering Engagement  Host  Investigate  Job Id  Steer Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Engagement Investigate Steering"
+      },
+      "post": {
+        "description": "Give a running job one word: a hint, an endpoint to do first, an address to leave out, an agent to stop.",
+        "operationId": "engagement_investigate_steer_engagement__host__investigate__job_id__steer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "host",
+            "required": true,
+            "schema": {
+              "title": "Host",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SteerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Engagement Investigate Steer Engagement  Host  Investigate  Job Id  Steer Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Engagement Investigate Steer"
       }
     },
     "/engagement/{host}/leads": {
