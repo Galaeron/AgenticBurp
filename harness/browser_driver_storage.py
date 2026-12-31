@@ -42,6 +42,7 @@ _MAX_LINES = 400
 _MAX_STORED = 400
 _LOGOUT_SECONDS = 5.0
 _ANSWER_SECONDS = 5.0
+_WORKER_SECONDS = 8.0          # what a worker that has our script gets to answer, on a slow machine
 _PLAIN_NAME = re.compile(r"[A-Za-z_/][\w.:/-]{0,60}|\[\]")
 _LONG_WORD = re.compile(r"[A-Za-z0-9]{17,}|\d{5,}")
 _LOGOUT = re.compile(r"log[-_ ]?(?:out|off)|sign[-_ ]?out|abmelden|ausloggen|session/(?:end|destroy)|"
@@ -415,8 +416,8 @@ class TunnelContext:
         await self.tunnel.goto(page, self.probe.empty_url, timeout=self.probe.page_seconds * 1000, wait_until="load")
         return page
 
-    async def workers_say(self, page) -> list[dict]:
-        return await page.evaluate(_ASK_WORKERS_JS, [self.probe.key, 1000])
+    async def workers_say(self, page, seconds: float = 1.0) -> list[dict]:
+        return await page.evaluate(_ASK_WORKERS_JS, [self.probe.key, int(seconds * 1000)])
 
     # -- a logout, and what is left ----------------------------------------------------
 
@@ -621,16 +622,20 @@ class StorageProbe:
 
     # -- the worker --------------------------------------------------------------------
 
-    async def worker_of(self, url: str, headers: dict, script: str = "") -> StorageObservation:
+    async def worker_of(self, url: str, headers: dict, script: str = "", *, carries: bool = False
+                        ) -> StorageObservation:
         """Which workers live in a fresh context after `url` was opened, or (`script`) after an empty page
-        of the origin registered that address; each is asked for our mark."""
+        of the origin registered that address; each is asked for our mark. A worker that says nothing is asked
+        again, for longer, when it may be ours: our script was fetched, or `script` carries it itself."""
         context = await self.context(headers)
 
         async def steps(page, obs: StorageObservation, seat: TunnelSeat) -> None:
             if script:
                 obs.refused = await page.evaluate(_REGISTER_JS, [script, 4000])
             obs.answers = await context.workers_say(page)
-        obs = await context.visit(self.empty_url if script else url, steps)
+            if (carries or obs.fetched) and obs.answers and not any(a["said"] for a in obs.answers):
+                obs.answers = await context.workers_say(page, _WORKER_SECONDS)
+        obs = await context.visit(self.empty_url if script else url, steps, seconds=self.page_seconds + 2 * _WORKER_SECONDS)
         if script and not obs.load_error:
             obs.requests_sent = max(1, obs.requests_sent)       # the empty page is ours; the worker may be cached
         return obs
