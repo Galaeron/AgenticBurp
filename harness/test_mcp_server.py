@@ -58,10 +58,17 @@ class ProcessTests(TeamWorld, unittest.TestCase):
     def talk(self, token, *messages, server=None):
         """(exit code, replies, standard error) of one process fed with `messages`."""
         env = {**os.environ, "PYTHONPATH": str(ROOT), TOKEN_ENV: token}
-        text = "".join((m if isinstance(m, str) else json.dumps(m)) + "\n" for m in messages)
+        text = b"".join(m if isinstance(m, bytes) else ((m if isinstance(m, str) else json.dumps(m)) + "\n").encode() for m in messages)
         done = subprocess.run([sys.executable, "-m", "harness.mcp_server", "--server", server or self.address], input=text,
-                              capture_output=True, text=True, encoding="utf-8", env=env, cwd=ROOT, timeout=60)
-        return done.returncode, [json.loads(line) for line in done.stdout.splitlines()], done.stderr
+                              capture_output=True, env=env, cwd=ROOT, timeout=60)
+        self.assertNotIn(b"\r", done.stdout)
+        return done.returncode, [json.loads(line) for line in done.stdout.splitlines()], done.stderr.decode("utf-8", "replace")
+
+    def test_bytes_that_are_no_text_do_not_end_it(self):
+        ping = {"jsonrpc": "2.0", "method": "ping"}
+        code, replies, _ = self.talk(self.reader_token, b"\xff\xfe\x81\n", b'{"jsonrpc": "2.0", "id": "\x81", "method": "ping"}\n',
+                                     json.dumps({**ping, "id": "\u00e9\u4e2d"}, ensure_ascii=False), {**ping, "id": 4})
+        self.assertEqual((code, [r["id"] for r in replies]), (0, [None, "\ufffd", "\u00e9\u4e2d", 4]))
 
     def call(self, number, name, **arguments):
         return {"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": {"name": name, "arguments": arguments}}

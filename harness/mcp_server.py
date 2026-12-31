@@ -16,6 +16,7 @@ into things by it. That mark is a help, not a wall: give the account no more tha
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import secrets
@@ -164,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
     except HarnessError as e:
         print(f"harness.mcp_server: not started: {e}", file=sys.stderr)
         return 2
+    for stream in (sys.stdin, sys.stdout):      # the protocol's encoding, whatever this machine's is
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")
     McpServer(client, account["role"]).serve(sys.stdin, sys.stdout)
     return 0
 

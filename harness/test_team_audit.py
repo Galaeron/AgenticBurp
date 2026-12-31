@@ -7,7 +7,10 @@ from unittest.mock import patch
 
 from harness import events_audit_chain, store, team_accounts, team_audit
 from harness.server_team_table import OWNER, ROUTES
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.team_world import ACME, BETA, MARK, SOON, TeamWorld
+
+setUpModule, tearDownModule = module_temp_store()
 
 
 class AuditTests(TeamWorld, unittest.TestCase):

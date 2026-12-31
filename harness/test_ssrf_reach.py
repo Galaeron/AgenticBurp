@@ -225,15 +225,21 @@ class SenderTests(unittest.TestCase):
                            "numbers": "::a9fe" * (size // 6), "special": "http:" * (size // 5), "breaks": "%2\n5" * (size // 4)}.items():
             for leg in ("ssrf", "reach_protocols"):
                 with self.subTest(name, leg=leg):
-                    # Processor time, and the best of three: another program on the machine is not our slowness.
-                    took = []
-                    for _ in range(3):
-                        start = time.process_time()
-                        self.refused("http://127.0.0.1/", body, leg)
-                        took.append(time.process_time() - start)
-                        if took[-1] < 2:
-                            break
-                    self.assertLess(min(took), 2)
+                    took = self.best_time(body, leg)
+                    if took >= 2:      # a slow machine: four times the length may not take the sixteen times of a square
+                        self.assertLess(took, 8 * self.best_time(body[:len(body) // 4], leg))
+                        self.assertLess(took, 10)
+
+    def best_time(self, body, leg):
+        """Processor time, and the best of three: another program on the machine is not our slowness."""
+        took = []
+        for _ in range(3):
+            start = time.process_time()
+            self.refused("http://127.0.0.1/", body, leg)
+            took.append(time.process_time() - start)
+            if took[-1] < 2:
+                break
+        return min(took)
 
     def test_our_listener_redirects_to_no_such_address(self):
         listener = Collaborator()

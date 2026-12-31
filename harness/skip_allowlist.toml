@@ -96,9 +96,19 @@ tests = [
     "harness.test_source_fix.PullRequests.test_against_a_bare_repository",
 ]
 platforms = ["win32"]
-reason = "the application under test runs in a Linux container, so its commands and the stand-ins for docker and gh are those of a POSIX shell"
+reason = "the commands are those of a POSIX shell"
+
+[[skip]]
+tests = ["harness.test_team_accounts.AccountTests.test_the_file_is_the_operators_alone_and_is_refused_when_it_is_not"]
+platforms = ["win32"]
+reason = "POSIX file modes; Windows sets a DACL for the user alone"
+
+[[skip]]
+tests = ["harness.test_team_audit.AuditTests.test_the_file_is_the_operators_alone"]
+platforms = ["win32"]
+reason = "POSIX file modes"
 
 [[skip]]
 tests = ["harness.test_source_map.TheFolder.test_names_of_a_hostile_folder_say_nothing_in_the_report"]
 platforms = ["win32"]
-reason = "Windows has no file name with such signs"
+reason = "this file system takes no such name"

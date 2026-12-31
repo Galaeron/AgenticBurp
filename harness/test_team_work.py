@@ -5,7 +5,10 @@ import threading
 import unittest
 
 from harness import report_generator, store, team_accounts, team_work
+from harness.testing_fixtures.fake_store import module_temp_store
 from harness.testing_fixtures.team_world import ACME, BETA, NOBODY, SOON, TeamWorld, bearer
+
+setUpModule, tearDownModule = module_temp_store()
 
 
 class SharedWorkTests(TeamWorld, unittest.TestCase):
