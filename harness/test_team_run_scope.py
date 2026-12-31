@@ -215,10 +215,11 @@ class ScopeTests(TeamWorld, unittest.TestCase):
         started = self.start(self.tester).json()
         self.last_run()
         self.assertIsNone(started["manifest_path"])
+        folder = json.dumps(str(self.output))[1:-1]      # as an answer writes it: a Windows path has backslashes
         for path in (f"/engagement/{ACME}/investigate", f"/engagement/{ACME}/investigate/{started['job_id']}", "/ui/api/runs",
                      f"/ui/api/runs/{started['job_id']}"):
-            self.assertNotIn(str(self.output), self.client.get(path, headers=self.tester).text, path)
-        self.assertIn(str(self.output), self.client.get(f"/engagement/{ACME}/investigate", headers=self.owner).text)
+            self.assertNotIn(folder, self.client.get(path, headers=self.tester).text, path)
+        self.assertIn(folder, self.client.get(f"/engagement/{ACME}/investigate", headers=self.owner).text)
 
 
 class NoteTests(TeamWorld, unittest.TestCase):

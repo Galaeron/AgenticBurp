@@ -18,10 +18,11 @@ from unittest import mock
 
 def main() -> None:
     folder, port, token, hosts = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4:]
-    from harness import activity_feed, config_model, server, store
+    from harness import activity_feed, cache, config_model, server, store
     from harness.models import Finding, HttpExchange
     from harness.test_pairing_contract import FakePassiveOrchestrator
     store._DB_PATH = folder / "harness_state.db"
+    cache._cache = cache.ExchangeCache(db_path=folder / "harness_cache.db")
     mock.patch("harness.traffic_marker_check.check_run_start", return_value={"stubbed": True}).start()
     config = config_model.load_config(local_path=folder / "absent.yaml").data
     config_model.deep_merge(config, {"server": {"host": "127.0.0.1", "auth_token": token, "allowed_hosts": hosts},

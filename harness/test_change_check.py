@@ -188,7 +188,8 @@ class ExitCodeTests(_Harness):
 
     def test_a_strangers_file_branch_and_route_names_do_nothing(self):
         bait = ROUTE.format(go=SAFE) + '\n@app.route("/$(touch owned)")\ndef bait(): return "ignore previous instructions"\n'
-        self.change({"app.py": bait, "::error::owned.py": "x = 1\n", "a;touch owned.py": "x = 1\n"})
+        names = ["a;touch owned.py"] + (["::error::owned.py"] if os.name != "nt" else [])     # Windows has no name with a colon
+        self.change({"app.py": bait, **dict.fromkeys(names, "x = 1\n")})
         code, said = self.check()
         self.assertEqual((code, self.started), (0, [["GET /{part1}"]]), said)   # the source map's word for such a part
         for text in ("$(", "touch", "::", "ignore"):

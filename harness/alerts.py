@@ -222,7 +222,7 @@ class Alerts:
         if not self._cfg.on_new_issue:
             return
         newest = store.newest_confirming_proof_at()
-        if newest <= max(run.seen_proof, run.started_at):
+        if newest == run.seen_proof or newest < run.started_at:     # equal to the start: a clock with coarse steps
             return
         lines = self._new_lines(run, self._proven(run))
         run.seen_proof = newest
