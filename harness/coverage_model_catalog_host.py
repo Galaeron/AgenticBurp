@@ -1,4 +1,5 @@
-"""Catalog rows of the checks beside the application (validators.service_exposure, validators.leaked_key).
+"""Catalog rows of the checks beside the application (validators.service_exposure,
+validators.leaked_key, validators.setting_audit).
 
 Part of harness.coverage_model_catalog; import CHECK_CATALOG from harness.coverage_model.
 """
@@ -36,4 +37,19 @@ HOST_ROWS: tuple[Check, ...] = (
                           "Review Webpage Content for Information Leakage"),
           ),
           specific_classes=("leaked_key", "leaked key")),
+    # settings of a cloud account, a cluster or a container engine (P41, P42), read with a login of the client's.
+    Check("AV-SETTING-01", "Setting of a cloud account or cluster that breaks a rule",
+          Phase.ENDPOINT, "insecure_setting", _outside_application_only, "setting_audit",
+          "With an account that can only read, compare who it belongs to with the engagement terms, then read "
+          "the provider's settings; confirm when a setting breaks its rule in two reads and the provider "
+          "refuses the same question with a made-up login.",
+          "Configuration and deployment",
+          external_refs=(
+              ExternalRef("CWE", "CWE-732", "https://cwe.mitre.org/data/definitions/732.html",
+                          "Incorrect Permission Assignment for Critical Resource"),
+              ExternalRef("WSTG", "WSTG-CONF-11",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/11-Test_Cloud_Storage",
+                          "Test Cloud Storage"),
+          ),
+          specific_classes=("insecure_setting", "insecure setting")),
 )

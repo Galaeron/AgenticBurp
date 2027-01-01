@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import secrets
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from harness.browser_driver_storage import insert_at
 from harness.run_context_scope import ScopePolicy
@@ -147,13 +147,20 @@ async def service_worker(v: Any, s: Any):
         return await s.take(s.probe.worker_of(url, s.headers))
 
     async def registered(url: str):
-        return await s.take(s.probe.worker_of(s.exchange.url, s.headers, url))
+        return await s.take(s.probe.worker_of(s.exchange.url, s.headers, url, carries=body in unquote(url)))
+    silent = ""         # an input whose worker has our script and never answered
+
+    def ours_and_silent(obs, url: str) -> bool:
+        return (body in unquote(url) and bool(obs.answers)) or (
+            bool(obs.fetched) and any(ours in unquote(a.get("script", "")) for a in obs.answers))
     # An address of the page itself that decides about the worker: a link is enough.
     for name, _value in parse_qsl(urlsplit(s.exchange.url).query, keep_blank_values=True)[:MAX_INPUTS]:
         url = reading.with_value(s.exchange.url, name, ours)
-        if _speaks(await opened(url), value):
+        if _speaks(obs := await opened(url), value):
             return await _worker_proof(v, s, opened, url, s.exchange.url, value, known, first, by_link=True, what=(
                 f"the parameter {name!r} of {_where(s.exchange.url)}"))
+        if ours_and_silent(obs, url):
+            silent = f"the parameter {name!r} of {_where(s.exchange.url)}"
     # The worker's own address, or a JSONP address: a script on the page has to register it.
     tries = [(reading.with_value(script, n, ours), f"the parameter {n!r} of {_where(script)}")
              for n, _ in parse_qsl(urlsplit(script).query, keep_blank_values=True)[:MAX_INPUTS]]
@@ -161,8 +168,12 @@ async def service_worker(v: Any, s: Any):
               for u, n in reading.jsonp_addresses([s.exchange, *captured(s.run)])
               if ScopePolicy.origin_of(u) == ScopePolicy.origin_of(s.exchange.url)]
     for url, what in tries:
-        if _speaks(await registered(url), value):
+        if _speaks(obs := await registered(url), value):
             return await _worker_proof(v, s, registered, url, script, value, known, first, by_link=False, what=what)
+        if ours_and_silent(obs, url):
+            silent = what
+    if silent:
+        return v._open(WORKER, f"by {silent} the service worker loaded a script of ours, and it never answered", known)
     return v._nothing(WORKER, "no address in scope that was tried puts a script of ours into the site's service worker",
                       known, control_outcome="control_held")
 

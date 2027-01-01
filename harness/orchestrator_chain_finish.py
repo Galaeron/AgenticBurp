@@ -568,14 +568,15 @@ class ChainFinishMixin:
     def _finish_result(self, args, disc, legs, wl, rounds_out, cov, *, health, chains, coverage,
                        final_report, server_errors, projection, dispositions,
                        experiment_final_pass) -> dict:
-        from harness import model_cost, planted_secrets, run_steering
+        from harness import model_cost, planted_secrets, run_focus, run_steering, source_stage
         return {
             "assessment": health,
-            "findings": collect_result_findings(disc.state, args.base_url, [
+            "findings": source_stage.name_places(collect_result_findings(disc.state, args.base_url, [
                 *projection["findings"], *((legs.public_backends or {}).get("findings") or ()),
                 *((legs.platform_packs or {}).get("findings") or ()),
                 *((legs.outside_tools or {}).get("findings") or ()),
-                *((legs.engagement_extras or {}).get("findings") or ())]),
+                *((legs.source or {}).get("findings") or ()),
+                *((legs.engagement_extras or {}).get("findings") or ())]), disc.source, args.base_url),
             **wl._resume_report(),
             "summary": disc.state.summary(),
             "worklist": disc.state.result_worklist(50),
@@ -588,6 +589,7 @@ class ChainFinishMixin:
             "crawl_loop": {**self._finish_crawl_loop(args, disc, wl, final_report),
                            **({"public_backends": legs.public_backends["report"]} if legs.public_backends else {}),
                            **({"platform_packs": legs.platform_packs["report"]} if legs.platform_packs else {}),
+                           **({"source": legs.source["report"]} if legs.source else {}),
                            **({"outside_tools": legs.outside_tools["report"]} if legs.outside_tools else {}),
                            **((legs.engagement_extras or {}).get("reports") or {})},
             # engagement.server_errors: the 5xx answers this run's own sends drew, and
@@ -628,6 +630,7 @@ class ChainFinishMixin:
                 args.run_context, legs._all_captured, disc._reviewed_captures, outcomes=wl.outcomes),
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
             **model_cost.result_of(args.run_context),
+            **run_focus.result_of(args.run_context, coverage),
             **run_steering.result_of(args.run_context), **planted_secrets.result_of(args.run_context),
             **(disc._knowledge.finish(disc.state, roles=args.roles, captures=legs._all_captured, coverage=coverage)
                if disc._knowledge is not None else {}),

@@ -15,7 +15,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel as _BaseModel, ConfigDict, Field, model_validator as _model_validator, StrictBool
 
 from harness.api_models import ActivitySnapshot, ModelsInfo, documented
-from harness import security
+from harness import security, server_team_views, team_access
 from harness.models import EffortStatus
 
 if TYPE_CHECKING:
@@ -207,8 +207,8 @@ def _add_pairing_telemetry_routes(srv: HarnessServer, router: APIRouter) -> None
         effective mutation token, including the ephemeral loopback credential.
         """
         expected = srv._mutation_token()
-        if not expected or not authorization or not secrets.compare_digest(
-                authorization, f"Bearer {expected}"):
+        if team_access.current() is None and (not expected or not authorization or not secrets.compare_digest(
+                authorization, f"Bearer {expected}")):
             raise HTTPException(status_code=401, detail="pairing credential missing or stale; reconnect")
         return {"status": "authenticated"}
 
@@ -376,8 +376,8 @@ def _add_activity_effort_routes(srv: HarnessServer, router: APIRouter) -> None:
         srv._require_read_auth(authorization)
         from harness import activity_feed
         if since <= 0:
-            return activity_feed.snapshot(limit=limit)
-        return activity_feed.since(since)
+            return server_team_views.activity(activity_feed.snapshot(limit=limit))
+        return server_team_views.activity(activity_feed.since(since))
 
     @router.get("/effort", response_model=EffortStatus)
     async def effort_status(authorization: str | None = Header(default=None)):

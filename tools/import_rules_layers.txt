@@ -100,6 +100,7 @@ harness.withheld_values
 harness.source_identity
 harness.stated_cookies
 harness.task_graph
+harness.team_access
 harness.telemetry
 harness.trust_fields
 harness.unlabelled_secrets
@@ -164,9 +165,11 @@ harness.knowledge
 harness.run_journal
 harness.self_ownership
 harness.store*
+harness.team_*
 
 [run]
 # The run's policy executor and every way it reaches the target.
+harness.proof_pictures
 harness.tool_artifacts
 harness.adaptive_pacing
 harness.admitted_socket
@@ -176,6 +179,7 @@ harness.ffuf_runner
 harness.outside_tools
 harness.outside_tools.contract
 harness.outside_tools.entries
+harness.outside_tools.garak
 harness.outside_tools.operator_reports
 harness.outside_tools.payload_rules
 harness.outside_tools.readers
@@ -308,12 +312,35 @@ harness.session_import*
 harness.app_files*
 harness.outside_tools.launch
 harness.outside_tools.stage
+harness.source_map*
+harness.source_stage
+harness.run_focus
+harness.source_tools*
+harness.source_fix*
 harness.platform_pack_run
+harness.setting_audits
+harness.setting_audits.contract
+harness.setting_audits.rules
+harness.setting_audits.calls
+harness.setting_audits.aws
+harness.setting_audits.azure
+harness.setting_audits.gcp
+harness.setting_audits.kubernetes
+harness.setting_audits.docker_engine
+harness.setting_audits.ways
+harness.setting_audits.prowler
+harness.setting_audits.trivy
+harness.setting_audits.run
 harness.engagement_extras
+harness.ai_applications_run
 harness.outside_names
 harness.public_backend_run
 harness.pivot_memory
 harness.plan_dispatch
+harness.alert_channels
+harness.alerts
+harness.report_formats*
+harness.terminal_recording
 harness.report_generator
 harness.report_negatives
 harness.report_sections
@@ -337,6 +364,9 @@ harness.start_lines
 [tooling]
 # Developer and CI entry points and test support: nothing imports them.
 harness.data_maintenance_cli
+harness.change_check
+harness.harness_client
+harness.mcp_server
 harness.chain_stage_patch
 harness.config_settings_gen
 harness.coverage_evidence_case

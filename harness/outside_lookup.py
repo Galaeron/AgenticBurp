@@ -23,6 +23,7 @@ class Answer:
     status: int
     headers: Mapping[str, str] = field(default_factory=dict)
     text: str = field(default="", repr=False)
+    raw: bytes = field(default=b"", repr=False)
 
 
 async def read(url: str, *, headers: Mapping[str, str] | None = None, seconds: float = 15.0,
@@ -37,7 +38,7 @@ async def read(url: str, *, headers: Mapping[str, str] | None = None, seconds: f
                     if len(body) > max_bytes:
                         raise LookupFailed("the answer is over the size limit")
                 return Answer(answer.status_code, {k.lower(): v for k, v in answer.headers.items()},
-                              body.decode("utf-8", "replace"))
+                              body.decode("utf-8", "replace"), body)
     except TimeoutError:
         raise LookupFailed("no answer in time") from None
     except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:

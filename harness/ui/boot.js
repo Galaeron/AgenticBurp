@@ -12,5 +12,6 @@
     for (const t of ["pointerup", "pointercancel"]) document.addEventListener(t, () => { S.pointerDown = false; }, true);
     show(S.token ? "runs" : "connection");
     UI.schedule();
+    if (S.token) UI.overview().catch(() => {});   // an account's role decides which tabs it has
   });
 })();

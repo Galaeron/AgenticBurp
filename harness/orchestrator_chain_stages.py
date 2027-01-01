@@ -101,6 +101,7 @@ class DiscoveryOut(_StageOutput):
     rc: Any = UNSET                            # role_crawl result: endpoints, captured, errors
     feature_caps: list = UNSET                 # set only when the feature crawl ran
     hidden_inputs: Any = UNSET                 # hidden_inputs' report; None when it is off
+    source: Any = UNSET                        # source_stage.SourceRun; None without engagement.source
     workflow_results: list = UNSET
     objective_task: Any = UNSET                # args.objective_task, else the run's
     discovery_max_endpoints: int | None = UNSET  # resolved from config when the call gave None
@@ -183,6 +184,7 @@ class LegsOut(_StageOutput):
     public_backends: Any = UNSET               # its report; None when it is off
     engagement_extras: Any = UNSET             # {check: report}, and their findings; None when all are off
     outside_tools: Any = UNSET                 # the tools' reports; None when they are off
+    source: Any = UNSET                        # the map's report and its leads; None without engagement.source
     _all_captured: list = UNSET
     _as_finding: Callable = UNSET
     _bind_stored: Callable = UNSET

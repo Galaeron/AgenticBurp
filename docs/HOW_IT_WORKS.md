@@ -101,6 +101,9 @@ The validators are registered in `ValidatorRegistry.__init__()`, each togglable.
   reach_filter (a way round the filter)
 - **Messages** (all default OFF, `validators.message_checks`): soap_action (the SOAPAction names one operation and the body another), xml_value (a
   value that ends its XML element and adds one), stream_event (a line break that makes an event of its own in a stream)
+- **Applications with a language model** (all default OFF, once a run): assistant_instructions (a planted value of the hidden instructions comes
+  back), prompt_canary with `documents` (an instruction in a document of the run's own is followed), assistant_tools (it calls our listener, or
+  reads for one account what another one owns), mcp_server (an MCP server lists its tools without a login)
 - **Finished flows:** oauth_flow (OAuth codes redeemed the wrong way, with accounts the run owns; switched on by `validators.oauth.complete_flows`, default OFF)
 - **One input read two ways:** type_confusion (a JSON value of another type), repeated_parameters (one name sent twice), parser_disagreement (a JSON field twice, two Content-Type headers, a path that climbs to another object); all default OFF
 - **Browser-driven:** browser_xss (headless execution), dom_xss (fragment-only taint), browser_messages (messages from other windows, moved requests, redirects by script; default OFF), client_injection (templates, prototypes, clobbered names, markup without script; default OFF), browser_isolation (what another website can click, read or tell; default OFF), browser_storage (credentials and account pages the browser keeps, script policy, service worker; default OFF)

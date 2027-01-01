@@ -320,6 +320,7 @@ async def _drive(srv: HarnessServer, run: AgentRun, *, captured: list[dict], res
         run.finished_at = _time.time()
         if run.handle.run_id and run.handle.run_id not in run.attempts:
             run.attempts.append(run.handle.run_id)
+        srv.alerts.run_ended(run.run_id, run.status, run.target_url)
 
 
 def _require_capacity(srv: HarnessServer) -> None:
@@ -329,6 +330,7 @@ def _require_capacity(srv: HarnessServer) -> None:
 
 def _launch(srv: HarnessServer, run: AgentRun, *, captured: list[dict], resume: Any) -> None:
     run.status, run.finished_at = _RUNNING, None
+    srv.alerts.run_started(run.run_id, run.target_url)
     run.task = asyncio.get_running_loop().create_task(
         _drive(srv, run, captured=captured, resume=resume))
 

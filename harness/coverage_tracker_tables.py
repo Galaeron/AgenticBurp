@@ -376,6 +376,11 @@ UNDRIVEN_ROW_CONFIRMATIONS: dict[str, str] = {
                         "endpoint; the row applies to no endpoint cell",
     "leaked_key": "runs once per engagement at the issuers the engagement terms name, never on a captured "
                   "endpoint; the row applies to no endpoint cell",
+    **{leg: "runs once per engagement on the target's assistant or MCP server (ai_applications_run), never on a "
+            "captured endpoint; the row applies to no endpoint cell"
+       for leg in ("assistant_instructions", "assistant_tools", "mcp_server", "prompt_canary")},
+    "setting_audit": "runs once per engagement on the accounts the engagement terms name, never on a captured "
+                     "endpoint; the row applies to no endpoint cell",
     "platform_packs": "runs once per engagement on the application's origin, never on a captured endpoint; "
                       "the row applies to no endpoint cell",
     "public_backends": "runs once per engagement on the hosted databases and file stores the run's "

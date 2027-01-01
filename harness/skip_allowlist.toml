@@ -61,3 +61,54 @@ tests = [
 ]
 platforms = ["win32"]
 reason = "the stand-in docker is a script; the process tree a cancel ends on Windows is covered by test_tool_process_lifecycle"
+
+[[skip]]
+tests = [
+    "harness.test_setting_audits_containers.Engine.test_containers",
+    "harness.test_setting_audits_containers.Engine.test_the_socket_is_an_account_that_writes",
+    "harness.test_setting_audits_containers.Engine.test_no_socket",
+    "harness.test_setting_audits_containers.Engine.test_reads",
+]
+platforms = ["win32"]
+reason = "a unix socket: the check itself runs on Linux and macOS alone"
+
+[[skip]]
+tests = [
+    "harness.test_source_fix.ChangedCode.test_a_hostile_repository_runs_nothing",
+    "harness.test_source_fix.FiltersAndRepairs.test_addresses",
+    "harness.test_source_fix.FiltersAndRepairs.test_commands",
+    "harness.test_source_fix.FiltersAndRepairs.test_errors_of_the_server_do_not_end_the_sends",
+    "harness.test_source_fix.FiltersAndRepairs.test_pages",
+    "harness.test_source_fix.FiltersAndRepairs.test_paths",
+    "harness.test_source_fix.FiltersAndRepairs.test_queries",
+    "harness.test_source_fix.FiltersAndRepairs.test_templates",
+    "harness.test_source_fix.InContainers.test_a_command_that_fails",
+    "harness.test_source_fix.InContainers.test_the_copy",
+    "harness.test_source_fix.InContainers.test_the_whole_way",
+    "harness.test_source_fix.IsItAFix.test_a_filter_of_one_payload_is_none",
+    "harness.test_source_fix.IsItAFix.test_a_repair_is_one",
+    "harness.test_source_fix.IsItAFix.test_an_application_that_does_not_start",
+    "harness.test_source_fix.IsItAFix.test_an_attack_that_never_worked_proves_nothing",
+    "harness.test_source_fix.IsItAFix.test_an_error_instead_is_none",
+    "harness.test_source_fix.IsItAFix.test_the_applications_tests_decide_too",
+    "harness.test_source_fix.IsItAFix.test_the_other_classes",
+    "harness.test_source_fix.IsItAFix.test_the_plain_request_must_stay",
+    "harness.test_source_fix.PullRequests.test_against_a_bare_repository",
+]
+platforms = ["win32"]
+reason = "the commands are those of a POSIX shell"
+
+[[skip]]
+tests = ["harness.test_team_accounts.AccountTests.test_the_file_is_the_operators_alone_and_is_refused_when_it_is_not"]
+platforms = ["win32"]
+reason = "POSIX file modes; Windows sets a DACL for the user alone"
+
+[[skip]]
+tests = ["harness.test_team_audit.AuditTests.test_the_file_is_the_operators_alone"]
+platforms = ["win32"]
+reason = "POSIX file modes"
+
+[[skip]]
+tests = ["harness.test_source_map.TheFolder.test_names_of_a_hostile_folder_say_nothing_in_the_report"]
+platforms = ["win32"]
+reason = "this file system takes no such name"

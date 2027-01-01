@@ -696,3 +696,4 @@ class SessionCreateRequest(BaseModel):
 class SuppressFindingRequest(BaseModel):
     fingerprint: str
     reason: str = ""
+    expected_version: Optional[int] = None  # team.enabled: the version you saw (GET /findings/suppressions)

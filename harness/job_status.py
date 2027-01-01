@@ -9,7 +9,7 @@ import sqlite3
 import time
 from urllib.parse import quote
 
-from harness import security
+from harness import security, team_access
 
 RUNNING = frozenset({'running', 'cancelling'})
 # `incomplete`: the run ended by itself, but part of its model review did not take place
@@ -237,7 +237,7 @@ class JobStatusStore:
         with closing(self._connect()) as conn:
             row = conn.execute('SELECT content,sha256 FROM job_results WHERE job_id=?', (job_id,)).fetchone()
             job = conn.execute('SELECT payload FROM jobs WHERE job_id=?', (job_id,)).fetchone()
-        if not row or not job:
+        if not row or not job or team_access.hidden(json.loads(job[0]).get('host')):
             raise ValueError('result artifact is missing')
         content, digest = row
         meta = json.loads(job[0])
@@ -311,10 +311,15 @@ class JobStatusStore:
                              ('interrupted', stamp, self._payload(job), job_id))
                 self._save_summary(conn, job)
 
+    @staticmethod
+    def _seen(job):
+        """The job, or None when its host is hidden from the account that asks."""
+        return None if job is None or team_access.hidden(job.get('host')) else job
+
     def get(self, job_id):
         with closing(self._connect()) as conn:
             row = conn.execute('SELECT payload FROM jobs WHERE job_id=?', (job_id,)).fetchone()
-            return json.loads(row[0]) if row else None
+            return self._seen(json.loads(row[0])) if row else None
 
     @classmethod
     def summary(cls, job):
@@ -368,16 +373,16 @@ class JobStatusStore:
         """Every stored job's summary, newest first; no result is read, except once for a
         job saved before summaries were stored."""
         with closing(self._connect()) as conn:
-            return self._fresh_summaries(conn)
+            return [job for job in self._fresh_summaries(conn) if self._seen(job)]
 
     def get_summary(self, job_id):
         with closing(self._connect()) as conn:
-            return next(iter(self._fresh_summaries(conn, ' AND j.job_id=?', (job_id,))), None)
+            return self._seen(next(iter(self._fresh_summaries(conn, ' AND j.job_id=?', (job_id,))), None))
 
     def list(self, host):
         with closing(self._connect()) as conn:
             rows = conn.execute('SELECT payload FROM jobs ORDER BY started DESC').fetchall()
-        return [job for row in rows if (job := json.loads(row[0])).get('host') == host]
+        return [job for row in rows if (job := json.loads(row[0])).get('host') == host and self._seen(job)]
 
     def delete_host(self, host):
         """Delete the finished jobs, and their results, of `host` or `host:port`

@@ -22,6 +22,7 @@ from harness import store_findings
 from harness import store_layout
 from harness import store_proofs
 from harness import store_schema
+from harness import team_access
 
 
 # ---------------------------------------------------------------------------
@@ -448,9 +449,9 @@ def correct_observation_attribution(observation_id: str, *, engagement_id: str =
     conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT status FROM exchange_observations WHERE observation_id = ? "
+        row = conn.execute("SELECT status, host FROM exchange_observations WHERE observation_id = ? "
                            "AND engagement_id = ?", (observation_id, engagement_id)).fetchone()
-        if row is None:
+        if row is None or team_access.hidden(row[1]):
             raise LookupError("no such observation in this pile")
         if row[0] == "deleted":
             raise ObservationDeleted("the observation was deleted")
@@ -543,9 +544,9 @@ def get_observation(observation_id: str, *, engagement_id: str = "") -> dict | N
         row = conn.execute(
             "SELECT observation_id, method, normalized_endpoint, captured_at, ingested_at, "
             "capture_source, completeness, state_version, facts_json, evidence_sha256, "
-            "evidence_truncated, status, deleted_at FROM exchange_observations "
+            "evidence_truncated, status, deleted_at, host FROM exchange_observations "
             "WHERE observation_id = ? AND engagement_id = ?", (observation_id, engagement_id)).fetchone()
-        if row is None:
+        if row is None or team_access.hidden(row[13]):
             return None
         if row[11] == "deleted":
             return {"observation_id": row[0], "status": "deleted", "deleted_at": row[12]}

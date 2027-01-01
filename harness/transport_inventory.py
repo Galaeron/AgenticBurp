@@ -136,7 +136,8 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "exhausted budget stops the tool."),
     TransportSite("browser_driver.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools",
-                  note="Playwright/Chromium adapter for browser_xss/dom_xss/stored_xss. "
+                  note="Playwright/Chromium adapter for browser_xss/dom_xss/stored_xss. Its print_html makes "
+                       "a PDF of the harness's own page: offline, every request aborted. "
                        "Executor browser adapter is T08 follow-on."),
     TransportSite("browser_driver_router.py", CHANNEL_BROWSER, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="tools",
@@ -175,8 +176,14 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "own addresses in the browser, and lets one armed logout, or one sign-in by the page's form, through the gate."),
 
     # ---- egress: public intelligence APIs, NOT the target ----
+    TransportSite("alert_channels.py", CHANNEL_SOCKET, SCOPE_EGRESS, ROUTING_DIRECT, owner="P51",
+                  constructs_client=False,
+                  note="Alerts to the operator (off by default): one https POST to the exact hosts of Slack or Discord, or "
+                       "one mail over TLS to the named server; no redirect, no proxy; never the target or its transport."),
     TransportSite("github_advisories.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="GitHub advisory API; public egress, out of target-executor scope."),
+    TransportSite("setting_audits/calls.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
+                  owner="setting_audits", note="reads of the provider of an account the engagement terms name."),
     TransportSite("outside_lookup.py", CHANNEL_HTTP, SCOPE_EGRESS, ROUTING_DIRECT,
                   owner="recon", note="a leaked key's issuer and the public services about the target's names; "
                                       "each only when the engagement terms name it; never the target."),
@@ -391,6 +398,8 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
           "one masked question to the search service the operator named (web_search.url)"),
     _site("github_advisories.py", "GitHubAdvisoryClient._lookup_network", RAW_EGRESS,
           "GitHub advisory API lookup; public egress."),
+    _site("setting_audits/calls.py", "Caller._send", RAW_EGRESS,
+          "one read of a cloud provider whose account the engagement terms name; budget, pace and terms are asked first."),
     _site("outside_lookup.py", "read", RAW_EGRESS,
           "one read of a service the engagement terms name (leaked_key, outside_names); public egress."),
     _site("kev_check.py", "KevClient._ensure_loaded", RAW_EGRESS,

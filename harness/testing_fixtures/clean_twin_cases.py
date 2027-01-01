@@ -70,7 +70,7 @@ class GroupCases(_Base):
                 out = run_twin(self, names, vulnerable=[name], legs=page.legs, claims=claims,
                                real_browser=self.group in REAL_BROWSER)
                 self.assertEqual(out.problems, [])
-                self.assertEqual({p for p, _, _ in out.confirmed}, {name})
+                self.assertEqual({p for p, _, _ in out.confirmed}, {name}, out.said)
                 self.assertTrue(any(_class(c) & set(page.proves) for _, _, c in out.confirmed), out.confirmed)
                 self.assertTrue(out.exported, "confirmed, but not exported as proven")
                 if page.passive:

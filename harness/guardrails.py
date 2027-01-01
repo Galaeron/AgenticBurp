@@ -77,7 +77,7 @@ CODES: dict[str, tuple[str, bool, str]] = {
 MUTATING_LEGS = frozenset({
     "write_integrity", "client_trust", "business_flow", "prototype_pollution", "optimistic_lock",
     "uniqueness_race", "identity_drift", "one_time_credential", "saml_signature",
-    "password_change_session", "prompt_canary", "oauth_flow", "reset_flow",
+    "password_change_session", "prompt_canary", "assistant_instructions", "assistant_tools", "mcp_server", "oauth_flow", "reset_flow",
     "session_puzzling", "parallel_sessions", "computable_ids", "lookalike_name", "captcha_bypass", "passkey",
     "password_checks",
     "mail_header", "export_formula", "soap_action", "xml_value", "upload_two_kinds",
@@ -97,6 +97,7 @@ CEILING_LEGS: dict[str, tuple[int, bool]] = {
     "optimistic_lock": (3, True), "identity_drift": (2, True),
     "prototype_pollution": (5, False), "saml_signature": (4, False),
     "password_change_session": (2, False), "prompt_canary": (3, False),
+    "assistant_instructions": (16, True), "assistant_tools": (15, True), "mcp_server": (20, True),
     "oauth_flow": (16, True), "reset_flow": (20, True), "session_puzzling": (15, True), "parallel_sessions": (2, True),
     "computable_ids": (6, True), "lookalike_name": (7, True), "captcha_bypass": (19, True), "passkey": (19, True),
     "password_checks": (9, True),
@@ -122,7 +123,7 @@ OWNER_FLAGS = {"graphql_authz": ("validators.graphql_authz.query_as_read",
 # case needs one (True), or only the out-of-band cases do and the in-band ones run.
 CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False,
                  "jwt_forge": False, "argument_option": False, "page_directives": False,
-                 "upload_tools": True, "remote_include": True,
+                 "upload_tools": True, "remote_include": True, "assistant_tools": False,
                  "reach_metadata": True, "reach_services": True, "reach_protocols": True, "reach_filter": True}
 
 

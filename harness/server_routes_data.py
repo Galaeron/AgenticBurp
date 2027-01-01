@@ -19,9 +19,11 @@ from pydantic import BaseModel as _BaseModel, ConfigDict, Field
 
 import harness.identity as identity_mod
 from harness.api_models import IdentityInfo, SessionCreated, SessionInfo, documented
-from harness import security, store
+from harness import security, store, team_work
 from harness.models import (IdentityCreateRequest, ObservationAttributionCorrection, SessionCreateRequest, SuppressFindingRequest)
 import sqlite3
+
+from harness.server_routes_team import versioned
 
 if TYPE_CHECKING:
     from harness.server_app import HarnessServer
@@ -39,6 +41,45 @@ class CloseEngagementRequest(_BaseModel):
 class MergeIssuesRequest(_BaseModel):
     source_id: str
     target_id: str
+    expected_version: int | None = None     # team.enabled: the version you saw, for a merge somebody changed before
+
+
+def _host_of(fingerprint: str) -> str:
+    return (store.fingerprint_hosts(fingerprint) or [""])[0]
+
+
+def _suppress(srv: HarnessServer, req: SuppressFindingRequest) -> None:
+    with versioned(srv, "finding", _host_of(req.fingerprint), req.fingerprint, "dismiss", req.reason, req.expected_version):
+        store.suppress_finding(req.fingerprint, req.reason)
+
+
+def _unsuppress(srv: HarnessServer, fingerprint: str, expected: int | None) -> bool:
+    if not store.is_suppressed(fingerprint):
+        return False
+    with versioned(srv, "finding", _host_of(fingerprint), fingerprint, "take back", "", expected):
+        return store.unsuppress_finding(fingerprint)
+
+
+def _suppressions(srv: HarnessServer) -> list[dict]:
+    """The dismissed findings; with team.enabled each with its version and who changed it last."""
+    rows = store.list_suppressions()
+    if srv.settings.team.enabled:
+        for row in rows:
+            work = team_work.of_object(_host_of(row["fingerprint"]), row["fingerprint"], "finding")
+            row.update(version=work["version"], changed_by=work["history"][0]["name"] if work["history"] else "")
+    return rows
+
+
+def _merge(srv: HarnessServer, host: str, req: MergeIssuesRequest) -> None:
+    with versioned(srv, "merge", host, req.source_id, "merge", f"into {req.target_id}", req.expected_version):
+        store.record_issue_merge(host, req.source_id, req.target_id)
+
+
+def _unmerge(srv: HarnessServer, host: str, source_id: str, expected: int | None) -> bool:
+    if source_id not in store.all_issue_merges(host):
+        return False
+    with versioned(srv, "merge", host, source_id, "take back", "", expected):
+        return store.remove_issue_merge(host, source_id)
 
 
 def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
@@ -99,6 +140,7 @@ def _add_engagement_store_routes(srv: HarnessServer, router: APIRouter) -> None:
         counts.update({key: files[key] for key in ("indexed_leads", "journal_units", "cache_entries")})
         counts["investigation_jobs"] = await asyncio.to_thread(srv._delete_host_jobs, host)
         counts["analysis_jobs"] = srv._delete_host_analyses(host)
+        counts.update(await asyncio.to_thread(team_work.wiped, host))
         # The wipe acts on the store this process uses ('' = legacy single store).
         return {"host": host, "wiped": counts, "engagement_store": store.active_engagement(),
                 "files": files["files"], "not_removed": {"files": files["failed"], "running_jobs": going},
@@ -188,15 +230,19 @@ def _add_suppression_routes(srv: HarnessServer, router: APIRouter) -> None:
         worded summary for the same underlying issue won't match).
         """
         srv._require_auth(authorization)
-        await asyncio.to_thread(store.suppress_finding, req.fingerprint, req.reason)
+        try:
+            await asyncio.to_thread(_suppress, srv, req)
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from None
         return {"fingerprint": req.fingerprint, "reason": req.reason, "suppressed": True}
 
     @router.delete("/findings/suppress/{fingerprint}")
-    async def unsuppress_finding(fingerprint: str, authorization: str | None = Header(default=None)):
+    async def unsuppress_finding(fingerprint: str, authorization: str | None = Header(default=None),
+                                 expected_version: int | None = Query(default=None)):
         """Reverses a suppression. 404s if the fingerprint wasn't suppressed,
         so a caller can tell "nothing happened" from "it worked"."""
         srv._require_auth(authorization)
-        removed = await asyncio.to_thread(store.unsuppress_finding, fingerprint)
+        removed = await asyncio.to_thread(_unsuppress, srv, fingerprint, expected_version)
         if not removed:
             raise HTTPException(status_code=404, detail="fingerprint was not suppressed")
         return {"fingerprint": fingerprint, "suppressed": False}
@@ -205,7 +251,7 @@ def _add_suppression_routes(srv: HarnessServer, router: APIRouter) -> None:
     async def list_suppressions(authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        return await asyncio.to_thread(store.list_suppressions)
+        return await asyncio.to_thread(_suppressions, srv)
 
     # Analyst actions on retained observations (supplied captures that later
     # analyses of the same endpoint are given). Each acts within one pile:
@@ -271,18 +317,18 @@ def _add_issue_merge_routes(srv: HarnessServer, router: APIRouter) -> None:
         findings or the automatic grouping."""
         srv._require_auth(authorization)
         try:
-            await asyncio.to_thread(
-                store.record_issue_merge, host, req.source_id, req.target_id)
+            await asyncio.to_thread(_merge, srv, host, req)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=security.safe_error_summary(e))
         return {"host": host, "source_id": req.source_id, "target_id": req.target_id, "merged": True}
 
     @router.delete("/issues/{host}/merge/{source_id}")
-    async def unmerge_issue(host: str, source_id: str, authorization: str | None = Header(default=None)):
+    async def unmerge_issue(host: str, source_id: str, authorization: str | None = Header(default=None),
+                            expected_version: int | None = Query(default=None)):
         """Reverses a prior merge. 404s if no such override existed, so a caller
         can tell "nothing happened" from "it worked"."""
         srv._require_auth(authorization)
-        removed = await asyncio.to_thread(store.remove_issue_merge, host, source_id)
+        removed = await asyncio.to_thread(_unmerge, srv, host, source_id, expected_version)
         if not removed:
             raise HTTPException(status_code=404, detail="no such merge override")
         return {"host": host, "source_id": source_id, "merged": False}

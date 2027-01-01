@@ -46,6 +46,7 @@ CHANNELS = {
     ("browser_driver.py", "PlaywrightDriver._open_browser"): BEHIND,    # every request is routed
     ("browser_driver.py", "PlaywrightDriver.cross_site_submit"): BEHIND,    # its own route handler
     ("browser_driver.py", "PlaywrightDriver.storage_probe"): BEHIND,    # its one way out is the router's port
+    ("browser_driver.py", "PlaywrightDriver.print_html"): NO_TARGET,    # prints a page of ours, offline
     ("safety_gate.py", "GatedAsyncClient.__init__"): BEHIND,        # with a run it sends through it
     ("tool_runner.py", "_spawn"): SHELL,
     ("tool_runner.py", "_ToolRun.launch"): SHELL,
@@ -55,6 +56,8 @@ CHANNELS = {
     ("validators/sqlmap.py", "SqlmapValidator._request_step_run"): SHELL,
     # The harness's own stage, never the agent's: the tool runs behind the egress proxy, its sends are the run's.
     ("outside_tools/launch.py", "_one_target"): BEHIND,
+    ("setting_audits/prowler.py", "run_tool"): BEHIND,
+    ("setting_audits/run.py", "_Audit.trivy"): BEHIND,
     # Takes the socket admitted_socket.open_socket gave it.
     ("tool_tunnel.py", "ToolTunnel._handle"): ADMITTED,
     **{(module, name): NO_TARGET for module, names in {
@@ -63,14 +66,19 @@ CHANNELS = {
         "ollama_client.py": ["OllamaClient._probe_context_windows", "OllamaClient._probe_openai_window",
                              "OllamaClient._probe_show_window", "OllamaClient._send_once",
                              "OllamaClient.list_models", "OllamaClient.health_check"],
+        "setting_audits/calls.py": ["Caller._send"],         # a cloud provider; its account is named in the terms
+        "setting_audits/ways.py": ["ProviderTunnel.connect"],
         "outside_lookup.py": ["read"],              # a key's issuer, a public index; named in the terms
         "github_advisories.py": ["GitHubAdvisoryClient._lookup_network"],
         "mail_sink.py": ["Catcher.open"],           # the operator's mail catcher, read only
+        "alert_channels.py": ["_Connection.connect", "Mail.send"],      # the operator's Slack, Discord or mail server
         "kev_check.py": ["KevClient._ensure_loaded"],
         "web_search.py": ["WebSearch.ask"],         # the operator's search service, one masked question
         "package_registry_checks.py": ["PackageRegistryClient._check_npm",
                                        "PackageRegistryClient._check_pypi"],
         "leg_self_test.py": ["_reset", "_fixture_up"],              # its own loopback fixture
+        # The operator's own command: a copy of the application in our container without a network.
+        "source_fix/sandbox.py": ["_Containers.carry"],
         "run_queue.py": ["ReviewOverlap.start", "IdleReview.start"],    # a task, not a channel
         "unsafe_agent/patterns.py": ["_in_child"],                  # matches a pattern, sends nothing
         "server_routes_unsafe_agent.py": ["_add_start_routes", "_add_resume_routes"],
@@ -83,7 +91,7 @@ ASKS = {"run_context_send.py": "admit_hop", "wire_raw.py": "_reserve",
         "unsafe_agent/admission.py": "AdmittedTransport.send"}
 OPENERS = {"open_connection", "create_connection", "create_datagram_endpoint", "Popen",
            "create_subprocess_exec", "create_subprocess_shell", "urlopen", "HTTPConnection",
-           "HTTPSConnection", "AsyncClient", "Client", "_target_client", "launch",
+           "HTTPSConnection", "SMTP", "SMTP_SSL", "AsyncClient", "Client", "_target_client", "launch",
            "connect_over_cdp", "_launch"}
 
 

@@ -433,7 +433,9 @@ class ListTests(Base):
         self.assertEqual(readers, {"engagement_terms.py", "target_request_policy.py", "listed_accounts.py", "sqlmap.py", "api_surface_walk.py",
                                    "browser_driver_policy.py",
                                    # an outside tool gets no request there, and no lead is fetched from there
-                                   "launch.py", "stage.py"})
+                                   "launch.py", "stage.py",
+                                   # nor does a path of the source map lead there
+                                   "source_stage.py"})
 
 
 class CandidateTests(unittest.TestCase):

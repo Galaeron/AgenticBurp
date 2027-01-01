@@ -98,6 +98,7 @@ class Outcome:
     judged: dict[str, set[str]] = field(default_factory=dict)       # page -> legs that gave a verdict
     sent: int = 0                   # requests the harness sent
     problems: list[str] = field(default_factory=list)       # faults of the twin, failed agents
+    said: list[str] = field(default_factory=list)           # page, leg, verdict and its reason: for a failing test
 
 
 def twin_config(port: int, names: Iterable[str], *, active: bool, legs: Iterable[str] | None = None) -> dict[str, Any]:
@@ -249,6 +250,7 @@ async def _analyse(orch: Orchestrator, twin: Twin, name: str, agents: list[str],
         out.problems += response.agent_errors
         out.judged.setdefault(name, set()).update(
             r.validator for r in response.validation_reports if r.status not in ("skipped", "error"))
+        out.said += [f"{name}: {r.validator} {r.status}: {r.summary[:200]}" for r in response.validation_reports]
         out.confirmed += [(name, f.confirmed_by_leg or report.agent, f.vulnerability_class)
                           for report in response.agent_reports for f in report.findings if f.confirmed]
 

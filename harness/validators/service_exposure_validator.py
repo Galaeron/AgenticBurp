@@ -9,9 +9,13 @@ and a greeting names a service only by its first bytes: a text that mentions ano
 names nothing. A port that says nothing is asked only when it is the usual port of a service
 whose question is known here.
 
+With `ai_services` the ports and questions of services around language models are added (ai_services.py).
+
 Open ports are one observation a host. A finding is only a service that carried out a read
 without a login, twice, while it refused a command that does not exist. No key, document or
 name of the service's data is asked for or kept.
+
+With `infrastructure` on (P44, off), infrastructure_questions are asked on the same ports and a few more.
 """
 from __future__ import annotations
 
@@ -26,8 +30,12 @@ from typing import Any
 
 from harness.admitted_socket import SocketRefused, open_socket
 from harness.models import Finding, HttpExchange
+from harness.run_context_requests import TypedRequest
 from harness.tool_artifacts import record_tool_exchange
 from . import effects as fx
+from . import infrastructure_questions as questions
+from . import infrastructure_scan
+from .ai_services import AI_PORTS, AI_SERVICES, AiService
 from .base import ValidationResult, Validator
 
 LEG = "service_exposure"
@@ -43,6 +51,12 @@ class Limits:
     wait_seconds: float = 3.0
     max_hosts: int = 3
     max_requests: int = 150
+    ai_services: bool = False
+    infrastructure: questions.Options = questions.Options()
+
+    @property
+    def asked_ports(self) -> tuple[int, ...]:
+        return tuple(dict.fromkeys((*self.ports, *(AI_PORTS if self.ai_services else ()), *(questions.PORTS if self.infrastructure.enabled else ()))))
 
 
 # What a service says by itself, by its first bytes.
@@ -131,20 +145,45 @@ class HostReport:
     not_seen_twice: list[int] = field(default_factory=list)
     unprotected: list[dict] = field(default_factory=list)
     connections: int = 0
+    by_design: list[dict] = field(default_factory=list)     # open, as such a service often is on purpose
+    observed: list[dict] = field(default_factory=list)       # by the infrastructure questions
 
     def to_dict(self) -> dict:
         return {"host": self.host, "status": self.status, "connections": self.connections,
                 "open_ports": {str(p): n for p, n in sorted(self.open_ports.items())},
-                "not_seen_twice": self.not_seen_twice, "unprotected": [u["service"] for u in self.unprotected]}
+                "not_seen_twice": self.not_seen_twice, "unprotected": [u["service"] for u in self.unprotected],
+                **({"open_by_design": [u["service"] for u in self.by_design]} if self.by_design else {}),
+                **({"observed": [o["summary"] for o in self.observed]} if self.observed else {})}
 
 
 class _Scan:
-    def __init__(self, ctx: Any, limits: Limits, case_for: Callable[[HttpExchange], str]):
+    def __init__(self, ctx: Any, limits: Limits, case_for: Callable[[HttpExchange], str],
+                 domains: tuple[str, ...] = ()):
         self.ctx, self.limits, self.case_for, self.used = ctx, limits, case_for, 0
+        self.domains, self.questions = domains, 0
+        self.named, self.address = service_named, address
+
+    async def _next_question(self) -> None:
+        """Wait before one connection of the infrastructure questions and count it."""
+        if self.questions >= self.limits.infrastructure.max_requests:
+            raise SocketRefused("the limit of the infrastructure questions is reached")
+        self.questions += 1
+        self.used += 1
+        await asyncio.sleep(self.limits.pause_seconds)
+
+    async def converse(self, host: str, port: int, talk: Callable[[questions.Line], Any], *, udp: bool = False) -> Any:
+        await self._next_question()
+        return await infrastructure_scan.wait_and_talk(self, host, port, talk, udp)
+
+    async def page(self, url: str, case: str) -> Any:
+        """The answer to one GET, or None when there was none."""
+        await self._next_question()
+        out = await self.ctx.target_transport().send("GET", url, capability=LEG, case_ref=case)
+        return out if out.outcome == "ok" else None
 
     async def talk(self, host: str, port: int, send: bytes = b"") -> bytes | None:
         """What the port says after `send`; None when it does not accept."""
-        if self.used >= self.limits.max_requests:
+        if self.used - self.questions >= self.limits.max_requests:
             raise SocketRefused("the check's own limit of connections is reached")
         if self.used:
             await asyncio.sleep(self.limits.pause_seconds)
@@ -177,8 +216,8 @@ class _Scan:
 
     async def _ports(self, host: str, report: HostReport) -> None:
         dice = secrets.SystemRandom()
-        unexpected = dice.choice([p for p in range(49152, 65536) if p not in self.limits.ports])
-        order = [*self.limits.ports, unexpected]
+        unexpected = dice.choice([p for p in range(49152, 65536) if p not in self.limits.asked_ports])
+        order = [*self.limits.asked_ports, unexpected]
         dice.shuffle(order)
         first = {port: said for port in order if (said := await self.talk(host, port)) is not None}
         again = [port for port in first]
@@ -197,6 +236,15 @@ class _Scan:
                 report.open_ports[port] = found["service"]
                 if found["proved"]:
                     report.unprotected.append({**found, "port": port})
+            elif self.limits.ai_services and not first[port]:
+                for service in (s for s in AI_SERVICES if port in s.ports):
+                    if (known := await self._ai_service(host, port, service)) is not None:
+                        report.open_ports[port] = service.name
+                        if known["proved"]:
+                            (report.by_design if service.by_design else report.unprotected).append({**known, "port": port})
+                        break
+        if self.limits.infrastructure.enabled:
+            await infrastructure_scan.Infrastructure(self, host, report, {p: first[p] for p in twice}, list(self.domains)).run()
 
     def _keep(self, case: str, at: str, asked: str, shown: str) -> str:
         return record_tool_exchange(self.ctx, case, tool=LEG, url=at, request={"sent": asked},
@@ -235,6 +283,29 @@ class _Scan:
                 "baseline": outs[0], "attack": outs[1], "controls": [outs[2]]}
 
 
+    async def _ai_service(self, host: str, port: int, service: AiService) -> dict | None:
+        """Its one question twice, then an address beside it that nothing answers. None when this is not the service."""
+        base = address(host, port).rstrip("/")
+        case, outs = self.case_for(HttpExchange(url=base + "/", method="GET")), []
+        beside = f"{service.path.partition('?')[0].rpartition('/')[0]}/harness-{secrets.token_hex(6)}"
+
+        def is_it(status: int | None, body: str) -> bool:
+            return status == service.status and service.fits(_object(body))
+        for path in (service.path, service.path, beside):
+            if self.used - self.questions >= self.limits.max_requests:
+                raise SocketRefused("the check's own limit of connections is reached")
+            await asyncio.sleep(self.limits.pause_seconds)
+            self.used += 1
+            outs.append(await self.ctx.target_transport().execute(
+                TypedRequest("GET", base + path, answer_note=lambda status, body: "the form of its answer" if is_it(status, body) else
+                             "not the form of its answer"), capability=LEG, session_ref=None, case_ref=case, max_redirects=0))
+            if len(outs) == 1 and not is_it(outs[0].status, outs[0].body):
+                return None
+        return {"service": service.name, "proved": is_it(outs[1].status, outs[1].body) and outs[2].outcome == "ok"
+                and not is_it(outs[2].status, outs[2].body), "asked": f"GET {service.path}", "answer": service.shows or f"HTTP {service.status}",
+                "baseline": outs[0], "attack": outs[1], "controls": [outs[2]]}
+
+
 def _object(body: str | None) -> dict:
     try:
         value = json.loads(body or "")
@@ -247,8 +318,10 @@ def address(host: str, port: int) -> str:
     return f"http://[{host}]:{port}/" if ":" in host else f"http://{host}:{port}/"
 
 
-async def scan(ctx: Any, hosts: list[str], limits: Limits, case_for: Callable[[HttpExchange], str]) -> list[HostReport]:
-    work = _Scan(ctx, limits, case_for)
+async def scan(ctx: Any, hosts: list[str], limits: Limits, case_for: Callable[[HttpExchange], str],
+               domains: tuple[str, ...] = ()) -> list[HostReport]:
+    """`domains`: the names whose zone a name server may be asked for."""
+    work = _Scan(ctx, limits, case_for, domains)
     reports = []
     for host in hosts[:limits.max_hosts]:
         reports.append(await work.host(host))
@@ -264,6 +337,9 @@ def finding_records(reports: list[HostReport]):
                 "method": "GET"}
         for hit in report.unprotected:
             at = address(report.host, hit["port"])
+            if "title" in hit:
+                yield _infrastructure_finding(report.host, hit, base)
+                continue
             summary = f"{hit['service']} on port {hit['port']} of {report.host} answers without a login (CWE-306)"
             evidence = (f"{hit['asked']} was carried out twice without a login ({hit['answer']}), and something that does "
                         "not exist was refused. Nothing it stores was read or kept.")
@@ -273,6 +349,19 @@ def finding_records(reports: list[HostReport]):
             yield ({**base, "url": at, "severity": "high", "confidence": 0.95, "summary": summary, "evidence": evidence,
                     "suggested_test": "Set a login on the service and let only the hosts that need it reach the port."},
                    result, HttpExchange(url=at, method="GET"))
+        for hit in report.by_design:
+            at = address(report.host, hit["port"])
+            yield ({**base, "url": at, "severity": "info", "confidence": 0.3,
+                    "summary": f"Observation: {hit['service']} on port {hit['port']} of {report.host} needs no login",
+                    "evidence": f"{hit['asked']} was answered twice without a login. It may be open on purpose, or a login may not cover this read.",
+                    "suggested_test": "Ask the owner whether it is meant for everybody."}, None, HttpExchange(url=at, method="GET"))
+        for note in report.observed:
+            at = address(report.host, note["port"])
+            lead = note["summary"].startswith("Lead: ")
+            yield ({**base, "url": at, "severity": "info", "confidence": 0.3, "vulnerability_class": note["class"] or FINDING_CLASS,
+                    "summary": f"{note['summary']} (port {note['port']} of {report.host})" if lead else
+                    f"Observation: {note['summary']} (port {note['port']} of {report.host})", "evidence": note["evidence"],
+                    "suggested_test": note["fix"]}, None, HttpExchange(url=at, method="GET"))
         if report.open_ports:
             listed = ", ".join(f"{port} ({name or 'not named'})" for port, name in sorted(report.open_ports.items()))
             at = address(report.host, min(report.open_ports))
@@ -280,6 +369,21 @@ def finding_records(reports: list[HostReport]):
                     "summary": f"Observation: open ports of {report.host}: {listed}",
                     "evidence": "Each accepted a connection twice, and a port nothing is expected on did not.",
                     "suggested_test": "Close what the outside does not need."}, None, HttpExchange(url=at, method="GET"))
+
+
+def _infrastructure_finding(host: str, hit: dict, base: dict) -> tuple[dict, ValidationResult, HttpExchange]:
+    at = address(host, hit["port"])
+    if hit.get("scheme") == "https":
+        at = "https" + at.removeprefix("http")
+    at = at.rstrip("/") + hit.get("path", "/")
+    summary = f"{hit['service']} on port {hit['port']} of {host} {hit['title']}"
+    evidence = (f"Asked twice: {hit['asked']}. Both times: {hit['answer']}. Refused in between: {hit['wrong_asked']}. "
+                f"{hit['remark'] + ' ' if hit.get('remark') else ''}Nothing of the client's was listed or kept.")
+    result = ValidationResult(LEG, "confirmed", FINDING_CLASS, confidence=0.95, severity=hit["severity"], summary=summary, evidence=evidence,
+                              mechanism_classes=(FINDING_CLASS,)).with_artifacts(
+                                  baseline=hit["baseline"], attack=hit["attack"], controls=hit["controls"])
+    return ({**base, "url": at, "severity": hit["severity"], "confidence": 0.95, "summary": summary, "evidence": evidence,
+             "suggested_test": hit["fix"]}, result, HttpExchange(url=at, method="GET"))
 
 
 class ServiceExposureValidator(Validator):

@@ -620,6 +620,17 @@ engagement:
   # whole application can be put back. Loopback too: 127.0.0.1 counts only when it stands here (a tunnel can lead away). Checks marked
   # "practice targets only" ask at every send and refuse everywhere else; no setting changes that (practice_targets.py).
   practice_targets: []
+  # Values the operator put into the system prompt of the target's assistant (a random word of 8 letters and digits or more),
+  # or that stand in it by a capture of the operator's own. Only these prove that it gives its instructions away
+  # (validators.ai_applications.instructions_leak). They are cut out of the evidence.
+  ai_canaries: []
+  # Tools of an MCP server that validators.ai_applications.mcp_servers may call, without arguments and without a login. Empty: none.
+  ai_tools_allowed: []
+  # A folder on this machine with the application's own source (harness/source_map; docs/USER_MANUAL.md). "" = none. It is
+  # read, never run. Its routes become seeds of discovery and a path from an input to a dangerous call puts the matching
+  # check first; both only send what discovery and the checks may send. What the source shows is a lead: a finding is what a
+  # live check confirms, and it then names file and line.
+  source: ""
   auto_escalate: false
   # Blast-radius guard for auto_escalate: hard ceiling on how many credential-
   # triggered re-crawls fire per host in one process lifetime (on top of the
@@ -1682,6 +1693,15 @@ validators:
     wait_seconds: 3                # for a connection, and for a greeting
     max_hosts: 3
     max_requests: 150              # connections and requests, all hosts together
+    # P32. Also Ollama, vLLM, LM Studio, Open WebUI, Jupyter, MLflow, Ray, Gradio, Qdrant, Weaviate and Chroma on their usual
+    # ports (about 30 connections a host): one question each that a login would refuse; runs no model, opens no notebook.
+    ai_services: false
+    # P44. OFF. Asks mail, name, file, directory and management services whether they serve a
+    # stranger, and looks for login pages of firewalls, hypervisors and database consoles. Some ports are added.
+    infrastructure:
+      enabled: false
+      max_requests: 200            # its own questions, all hosts together
+      advisory_file: ""            # JSON list of {product, fixed, name, since (optional)}; a version below is a lead
   # P37. OFF. Keys in captured answers: asked at their issuer, once each, whether they work. Only
   # issuers named in engagement_terms.key_issuers (github, gitlab, slack, stripe, aws); needs
   # privacy.external_lookups. The key is never kept.
@@ -1689,6 +1709,43 @@ validators:
     enabled: false
     max_keys: 10
     pause_seconds: 1
+  # P41, P42. OFF. Reads of a cloud account's or cluster's own settings with an account the client supplies; it asks
+  # only what engagement_terms.audit_targets names (aws:<number>, azure:<subscription>,
+  # entra:<tenant>, gcp:<project>, kubernetes:https://<host>:<port>, docker:<path of a socket>). The account: a file or an environment variable, never both.
+  # One that can write is not used unless allow_writing_account is true. docs/USER_MANUAL.md.
+  setting_audit:
+    enabled: false
+    max_requests: 3000             # an account
+    pause_seconds: 0.1             # between two requests
+    aws:                           # a credentials file with one section or a [default] one
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+      regions: []                  # empty: all the account uses
+    azure:                         # JSON with tenant_id, client_id, client_secret
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    entra:                         # the same form
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    gcp:                           # the key file of a service account
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    kubernetes:                    # a kubeconfig whose user has a token
+      enabled: false
+      account_file: ""
+      account_env: ""
+      allow_writing_account: false
+    docker:                        # the socket is the account, and it may always write
+      enabled: false
+      allow_writing_account: false
   platform_packs:
     enabled: false
     max_requests_per_pack: 160       # also the most; an item that is there takes 17
@@ -1746,9 +1803,26 @@ validators:
     totp_step: 30
     totp_margin_seconds: 5.0
     read_path: ""
-  # Optional, no section is shipped: `prompt_canary: {enabled: true}` resends a captured POST
-  # to an assistant with a quoted note that asks for a harmless marker, three times
-  # (allow_mutating_replay, mutating_ceiling_by_check: {prompt_canary: 3}). It only observes.
+  # P31. OFF. Applications with a language model. enabled resends a captured POST to an assistant with a quoted
+  # note that asks for a harmless marker, three times (mutating_ceiling_by_check: {prompt_canary: 3}); that only
+  # observes. documents adds the proof, once a run: the run places the note as a document of its own with a captured
+  # create request, asks the assistant about it, and deletes it (prompt_canary: 20). Both need allow_mutating_replay.
+  prompt_canary:
+    enabled: false
+    documents: false
+    timeout: 10.0
+  # P31. OFF. The other three, each with its switch, once a run. The assistant is found from captures: a text field that
+  # answers two sums asked in words. Questions are POSTs as a rule: allow_mutating_replay and the number in brackets in
+  # mutating_ceiling_by_check, and assistant_find: 2 for finding it.
+  ai_applications:
+    instructions_leak: false       # does it give away a value of engagement.ai_canaries (assistant_instructions: 16)
+    tools: false                   # does it call our listener, or read for one account what another owns by authz.owners (assistant_tools: 15)
+    mcp_servers: false             # tools and resources an MCP server of the target lists without a login (mcp_server: 20)
+    max_questions: 60              # a run, all assistants and checks together: each question costs the target's owner money
+    max_question_chars: 600
+    max_fields: 3                  # text fields that are asked the two sums
+    pause_seconds: 1               # between two questions
+    answer_seconds: 30             # how long an answer that is a stream is read
   # Unenforced optimistic locking (AV-BUSL-LOCK-01, CWE-362): on a captured PUT/PATCH of one
   # object that carries If-Match or a version field (version, lock_version, revision, _rev,
   # updatedAt), a positive control with the current version, a write with the stale one,
@@ -2056,6 +2130,57 @@ app_files:
   max_depth: 5                     # containers inside each other
   max_seconds: 300
 
+# How engagement.source is read (also python -m harness.source_map FOLDER). Links are not followed; folders of others' code
+# (node_modules, vendor, ...) and generated files are counted, not read. What is past a limit is not read, and the map says so.
+source:
+  max_files: 20000
+  max_file_mb: 2
+  max_total_mb: 200
+  max_depth: 25                    # folders inside each other
+  max_seconds: 120
+  max_seeds: 300                   # routes given to discovery
+  max_leads: 60                    # paths given to a check in one run, the best read first
+  # P39. OFF. Other people's scanners over the folder, each in a container without any network and with the folder mounted
+  # read-only (harness/source_tools; the images are built with tools/<name>.Dockerfile). What they say is a lead with file and
+  # line, never a finding. In a run they follow engagement.source; alone: python -m harness.source_tools FOLDER.
+  scanners:
+    enabled: false
+    max_seconds: 900               # a scanner
+    max_leads: 100                 # shown; the rest is counted
+    opengrep: {enabled: false, image: "harness/opengrep:1.12.1"}
+    bandit: {enabled: false, image: "harness/bandit:1.9.4"}             # Python only
+    gitleaks: {enabled: false, image: "harness/gitleaks:8.28.0"}
+    trufflehog: {enabled: false, image: "harness/trufflehog:3.90.8"}     # its own check of keys at their issuer is off
+    # database: a folder with the database you fetched before (docs/USER_MANUAL.md); the container cannot fetch it.
+    trivy: {enabled: false, image: "harness/trivy-source:0.77.0", database: ""}
+  # Names in lock files: one letter off a known package, and names the public registry does not know. Asking tells the registry
+  # these names: it needs ask_registries, privacy.external_lookups and the registry in engagement_terms.outside_services
+  # (npm_registry, pypi_registry, rubygems_registry, packagist_registry). A name held by a private registry is never asked for.
+  packages:
+    enabled: false
+    ask_registries: false
+    max_names: 200
+    pause_seconds: 0.5
+  # The order of the leads that name a CVE: FIRST's EPSS file (epss_scores-current.csv.gz), and CISA's list (kev_check above).
+  # Without a file each comes from its fixed address, when privacy.external_lookups allows it.
+  likelihood:
+    epss_file: ""
+  # P40. From a confirmed finding to a fix, only by the operator's own command (python -m harness.source_fix; docs/USER_MANUAL.md).
+  # No run, model or agent calls it. Source text goes to a model that is not on this machine only with this switch, and redacted.
+  text_to_outside_models: false
+  # The application's own commands, each run by `sh -c` in a container without a network, on a copy of the source in /app.
+  build: ""
+  test: ""
+  start: ""
+  fix:
+    model: ""                      # "" = agent_defaults.model
+    image: ""                      # an image of yours that holds what the commands need; nothing can be fetched in it
+    port: 8000                     # where `start` listens, on 127.0.0.1 or everywhere
+    max_seconds: 600               # for each command
+    ready_seconds: 60              # until it answers
+  # The only repository a pull request may be opened in ("owner/name"), each time after you typed yes to its text and diff.
+  pull_request_repository: ""
+
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on
 # its own to send a request to a URL a human never captured. GET-only by
@@ -2270,6 +2395,41 @@ runs:
   # SAFE DEFAULT: false -- no journal is written and only a job with a result resumes.
   journal: false
 
+# P51. OFF. Tells you in Slack, Discord or by mail that a run finished, stopped or proved something
+# new (harness/alerts.py). A message holds counts, class, severity and issue number: no evidence, no
+# text of the target. The address of a webhook is a secret: name an environment variable or a file
+# that holds it, never write it here. Try it with `python -m harness.alerts`.
+alerts:
+  enabled: false
+  on_run_finished: true
+  on_run_stopped: true           # cancelled, failed, or ended before its review was complete
+  on_new_issue: "high"           # a new proven issue of this severity or higher; "" = never
+  name_host: false               # also name the target's host: the service then learns who is tested
+  max_per_hour: 20
+  slack:
+    webhook_env: ""              # the NAME of a variable that holds https://hooks.slack.com/...
+    webhook_file: ""
+  discord:
+    webhook_env: ""
+    webhook_file: ""
+  email:
+    server: ""
+    port: 587
+    tls: "starttls"              # or "tls" (port 465); a mail is never sent without TLS
+    sender: ""
+    to: []
+    user: ""                     # "" = no login
+    secret_env: ""               # its password, as with the webhooks
+    secret_file: ""
+
+# P51. OFF. A picture of the page that proved an XSS, taken by the browser check from the page it has
+# already loaded (harness/proof_pictures.py): no extra request. Form fields, frames and known secret
+# values are covered first, and there is no picture when that cannot be shown to work.
+evidence_pictures:
+  enabled: false
+  max_per_run: 20
+  max_bytes: 1000000
+
 # Outside tools: other people's scanners in containers (harness/outside_tools; round 9).
 # OFF. Needs validators.active_enabled, Docker, the egress proxy image and the tool's own image
 # (tools/<name>.Dockerfile, built locally). Every request of a tool goes through the run: scope,
@@ -2308,6 +2468,21 @@ outside_tools:
     image: "harness/commix:4.2"
     max_requests: 1500
     max_seconds: 1200
+  garak:                         # the target's assistant; two harmless probes, every question of theirs is pinned in outside_tools/garak.py
+    enabled: false               # needs allow_mutating_replay and mutating_ceiling_by_check: {assistant_find: 2, outside_tool_garak: 20}
+    image: "harness/garak:0.18.0"
+    max_requests: 20             # questions; they also count against validators.ai_applications.max_questions
+    max_seconds: 1200
+  prowler:                       # for validators.setting_audit: its opinion of a cloud account; needs that audit on
+    enabled: false
+    image: "harness/prowler:5.55.0"
+    max_requests: 6000           # AWS: requests; Azure and Google Cloud: connections
+    max_seconds: 3600
+  trivy:                         # for the same audit's Kubernetes part: its opinion of the cluster's settings
+    enabled: false
+    image: "harness/trivy:0.77.0"
+    max_requests: 3000
+    max_seconds: 1800
   openvas:                       # not run by the harness: the XML report of the operator's own scan
     enabled: false
     report_file: ""
@@ -2330,6 +2505,16 @@ outside_names:
   max_names: 200
   max_requests: 20               # questions to outsiders, all services together (not the DNS ones)
   pause_seconds: 1
+
+# P53. OFF. Accounts for a team (docs/TEAM.md): readers and testers with a token of their own, who
+# see the clients they were given. The operator's token stays the owner of everything.
+# python -m harness.team_accounts makes accounts and says which client a host belongs to.
+# The server must stay on 127.0.0.1.
+team:
+  enabled: false
+  # Accounts for programs (--tool: harness.mcp_server, harness.change_check; docs/TEAM.md), each account.
+  tool_calls_per_minute: 120
+  tool_starts_per_hour: 4
 
 # Ownership declarations are opt-in and belong in config.local.yaml:
 # authz:

@@ -24,7 +24,7 @@ from pydantic import BaseModel as _BaseModel, Field, StrictBool
 
 import harness.arrival_dedupe as _arrival_dedupe
 import harness.run_manifest as _run_manifest
-from harness import review_outcome, security, store, tool_runner_tags
+from harness import review_outcome, run_focus, security, server_team, store, tool_runner_tags
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness import traffic_marker, traffic_marker_check
@@ -121,6 +121,10 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
     """Admission before any job/task exists or any target request is made:
     (unsafe_ack, target_host, allowed_hosts), or the HTTPException that refuses."""
     srv._require_auth(authorization)
+    server_team.require_target(req.base_url)
+    server_team.require_plain_run(req)
+    server_team.require_captures(req.seed_exchanges)
+    server_team.require_logins(req.roles, req.base_url)
     unsafe_ack = admit_unsafe_mode(srv.settings, req.unsafe_mode)
     try:  # Refuse before a job exists, so the client sees why (409)
         from harness import model_egress
@@ -150,6 +154,8 @@ def _admit_request(srv: HarnessServer, host: str, req: InvestigateRequest, autho
     allowed_hosts = {(h or "").lower() for h in (srv.orchestrator.allowed_hosts or [])}
     from harness.scope_lock import refusal_reason
     refused = refusal_reason(req.base_url, allowed_hosts)
+    if refused and not server_team.sees_scope():
+        raise server_team.out_of_scope(req.base_url)
     if refused:
         raise HTTPException(
             status_code=403,
@@ -354,6 +360,7 @@ class _InvestigateJob:
     roles: list
     coverage_checkpoint: dict | None
     declarations_source: dict | None
+    work: server_team.Work     # the orchestrator with the run's own scope, and the client it is for
     result: dict | None = None   # what the engagement returned, until the job record holds it
 
     def _store_terminal(self, record: dict) -> dict:
@@ -374,6 +381,10 @@ class _InvestigateJob:
             record['delivery_error'] = 'manifest persistence failed; execution record is incomplete'
             log.warning('job manifest persistence failed (%s)', type(exc).__name__)
         self.srv._save_job_status(record)
+        try:
+            self.srv.alerts.run_ended(record["job_id"], status, self.req.base_url)
+        except Exception as exc:  # boundary: an alert never changes how a run ends
+            log.warning('the end of job %s was not told (%s)', record["job_id"], type(exc).__name__)
         return record
 
     def _ended(self, status: str, result: dict | None, error: str | None = None) -> dict:
@@ -423,6 +434,7 @@ class _InvestigateJob:
             self.job.pop("finishing", None)
 
     async def run(self):
+        self.work.begin()   # the run works for the harness, whoever started it
         job, run_context = self.job, self.run_context
         # Every tool this job starts carries its run id (tool_runner run tag),
         # so the cancel route can stop its process trees.
@@ -456,7 +468,7 @@ class _InvestigateJob:
 
     async def _investigate(self) -> dict:
         req, coverage_checkpoint = self.req, self.coverage_checkpoint
-        return await self.srv.orchestrator.investigate_engagement(
+        return await self.work.own(self.srv.orchestrator.investigate_engagement)(
             req.base_url, self.roles,
             max_nodes=max(1, min(req.max_nodes, 100)),
             step_budget=max(1, min(req.step_budget, 64)),
@@ -555,6 +567,8 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
         a job_id to poll. The job is cancellable. This is the single API entry to
         investigate_engagement."""
         unsafe_ack, target_host, allowed_hosts = _admit_request(srv, host, req, authorization)
+        work = await asyncio.to_thread(server_team.work_on, srv, req.base_url)
+        allowed_hosts = {(h or "").lower() for h in (work.orchestrator.allowed_hosts or [])}
         from harness import role_crawl
         req, declarations_source = await _apply_saved_declarations(host, req)
 
@@ -575,6 +589,8 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
         job_id = _uuid.uuid4().hex[:12]
         run_context = await _job_run_context(srv, job_id, allowed_hosts, roles, journal_on,
                                              resume.journal_root, journal_key)
+        if routes := getattr(req, "focus_routes", None):   # server_routes_automation.FocusedRequest
+            run_context.focus = run_focus.Focus(routes, req.base_url)
         output_dir = Path(srv.settings.runs.output_dir or srv.harness_dir / 'run-output')
         # The run's handoff + change log, persisted beside the manifest as it runs.
         from harness import run_handoff
@@ -583,7 +599,8 @@ def _add_start_routes(srv: HarnessServer, router: APIRouter) -> None:
         manifest = await _start_manifest(srv, host, req, job, run_context, unsafe_ack)
 
         runner = _InvestigateJob(srv, req, job, run_context, manifest, roles,
-                                 resume.coverage_checkpoint, declarations_source)
+                                 resume.coverage_checkpoint, declarations_source, work)
+        srv.alerts.run_started(job_id, req.base_url)
         job["task"] = asyncio.create_task(runner.run())
         job['task'].add_done_callback(runner.ensure_cancelled)
         srv._INVESTIGATE_JOBS[job_id] = job

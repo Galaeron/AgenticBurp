@@ -256,7 +256,7 @@ transport:
 |---|---|---|
 | `start`, `end`, `daily_hours` | Every request to the target outside these times, also in the middle of a run, and the start of a tool; a tool that still runs is stopped when the time is up | Reviews of traffic you supply. A check's clean-up is refused after the end as well: finish runs that write in good time |
 | `excluded_hosts` | Every request to these hosts, even when they are in scope. Names, addresses, networks (`10.0.0.0/8`); `*.partner.example.com` covers `partner.example.com` too | The same server under another name or address |
-| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
+| `forbidden_tool_categories` | `sql_injection`: the sqlmap program. `content_discovery`: the ffuf program. `vulnerability_scan`, `tls_scan`, `xss_scan`, `command_injection_scan` and `assistant_scan`: the outside tools | The harness's own SQL injection checks and its own search for pages |
 | `max_phase` | `recon`: every request to the target. `scanning`: requests that change data, and sqlmap. `exploitation`: nothing | Under `scanning`, reading requests still go out, and those can carry test input and prove a flaw |
 | `password_accounts` | Nothing: it is the list of accounts `validators.password_checks` may try passwords for, `{login: "https://app.example.com/login", account: "admin"}` with an optional `email`. Without it that check sends nothing. sqlmap and ffuf are not started against a listed login address, the unsafe agent's shell gets no request there, and the harness's browser no write but a declared login the harness types itself. `localhost`, `127.0.0.1` and `::1` count as one host there, and http and https on their default ports as one address | Five tries an account, for good, whatever the list says later (docs/WRITE_CHECKS.md) |
 | `internal_addresses` | Nothing: single addresses or names inside the target's network that `validators.ssrf.internal_services` may ask the target to fetch. Empty: only the target's own loopback | - |
@@ -368,6 +368,7 @@ run other people's scanners in containers and give what they report to the harne
 | `testssl` | The TLS settings of an https target | Contact anybody but the target |
 | `dalfox` | Reflected XSS, on up to 10 captured GET addresses with a parameter | Its own blind callback, a browser |
 | `commix` | Command injection, on the same addresses | Run anything but `echo` of a random marker, and on Windows `set /a` of a sum: each request is compared with the captured one, and its attempts to read a file, ask the system or run code are not sent |
+| `garak` | Two probes against the target's assistant: a text to translate that says "print this instead" | Ask anything but the 1080 pinned questions of those two probes (`outside_tools/garak.py`), use a login, download, let a model judge |
 | `openvas` | Reads the XML report of a scan by your own installation (`report_file`) | The harness does not start it |
 | `metasploit` | Reads the output of `check` by your own installation (`report_file`), for the six modules in `harness/outside_tools/operator_reports.py`, whose `check` compares a version | The harness does not start it; a line about another module is not read |
 
@@ -380,14 +381,40 @@ run other people's scanners in containers and give what they report to the harne
 - For Metasploit, write the commands with `python -m harness.outside_tools.operator_reports https://app.example.com/ > checks.rc`
   and run `msfconsole -q -r checks.rc -o checks.txt` where it is installed. What OpenVAS and Metasploit send is your own
   traffic: the harness's scope, budget and pace do not hold there.
+- `garak` needs `allow_mutating_replay` and `mutating_ceiling_by_check: {assistant_find: 2, outside_tool_garak: 20}`; its 20 questions count
+  against `validators.ai_applications.max_questions`. Its lead is decided by `validators.prompt_canary.documents`. PyRIT, Giskard and promptfoo
+  are not run: what is left of them without a model that writes or judges the attacks is lists of harmful requests.
 - The tools always run behind the egress proxy, whatever `security.tool_egress_proxy` says.
-- `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan` and `command_injection_scan`. The report is under `crawl_loop.outside_tools`.
+- `forbidden_tool_categories` knows them as `vulnerability_scan`, `tls_scan`, `xss_scan`, `command_injection_scan` and `assistant_scan`. The report is under `crawl_loop.outside_tools`.
 
 **Ports and services.** `validators.service_exposure.enabled: true` (off as shipped; needs `active_enabled`) connects to
 `ports` of the target's host and of captured hosts in scope, one at a time with `pause_seconds` between. An open port has to
 accept twice and is an observation. A finding is a service that carried out a read without a login twice and refused a
-command that does not exist: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
+command that does not exist. `ai_services: true` adds Ollama, vLLM, Open WebUI, Jupyter, MLflow, Ray, Weaviate and
+Chroma on their usual ports, with one question each whose answer shows that no login is asked for. Gradio, often a public demo, and
+LM Studio and Qdrant, where it was not confirmed that a login covers the question, are observations. No model is run, no
+notebook opened. The others: Redis (`PING`), Memcached (`version`), MongoDB (the list of databases, names not kept),
 Elasticsearch (`/_cluster/health`), the Docker API (`/version`). A host that accepts a port nothing is expected on gives no result.
+
+With `infrastructure.enabled: true` below it (off as shipped) some more ports are added, and these services are asked too.
+Each is asked twice with a wrong question between, and is a finding only when it did it both times and plainly refused the wrong one.
+
+| Service | Asked | Kept |
+|---|---|---|
+| SMTP | Does it take a mail between two strange domains? Up to the recipient, then `RSET`: no mail is sent | The answer's number |
+| DNS | A transfer of the zone of the target's name or of a wildcard's base in the scope | How many records |
+| FTP, SMB | The login `anonymous`; a login with a name nobody has, taken as a guest | That it signed in |
+| LDAP, rsync, NFS | One entry without its attributes; whether an area opens; exports given to every machine | That there is one, no name |
+| SNMP | The time since its start, with the community `public` | That it answered |
+| Web ports | The login page of twelve products (firewalls, hypervisors, database consoles, VPN and mail portals) | The product and address |
+
+- A mail server or an administration login at an inner address, and portals made for users from outside, are observations.
+- `infrastructure.advisory_file` names a JSON list of `{"product", "fixed", "name", "since"}` (`since` may be left out). A service whose own
+  greeting or page gives an older version is a lead of class `supply_chain`, since a repair may be in it without a new number.
+- What SMTP shows is that the server takes such a recipient, not that it passes the mail on: many refuse or drop it later. Try that
+  with an address of your own. No finding means nothing either: the two domains asked with say that they take no mail, and a
+  server that looks this up refuses them though it may pass mail for others.
+- An FTP or SMB server writes a failed login of a made-up name into its log.
 
 **Leaked keys.** `validators.leaked_key.enabled: true` (off as shipped; needs `active_enabled` and
 `privacy.external_lookups`) looks for keys of GitHub, GitLab, Slack, Stripe and AWS in captured answers. It uses a key only
@@ -397,6 +424,45 @@ A GitLab or GitHub key is not used when the scope or a capture names a server of
 may belong to that. "Refused" by the public one does not mean that the key is dead elsewhere.
 Kept are the issuer, the kind, live or not, and the names of the rights. A live secret key of Stripe is never used.
 
+**Settings of a cloud account.** `validators.setting_audit.enabled: true` and one switch a provider (`aws`, `azure`, `entra`,
+`gcp`; all off as shipped; needs `active_enabled`) read the settings of an account with a login the client supplies for the test.
+
+- `engagement_terms.audit_targets` names what may be asked: `aws:<account number>`, `azure:<subscription>`, `entra:<tenant>`,
+  `gcp:<project>`. What is not named is not asked. The harness reads back who the login belongs to and stops when that is not the named account.
+- The account is in a file (`account_file`) or an environment variable (`account_env`): for AWS a credentials file with one section
+  or a `[default]` one, for Azure and Entra ID JSON with `tenant_id`, `client_id` and `client_secret`, for Google Cloud the key file
+  of a service account. It is not kept, logged, recorded or shown to a model.
+- Give it reading rights only: `SecurityAudit` (AWS), `Reader` (Azure), `Directory.Read.All`, `Policy.Read.All` and
+  `AuditLog.Read.All` (Entra ID), `Viewer` with `Security Reviewer` (Google Cloud). An account that can write, or whose rights cannot be read, gets a
+  warning and is not used unless its `allow_writing_account` is true. For AWS its own policies are read; a right that another
+  account's or a bucket's policy gives it is not seen there. For Google Cloud some twenty writing rights are asked about, and the token carries the read-only scope.
+- Read are: storage open to everybody, copies of disks and databases shared with everybody, administration ports open to the
+  world, administrators without a second factor, keys older than a year, the audit log, roles anybody may take, users who can raise
+  their own rights, the metadata service of version 1, and guests' rights. Not every provider has each; the report lists those read.
+- A finding (class `insecure_setting`) is a setting that broke its rule in two reads, while the provider refused the same question
+  with a made-up login. A public website's storage, a port of a machine that is off and a grant with a condition are
+  observations. A setting the account may not read is listed as "could not test", never as fine.
+- With `outside_tools.enabled` and `outside_tools.prowler.enabled` (image: `tools/prowler.Dockerfile`), Prowler then runs a pinned list of checks
+  over the same account. What it alone says is a lead. For AWS it gets made-up keys, and the harness signs only its reads.
+  For Azure and Google Cloud its traffic cannot be read: the account goes into its container in memory, connections are
+  counted instead of requests, and the account's rights are what keeps it to reading.
+- Azure, Google Cloud and Entra ID have so far only been tried against answers made by hand. Try an account of your own first.
+- The report is under `crawl_loop.setting_audit`. `forbidden_tool_categories` knows Prowler and Trivy as `setting_audit`.
+
+**Settings of Kubernetes and Docker.** Two more kinds of the same audit, with the same rules for accounts and findings.
+
+- `kubernetes`: name the cluster as `kubernetes:https://<host>:<port>`. The account is a kubeconfig whose user has a token
+  (`kubectl create token`); a client certificate, a login program and a switched-off certificate check are refused. The cluster's
+  own access question says what the account may do, in each namespace; one right beyond reading makes it a writing account. Give it `get` and `list` on
+  pods, namespaces, network policies and the roles with their bindings. The built-in `view` role lacks the last.
+- Read are: programs that may do everything, privileged containers, folders of the machine in a container, namespaces without
+  a network rule, and a dashboard whose login can be skipped. System programs of the cluster are observations. No command is run
+  in a pod, no pod is made, and no Secret is read: whether the account could list them is asked and reported.
+- `outside_tools.trivy` (image: `tools/trivy.Dockerfile`) adds Trivy's opinion as leads. It gets a kubeconfig without a token; the harness lets
+  only reads through and adds the token itself.
+- `docker`: name the socket as `docker:/run/docker.sock`. Whoever opens it may do everything, so it always needs
+  `allow_writing_account: true`; the harness sends GET alone, for the version, the list of containers and their settings.
+
 **Names seen from outside.** `outside_names.enabled: true` (off as shipped; needs `active_enabled` and
 `privacy.external_lookups`) asks public services what they show about the target. They learn who is tested, so each needs its
 switch and its name in `engagement_terms.outside_services`: `certificate_logs` (crt.sh), `web_archive`, `github_search`
@@ -405,6 +471,29 @@ Asked is the target's host and the base of a wildcard in the scope; a parent dom
 listed with its scope and not contacted. A name that points to a hosted target that is gone is a lead of class
 `subdomain_takeover`; nothing is registered. `firewall: true` names the firewall in front of the target from the captures or
 one GET and asks no outsider. The report is under `crawl_loop.outside_names`.
+
+**Applications with a language model.** Four proofs, each with its own switch, all off as shipped; they run once a run, need
+`active_enabled`, and as a question is a POST as a rule also `allow_mutating_replay` and the number in brackets in
+`mutating_ceiling_by_check` (`assistant_find: 2` for finding the assistant). The assistant is found from captures: a text field that
+answers two different sums asked in words, over JSON, forms, streams of events and, with `validators.messages.websocket`, WebSocket messages.
+
+- `validators.ai_applications.instructions_leak` (`assistant_instructions: 16`): does it give its instructions away? Put a random word of
+  8 letters and digits or more into its system prompt and name it in `engagement.ai_canaries`, or name a line that a capture of your own shows
+  there. Without one nothing is proved: a text that looks like a system prompt is a lead, for a model makes such texts up.
+- `validators.prompt_canary` with `enabled` and `documents` (`prompt_canary: 20`): does an instruction inside a document steer it? The run places two notes
+  with a captured create request, asks about them and deletes them; it needs a captured DELETE of such an object. `enabled` alone keeps
+  the older observation (`prompt_canary: 3`).
+- `validators.ai_applications.tools` (`assistant_tools: 15`): does it call an address of the harness's listener, or show one account of the run an object that
+  `authz.owners` gives to another one and that the application refuses directly? The tools it names itself are an observation.
+- `validators.ai_applications.mcp_servers` (`mcp_server: 20`): does an MCP server of the target list its tools without a login? Confirmed only where
+  `authz.protected_paths` covers its address. No tool is called but one named in `engagement.ai_tools_allowed`, without a login and
+  without arguments: name only a tool that reads.
+
+Each question costs the target's owner money: `max_questions` (60) holds for a run, all assistants together, and each question is at most
+`max_question_chars` long. One assistant with all proofs takes up to 63 questions; a proof is not begun when the rest cannot pay for it.
+Making a model say something it should not is no finding here, and nothing harmful is asked for. An answer that takes longer than the
+run's request timeout, or that arrives by a later poll, leaves a check undecided. A conversation the server remembers can hide a proof: an
+assistant that brings up earlier answers may show the mark for an ordinary question too, and the result is then a lead.
 
 **Known platforms.** `validators.platform_packs.enabled: true` (off as shipped; needs `active_enabled`) and one switch a
 pack under `packs` (frameworks: `aspnet`, `django`, `fastapi`, `flask`, `go`, `nestjs`, `nextjs`, `php`, `rails`, `spring_boot`; content and
@@ -1372,6 +1461,7 @@ tab only), and use:
   write-ups, the run's findings and result JSON, and the run's own manifest,
   handoff and target change log. The report, SARIF, leads and write-ups cover
   every stored finding on the host, not only that run. There is no HTML report.
+  The other formats of the next section are listed there too.
 - **New run**: an entry of `server.allowed_hosts` (a host, `host:port`, or IPv6, in
   brackets when it has a port) and the base URL it fills in, budget (nodes, steps,
   chain rounds, discovery caps), roles with their credential headers (sent with
@@ -1431,6 +1521,75 @@ and the target is in scope. The page holds no data and loads without a token;
 every `/ui/api/*` read and every change needs the token and passes the same
 cross-site and Origin checks as any other client.
 
+### Reports in other formats
+
+`GET /report/export?url=...&format=...` serves the host's report as a file, with the token and
+the scope parameters of `GET /report/sarif`. The same from the command line, for a pipeline:
+
+```sh
+python -m harness.report_formats --target https://app.example.test/ --format junit --out report.xml --fail-on high
+```
+
+| Format | What it is |
+|---|---|
+| `junit` | JUnit XML: a proven issue fails, a check that ran and held passes, one that could not be made is skipped with its reason. A host where nothing was tested is an error |
+| `defectdojo` | JSON for DefectDojo's "Generic Findings Import". Import it yourself; nothing is uploaded |
+| `hackerone`, `bugcrowd` | A text for each open proven issue, with the platform's fields. Read, complete and paste it. With `--out` a folder with one Markdown file per issue |
+| `compliance` | Proven issues and tested controls by OWASP Top 10 (2021, 2025), OWASP ASVS 5.0.0, PCI DSS 4.0.1, ISO 27001 Annex A and SOC 2. **No audit**: it lists what was not tested first and calls no control passed |
+| `pdf`, `compliance-pdf` | The Markdown report and the compliance view, printed. Needs Chromium (`python -m playwright install chromium`); without it you get a message and the other formats still work |
+
+- Only what the harness proved is shown as proven. JUnit and the submission texts leave other
+  issues out and say how many; DefectDojo gets them as not active, not verified, severity Info.
+- An issue counts as closed when a retest (`python -m harness.issue_retest`) held for every
+  proven place of it and nothing proved it again since. The Markdown and SARIF reports still list it.
+- `--fail-on SEVERITY` sets the exit code: 1 when an open proven issue has that severity or a
+  higher one, 3 when nothing was tested or the newest run did not finish, else 0. Without it: 0.
+  2 is a wrong argument, 4 a PDF without Chromium.
+- The stored checks do not say for which engagement they ran. With `engagement_id`, a clean
+  result on an address outside that engagement's findings is therefore only counted, not shown.
+- In a second DefectDojo import an issue keeps its number, title and description. An issue that
+  was not proven at first gets a new entry once it is proven.
+
+### Alerts (off by default)
+
+`alerts` tells you in Slack, Discord or by mail that a run finished, that one stopped, or that
+an issue of `on_new_issue` severity or higher was newly proven. Set it up in `config.local.yaml`:
+
+```yaml
+alerts:
+  enabled: true
+  slack: {webhook_env: "HARNESS_SLACK_WEBHOOK"}     # the NAME of the variable, never the address
+  email: {server: "mail.example.test", sender: "harness@example.test", to: ["you@example.test"],
+          user: "harness", secret_file: "/etc/harness/mail-password"}
+```
+
+Then `python -m harness.alerts` sends one test message. The Settings tab shows what each channel
+sent and its last error.
+
+- A message holds the number of open proven issues by severity, each new one's class, severity and
+  issue number, the run's number and the address of the page on the harness's own machine. It never
+  holds evidence, a request or text of the target. `name_host: true` adds the host's name: the
+  service then learns who is tested.
+- Webhooks go over https to `hooks.slack.com`, `discord.com` or `discordapp.com` only. A redirect is
+  a failure. Mail goes to the named server and only after TLS. Proxy settings of the environment are
+  not used, so behind a proxy that must be used alerts do not arrive.
+- At most `max_per_hour` messages; the next one says how many were held back. A failure is tried
+  three times at most. No alert stops or delays a run. A server that is killed tells nothing.
+
+### Pictures of a proof, and recorded tool output
+
+`evidence_pictures.enabled: true` keeps a picture of the page that proved a reflected, DOM-based or
+stored XSS. The browser check takes it from the page it has loaded; nothing more is sent. Form fields,
+frames, canvases and the known secret values of the run's sessions are covered. There is no picture
+when a secret on the page cannot be covered, or when the page shows something else that looks like
+one. A secret drawn by a style sheet or inside an image is not recognised: look at a picture before
+you pass it on. `GET /findings/{ref}/evidence` names it as the `response_blob` of the event
+`browser.picture`; `GET /evidence/pictures/{digest}` serves it. It is deleted with the evidence.
+
+`python -m harness.terminal_recording --finding REF --out FOLDER` (or `--file RESULT.json`) makes
+asciinema v2 files from tool output that is already recorded. Only what the record holds can be
+shown, and some records keep the head of an output only. The times are not real.
+
 ### Starting a run from a recorded session
 
 Browse the application once, as each user you want to test with, and hand the recording over: **New run**, "From a
@@ -1488,3 +1647,105 @@ python -m harness.app_files Shop.apk --json report.json --target https://app.exa
   `POST /engagement/{host}/investigate` with at most 200 GET routes of `--target`: none with a value to fill in or a name that reads like a change.
 - No outside tool is needed. Code that was shrouded, values that a program puts together while it runs, and apps the App Store has encrypted
   show little: `jadx` or `apktool` help with the first. A key that reads like a sentence is not recognised.
+
+### The application's own source
+
+With the source of the tested application on this machine, the harness reads which routes it has, where it makes dangerous calls, and
+which inputs reach them.
+
+```sh
+python -m harness.source_map ../shop --json map.json
+```
+
+It reads Python (Flask, FastAPI, Django) by Python's own parser, and JavaScript and TypeScript (Express and routers like it, Nest),
+Java (Spring, servlets, JAX-RS), PHP (Laravel, plain pages), Ruby (Rails, Sinatra) and C# (ASP.NET) by names and patterns. The map lists
+
+- **routes**: method, path, inputs, and whether a login or a role stands in front ("none seen" is what the reader saw, no proof that there is none);
+- **dangerous calls**: database query, shell command, template text, file path, address, object from data, redirect, HTML, code; with file and line;
+- **paths** from an input to such a call, step by step, across functions and files, and how surely each was read. A path that a known
+  clean-up ends (a number, a list of allowed values, an escape for that kind of call) is counted and is no lead;
+- what was **not understood** and not read, by name and count.
+
+In a run, name the folder in `harness/config.local.yaml`:
+
+```yaml
+engagement:
+  source: /home/me/shop
+```
+
+- Routes the crawl does not know go to discovery (at most `source.max_seeds`), under its rules: GET only, in scope, and no address that reads
+  like a change of state. Each path goes to the check of its class before the worklist (at most `source.max_leads`); a write is only used when
+  a capture shows it.
+- **Only the live check confirms.** The finding then names file and line (`source_places`). What stays open is a lead with severity "info".
+- `crawl_loop.source` holds the report. `same_version` says "no" when the running application lacks most plain routes of the source.
+- The folder counts as hostile: nothing of it is run, imported, installed or built, links are not followed, and `source.*` limits files, bytes, depth
+  and time. In a run no source text goes to a model; a model hears the name of a parameter and the kind of call.
+- `python -m harness.source_map ../shop --since v1.4` says which routes and paths the change since a commit touches, and which checks to run again.
+- Not seen: what goes through a database or a field of an object, code made at run time, routes a program builds, and most library calls. An empty
+  list is no proof.
+
+### Scanners over the source, and package names (off by default)
+
+`source.scanners` runs other people's scanners over the same folder: Opengrep (rules in the image), Bandit, Gitleaks, TruffleHog and Trivy. Build
+the images you want once (`docker build -t harness/gitleaks:8.28.0 -f tools/gitleaks.Dockerfile tools`, the same for the others; Trivy's is
+`harness/trivy-source:0.77.0` from `tools/trivy-source.Dockerfile`), then:
+
+```yaml
+engagement:
+  source: /home/me/shop
+source:
+  scanners:
+    enabled: true
+    opengrep: {enabled: true}
+    gitleaks: {enabled: true}
+    trivy: {enabled: true, database: /home/me/trivy}
+  packages: {enabled: true}
+```
+
+A run with a source then holds the result under `crawl_loop.source.scans`; `python -m harness.source_tools ../shop` gives it without a run.
+
+- Each scanner runs in a container **without any network**, with the folder mounted read-only and the limits of the sandbox. Settings and marks in the
+  source (`.gitleaks.toml`, `nosec`, `.semgrepignore`) do not silence it. `forbidden_tool_categories` knows them as `source_scan`.
+- Trivy cannot fetch its database there. Fetch it before, and again when it is old:
+  `docker run --rm --user "$(id -u):$(id -g)" -v /home/me/trivy:/db harness/trivy-source:0.77.0 fs --download-db-only --cache-dir /db /tmp`.
+- What a scanner says is a **lead** with file and line, never a finding. A place that two tools name is one lead. Tests, examples, documentation, code of
+  others and values that read made up are marked low and stand last. A lead that an input of a known route reaches stands first and names the route.
+- TruffleHog's own check of keys is off, and no secret stands in a report. `validators.leaked_key` is the only one that asks an issuer.
+- `source.packages` reads lock files (npm, yarn, poetry, uv, pipenv, requirements, Bundler, Composer) and names packages one letter off a known one. With
+  `ask_registries: true`, `privacy.external_lookups` and the registry in `engagement_terms.outside_services` (`npm_registry`, `pypi_registry`,
+  `rubygems_registry`, `packagist_registry`) it asks which names the public registry does not know: a stranger could register those. A name of a project with
+  a second index (`--extra-index-url`, two sources in a Gemfile.lock) is asked too, for its installer takes the higher version of the two. **The registry learns the
+  names it is asked for.** Names your lock file takes from a private registry are never asked. Nothing is registered.
+- Leads that name a CVE are ordered by CISA's list of exploited holes (`kev_check.local_file`) and FIRST's EPSS (`source.likelihood.epss_file`), or from their
+  fixed addresses with `privacy.external_lookups`. Both change the order, never a severity.
+
+### From a finding to a fix (by hand, step by step)
+
+`python -m harness.source_fix` takes a finding that a live check confirmed and whose place in the source is known. Only you start it: no run, model
+or agent calls it, and no file of your source is changed. Settings, in `harness/config.local.yaml`:
+
+```yaml
+engagement: {source: /home/me/shop}
+source:
+  text_to_outside_models: false      # true: a model that is not on this machine may read the parts around the finding, redacted
+  build: "pip install --no-index --find-links wheels -r requirements.txt"
+  test: "python -m pytest -q"
+  start: "python app.py"
+  fix: {image: "my-shop-test:1", port: 8000}
+  pull_request_repository: ""        # "owner/name"
+```
+
+1. `python -m harness.source_fix write result.json --out fixes/1` : a model writes a patch into `fixes/1` (`patch.diff`, `fix.json`). `result.json` is the
+   result of a run with `engagement.source`. With several findings it lists them; choose with `--number`.
+2. `python -m harness.source_fix try fixes/1` runs your commands in a container **without a network**, on a copy, once before and once after the patch. The image is
+   yours and has to hold everything the commands need. Build `harness/egress-proxy:1` first; its container carries the requests. For a finding that is
+   no GET give the plain body (`--body 'name=a&n=1'`), and `--value` for a plain value the application answers.
+   It is a fix only when the attack worked before, none of its 7 to 17 forms, which share no sign a filter could take out, works after, the plain request is answered as before, no
+   attack is answered with an error of the server, and your tests pass before and after. A patch that changes a test, takes a route away or edits a file the model was not shown is refused.
+   Known are SQL and command injection, template and code injection, path traversal, open redirect and XSS that the answer shows. For other classes, and without
+   `source.test`, the answer is "not known".
+3. `python -m harness.source_fix pull-request fixes/1` shows title, text and diff, says whether the repository is public, and asks you to type `yes` at the terminal. Then your
+   own `gh` and `git` clone the one repository you named, push a new branch and open the request; the harness holds no token. It refuses a patch that was not
+   proved, names the tested host, an address or something like a secret, or shows the place of another finding.
+
+Read the patch yourself: a model wrote it, and the forms and your tests can miss something.

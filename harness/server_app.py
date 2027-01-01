@@ -26,7 +26,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from harness import store
+from harness import store, team_access
 from harness.config_model import LoadedConfig, Settings, build_config
 
 if TYPE_CHECKING:
@@ -39,9 +39,10 @@ HARNESS_DIR = Path(__file__).resolve().parent
 # The router modules, in registration order.
 ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_analysis_jobs",
                        "server_routes_active",
-                       "server_routes_engagement", "server_routes_reports",
+                       "server_routes_engagement", "server_routes_reports", "server_routes_exports",
                        "server_routes_investigate", "server_routes_steering", "server_routes_data", "server_routes_ui",
-                       "server_routes_unsafe_agent", "server_routes_import")
+                       "server_routes_unsafe_agent", "server_routes_import",
+                       "server_routes_automation", "server_routes_team")
 
 
 def router_modules() -> tuple:
@@ -63,7 +64,7 @@ _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-r
                            "/ui", "/ui/app.css", "/ui/app.js", "/ui/refresh.js", "/ui/runs.js",
                            "/ui/run_reports.js", "/ui/start_import.js", "/ui/start.js",
                            "/ui/agents.js", "/ui/settings.js", "/ui/tools.js", "/ui/unsafe_limits.js",
-                           "/ui/unsafe_agent.js", "/ui/boot.js"})
+                           "/ui/unsafe_agent.js", "/ui/team.js", "/ui/boot.js"})
 
 # The HTTP status and wording of each Burp-plane refusal code
 # (store.PLANE_REFUSAL_REASONS). 404 is an unknown plan and nothing else; a
@@ -210,6 +211,8 @@ class HarnessServer:
         # POST /analyze/jobs, in this process only (server_routes_analysis_jobs).
         self._ANALYSIS_JOBS: dict[str, dict] = {}
         self._health_probe_cache: dict = {}
+        from harness.alerts import Alerts
+        self.alerts = Alerts.of(self.settings, config=self.config)     # `alerts`; off: does nothing
         self.app: FastAPI | None = None
 
     @staticmethod
@@ -268,6 +271,8 @@ class HarnessServer:
             raise HTTPException(status_code=403, detail=f"{action} refused: {out_of_scope_reason(url, allowed)}")
 
     def _require_auth(self, authorization: str | None) -> None:
+        if team_access.current() is not None:   # the team guard let this request in (server_team)
+            return
         # Loopback stays convenient for the Burp extension by default; a remotely
         # reachable deployment must prove possession of a bearer token.
         if _is_loopback(self._SERVER_HOST) and not self._BEARER_TOKEN:
@@ -284,6 +289,8 @@ class HarnessServer:
     def _require_read_auth(self, authorization: str | None) -> None:
         """Require the effective credential for sensitive reads, including loopback.
         See docs/PRIVACY.md."""
+        if team_access.current() is not None:
+            return
         token = self._mutation_token()
         if not token or not authorization or not secrets.compare_digest(
                 authorization, f"Bearer {token}"):
@@ -452,6 +459,8 @@ class HarnessServer:
         from harness.job_status import JobStatusStore
         jobs = {j["job_id"]: j for j in stored}
         for job_id, job in self._INVESTIGATE_JOBS.items():
+            if team_access.hidden(job["host"]):
+                continue
             kept = jobs.get(job_id)
             if kept is None or job["status"] in self._RUNNING_STATUSES or job.get("persistence_error") \
                     or kept["status"] != job["status"]:
@@ -463,6 +472,8 @@ class HarnessServer:
         result is intact is checked where the result is read, not in the list."""
         out = {k: summary.get(k) for k in self._PUBLIC_JOB_FIELDS}
         out["persistence_error"] = summary.get("persistence_error")
+        if team_access.limited() is not None:
+            out["manifest_path"] = None     # a path on the operator's machine
         return out
 
     _PUBLIC_JOB_FIELDS = ("job_id", "host", "base_url", "status",
@@ -477,6 +488,8 @@ class HarnessServer:
         snapshot = JobStatusStore.public_snapshot(job)
         out = {k: snapshot.get(k) for k in self._PUBLIC_JOB_FIELDS}
         out['persistence_error'] = job.get('persistence_error')
+        if team_access.limited() is not None:
+            out['manifest_path'] = None
         if out.get('result_ref'):
             try:
                 self._job_store().read_result(job['job_id'])
@@ -508,6 +521,9 @@ def build_app(srv: HarnessServer, *, routers: tuple | None = None) -> FastAPI:
             request_host = request.url.hostname
             if not origin_host or not request_host or origin_host.lower() != request_host.lower():
                 return JSONResponse(status_code=403, content={"detail": "cross-origin request rejected"})
+        if srv.settings.team.enabled:
+            from harness import server_team
+            return await server_team.guard(srv, request, call_next)
         if request.method in _MUTATING_METHODS:
             expected = srv._mutation_token()
             if expected:

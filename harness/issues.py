@@ -571,6 +571,9 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "optimistic_lock": ("lost_update",),
     "type_confusion": ("type_confusion",), "repeated_parameters": ("repeated_parameter",),
     "service_exposure": ("service_exposure",), "leaked_key": ("leaked_key",),
+    "assistant_instructions": ("system_prompt_leak",), "prompt_canary": ("document_instruction",),
+    "assistant_tools": ("assistant_tool_call",), "mcp_server": ("mcp_exposure",),
+    "setting_audit": ("insecure_setting",),
     "platform_packs": ("platform_exposure", "auth", "crypto"),
     "public_backends": ("public_backend_exposure", "idor", "info_disclosure"),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),
@@ -890,6 +893,12 @@ def evidence_state(issue: Issue, proofs_by_case: dict | None = None) -> str:
 _ROUTE_STATE_RANK = {"candidate": 0, "tool_reported": 1, "confirmed": 2}
 
 
+def _member_state(m: dict, proofs_by_case: dict) -> str:
+    """One member's own state: "candidate", "tool_reported" or "confirmed"."""
+    return ("candidate" if not m.get("confirmed") else
+            "tool_reported" if _member_tool_reported(m, proofs_by_case) else "confirmed")
+
+
 def _route_status(issue: Issue, proofs_by_case: dict) -> dict[str, str]:
     """Each affected route's own state, strongest member first: "confirmed" (the
     harness's own proof), "tool_reported" (an external tool's only), else "candidate"."""
@@ -898,23 +907,22 @@ def _route_status(issue: Issue, proofs_by_case: dict) -> dict[str, str]:
         if not m.get("url"):
             continue
         route = normalize_path(m["url"])
-        state = ("candidate" if not m.get("confirmed") else
-                 "tool_reported" if _member_tool_reported(m, proofs_by_case) else "confirmed")
+        state = _member_state(m, proofs_by_case)
         if _ROUTE_STATE_RANK[state] >= _ROUTE_STATE_RANK[status.get(route, "candidate")]:
             status[route] = state
     return dict(sorted(status.items()))
 
 
-def _member_evidence(issue: Issue) -> list[dict]:
+def _member_evidence(issue: Issue, proofs_by_case: dict) -> list[dict]:
     """Per-member evidence, redacted -- so grouping keeps every affected instance's
-    own evidence, not only the best member's."""
+    own evidence, not only the best member's -- with the member's own `state`."""
     out = []
     for m in issue.members:
         out.append({
             "url": redact_url(m.get("url", "")),
             "case_id": m.get("case_id") or "",
             "proof_id": m.get("proof_id") or "",
-            "confirmed": bool(m.get("confirmed")),
+            "confirmed": bool(m.get("confirmed")), "state": _member_state(m, proofs_by_case),
             "proof_status": m.get("proof_status") or "none",
             "evidence": redact((m.get("evidence") or "")[:400]),
         })
@@ -1037,7 +1045,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         },
         "impact": _impact_line(issue, state),
         "evidence": redact((best.get("evidence") or "")[:800]),
-        "member_evidence": _member_evidence(issue),
+        "member_evidence": _member_evidence(issue, proofs_by_case),
         "proof_references": proof_refs,
         "affected_instances": [redact_url(u) for u in issue.affected_instances],
         "instances_count": len(issue.members),

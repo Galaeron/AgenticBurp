@@ -21,7 +21,7 @@ from pydantic import BaseModel as _BaseModel
 
 from harness.api_models import (EstimateResponse, ObservationVerdict, PlaneDispatch, StoredTestPlan,
                                  ToolRecommendations, ValidationResultAck, documented)
-from harness import active_verification, plane_limits, security, server_admission, store
+from harness import active_verification, client_name, plane_limits, security, server_admission, server_team, store, team_access
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.traffic_marker import TrafficMarkerRefused
@@ -65,6 +65,7 @@ class PlanAllocationRequest(_BaseModel):
 class KnowledgeNoteRequest(_BaseModel):
     note: str
     tags: list[str] = []
+    client: str = ""        # the client the note is for (team.enabled); "" = shared by all sites
 
 
 class ToolRecommendRequest(_BaseModel):
@@ -241,6 +242,9 @@ def _add_plane_results_routes(srv: HarnessServer, router: APIRouter) -> None:
 def admit_analysis(srv: HarnessServer, req: AnalysisRequest) -> dict[str, Any]:
     """Admit one analysis request, or raise its refusal; returns the history-partition
     arguments for orchestrator.analyze."""
+    server_team.require_target(req.exchange.url)
+    server_team.require_captures([req.exchange])
+    server_team.require_plain_run(req)
     unsafe_ack = server_admission.admit_unsafe_mode(srv.settings, req.unsafe_mode)
     attribution = req.observation_attribution.model_dump() if req.observation_attribution else None
     try:
@@ -272,8 +276,10 @@ def _add_analysis_routes(srv: HarnessServer, router: APIRouter) -> None:
         srv._require_auth(authorization)
         try:
             partition = admit_analysis(srv, req)
-            return await srv.orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,
-                                              **partition)
+            work = await asyncio.to_thread(server_team.work_on, srv, req.exchange.url)
+            with work.begun():
+                return await work.own(srv.orchestrator.analyze)(
+                    req.exchange, req.force_agents, req.attempt_rediscovery, **partition)
         except HTTPException:
             raise
         except Exception as e:  # boundary: error outcome recorded
@@ -318,6 +324,8 @@ def _add_prioritize_routes(srv: HarnessServer, router: APIRouter) -> None:
         cfg = srv.settings.surface_prioritization
         if not cfg.enabled:
             raise HTTPException(status_code=403, detail="surface_prioritization is disabled in config.yaml")
+        for item in req.items:
+            server_team.require_target(item.url)
         engagement_partition = req.engagement_id or f"prioritize:{_uuid.uuid4().hex}"
         if not req.items:
             return PrioritizeResponse(results=[], engagement_id=engagement_partition)
@@ -411,7 +419,12 @@ def _add_knowledge_routes(srv: HarnessServer, router: APIRouter) -> None:
         srv._require_auth(authorization)
         if not req.note.strip():
             raise HTTPException(status_code=400, detail="note must be non-empty")
-        added = await asyncio.to_thread(store.save_knowledge_note, req.tags, req.note, "manual")
+        try:
+            client = client_name.client_id(req.client)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from None
+        partition = team_access.client_notes(client) if client else ""
+        added = await asyncio.to_thread(store.save_knowledge_note, req.tags, req.note, "manual", partition)
         return {"added": added, "note": req.note.strip(), "tags": req.tags}
 
     @router.get("/knowledge")

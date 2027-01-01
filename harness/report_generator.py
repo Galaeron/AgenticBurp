@@ -760,7 +760,7 @@ def _reporting(config: Any) -> "ReportingSettings":
 def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None,
                              *, config: dict | None = None, engagement_id: str = "",
                              captured_principal: str | None = None, preface: str = "",
-                             expect_evidence_digest: str | None = None) -> str:
+                             expect_evidence_digest: str | None = None, prepare=None) -> str:
     """
     Convenience entry point: pulls findings from store.py for the given
     host's URL. `effort_ledger`: optional, forwarded to
@@ -787,12 +787,17 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     (evidence_bundle.digest_footer). `expect_evidence_digest` (e.g. read back with
     evidence_bundle.recorded_digest from an earlier report) makes it refuse to
     render, raising EvidenceChangedError, when the evidence has changed since.
+
+    `prepare` (a finding dict -> a finding dict) is applied to every finding before it is
+    rendered: report_formats.pdf makes target text inert with it.
     """
     from harness import evidence_bundle, severity_calibration, store
     if expect_evidence_digest is not None:
         evidence_bundle.check_evidence_unchanged(expect_evidence_digest)
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
+    if prepare is not None:
+        findings = [prepare(f) for f in findings]
     all_including_suppressed = store.all_host_findings(url, include_suppressed=True, engagement_id=engagement_id,
                                                      captured_principal=captured_principal, include_chains=True)
     suppressed_count = len(all_including_suppressed) - len(findings)

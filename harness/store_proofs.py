@@ -118,6 +118,16 @@ def proofs_for_case(case_id: str) -> list[dict]:
         conn.close()
 
 
+def newest_confirming_proof_at() -> float:
+    """When the newest confirming proof of any case was made; 0.0 without one."""
+    conn = store_schema._connect()
+    try:
+        row = conn.execute("SELECT MAX(created_at) FROM proof_records WHERE verdict = 'confirmed'").fetchone()
+        return float(row[0] or 0.0)
+    finally:
+        conn.close()
+
+
 def best_proof_for_case(case_id: str) -> dict | None:
     """The strongest proof attempt for a case (confirmed > controlled_negative >
     inconclusive/blocked > error; ties break to the most recent). A later weaker

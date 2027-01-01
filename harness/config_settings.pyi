@@ -28,6 +28,39 @@ class AgentSection(BaseModel):
     temperature: int | float | None
 
 
+class AlertsDiscordSettings(BaseModel):
+    webhook_env: str
+    webhook_file: str
+
+
+class AlertsEmailSettings(BaseModel):
+    server: str
+    port: int
+    tls: str
+    sender: str
+    to: list[str]
+    user: str
+    secret_env: str
+    secret_file: str
+
+
+class AlertsSettings(BaseModel):
+    enabled: bool
+    on_run_finished: bool
+    on_run_stopped: bool
+    on_new_issue: str
+    name_host: bool
+    max_per_hour: int
+    slack: AlertsSlackSettings
+    discord: AlertsDiscordSettings
+    email: AlertsEmailSettings
+
+
+class AlertsSlackSettings(BaseModel):
+    webhook_env: str
+    webhook_file: str
+
+
 class AnalyzeSettings(BaseModel):
     max_requests: int | None
 
@@ -201,6 +234,9 @@ class EngagementServerErrorsSettings(BaseModel):
 
 class EngagementSettings(BaseModel):
     practice_targets: list[Any]
+    ai_canaries: list[str]
+    ai_tools_allowed: list[str]
+    source: str
     auto_escalate: bool
     max_auto_escalations: int
     driver_execute: bool
@@ -262,8 +298,15 @@ class EngagementTermsSettings(BaseModel):
     internal_addresses: list[str]
     key_issuers: list[str]
     outside_services: list[str]
+    audit_targets: list[str]
     one_session_per_account: bool
     password_accounts: list[dict[str, str]]
+
+
+class EvidencePicturesSettings(BaseModel):
+    enabled: bool
+    max_per_run: int
+    max_bytes: int
 
 
 class GithubAdvisoriesSettings(BaseModel):
@@ -304,6 +347,7 @@ class HarnessConfig(BaseModel):
     validators: ValidatorsSettings
     mail_sink: MailSinkSettings
     app_files: AppFilesSettings
+    source: SourceSettings
     autonomous_discovery: AutonomousDiscoverySettings
     surface_prioritization: SurfacePrioritizationSettings
     oracle: OracleSettings
@@ -314,8 +358,11 @@ class HarnessConfig(BaseModel):
     pattern_memory: PatternMemorySettings
     store: StoreSettings
     runs: RunsSettings
+    alerts: AlertsSettings
+    evidence_pictures: EvidencePicturesSettings
     outside_tools: OutsideToolsSettings
     outside_names: OutsideNamesSettings
+    team: TeamSettings
     authz: AuthzSettings
     analyze: AnalyzeSettings | None
     collaborator: CollaboratorSettings | None
@@ -445,6 +492,13 @@ class OutsideToolsDalfoxSettings(BaseModel):
     max_seconds: int
 
 
+class OutsideToolsGarakSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
 class OutsideToolsMetasploitSettings(BaseModel):
     enabled: bool
     report_file: str
@@ -469,6 +523,13 @@ class OutsideToolsOpenvasSettings(BaseModel):
     report_file: str
 
 
+class OutsideToolsProwlerSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
 class OutsideToolsSettings(BaseModel):
     enabled: bool
     max_leads: int
@@ -478,11 +539,21 @@ class OutsideToolsSettings(BaseModel):
     testssl: OutsideToolsTestsslSettings
     dalfox: OutsideToolsDalfoxSettings
     commix: OutsideToolsCommixSettings
+    garak: OutsideToolsGarakSettings
+    prowler: OutsideToolsProwlerSettings
+    trivy: OutsideToolsTrivySettings
     openvas: OutsideToolsOpenvasSettings
     metasploit: OutsideToolsMetasploitSettings
 
 
 class OutsideToolsTestsslSettings(BaseModel):
+    enabled: bool
+    image: str
+    max_requests: int
+    max_seconds: int
+
+
+class OutsideToolsTrivySettings(BaseModel):
     enabled: bool
     image: str
     max_requests: int
@@ -573,6 +644,81 @@ class SessionProbe(BaseModel):
     expect_status: int | list[int] | None
 
 
+class SourceFixSettings(BaseModel):
+    model: str
+    image: str
+    port: int
+    max_seconds: int
+    ready_seconds: int
+
+
+class SourceLikelihoodSettings(BaseModel):
+    epss_file: str
+
+
+class SourcePackagesSettings(BaseModel):
+    enabled: bool
+    ask_registries: bool
+    max_names: int
+    pause_seconds: int | float
+
+
+class SourceScannersBanditSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
+class SourceScannersGitleaksSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
+class SourceScannersOpengrepSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
+class SourceScannersSettings(BaseModel):
+    enabled: bool
+    max_seconds: int
+    max_leads: int
+    opengrep: SourceScannersOpengrepSettings
+    bandit: SourceScannersBanditSettings
+    gitleaks: SourceScannersGitleaksSettings
+    trufflehog: SourceScannersTrufflehogSettings
+    trivy: SourceScannersTrivySettings
+
+
+class SourceScannersTrivySettings(BaseModel):
+    enabled: bool
+    image: str
+    database: str
+
+
+class SourceScannersTrufflehogSettings(BaseModel):
+    enabled: bool
+    image: str
+
+
+class SourceSettings(BaseModel):
+    max_files: int
+    max_file_mb: int
+    max_total_mb: int
+    max_depth: int
+    max_seconds: int
+    max_seeds: int
+    max_leads: int
+    scanners: SourceScannersSettings
+    packages: SourcePackagesSettings
+    likelihood: SourceLikelihoodSettings
+    text_to_outside_models: bool
+    build: str
+    test: str
+    start: str
+    fix: SourceFixSettings
+    pull_request_repository: str
+
+
 class StatedCookie(BaseModel):
     same_site: str
     secure: bool
@@ -589,6 +735,12 @@ class SurfacePrioritizationSettings(BaseModel):
     model: str
     temperature: int | float
     max_items_per_call: int
+
+
+class TeamSettings(BaseModel):
+    enabled: bool
+    tool_calls_per_minute: int
+    tool_starts_per_hour: int
 
 
 class ThrottleAdaptiveSettings(BaseModel):
@@ -695,6 +847,18 @@ class ValidatorsAccessBypassSettings(BaseModel):
     timeout: int | float
     older_api_versions: bool
     duplicate_parameters: bool
+
+
+class ValidatorsAiApplicationsSettings(BaseModel):
+    instructions_leak: bool
+    tools: bool
+    mcp_servers: bool
+    max_questions: int
+    max_question_chars: int
+    max_fields: int
+    pause_seconds: int | float
+    answer_seconds: int | float
+    enabled: bool | None
 
 
 class ValidatorsArgumentOptionSettings(BaseModel):
@@ -1020,6 +1184,12 @@ class ValidatorsPlatformPacksSettings(BaseModel):
     packs: ValidatorsPlatformPacksPacksSettings
 
 
+class ValidatorsPromptCanarySettings(BaseModel):
+    enabled: bool
+    documents: bool
+    timeout: int | float
+
+
 class ValidatorsPrototypePollutionSettings(BaseModel):
     enabled: bool
     timeout: int | float
@@ -1074,6 +1244,12 @@ class ValidatorsSamlSignatureSettings(BaseModel):
     wrapping: bool
 
 
+class ValidatorsServiceExposureInfrastructureSettings(BaseModel):
+    enabled: bool
+    max_requests: int
+    advisory_file: str
+
+
 class ValidatorsServiceExposureSettings(BaseModel):
     enabled: bool
     ports: list[int]
@@ -1081,6 +1257,8 @@ class ValidatorsServiceExposureSettings(BaseModel):
     wait_seconds: int | float
     max_hosts: int
     max_requests: int
+    ai_services: bool
+    infrastructure: ValidatorsServiceExposureInfrastructureSettings
 
 
 class ValidatorsSessionIdentitySettings(BaseModel):
@@ -1094,6 +1272,59 @@ class ValidatorsSessionIdentitySettings(BaseModel):
     max_requests: int
     max_candidates: int
     enabled: bool | None
+
+
+class ValidatorsSettingAuditAwsSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+    regions: list[str]
+
+
+class ValidatorsSettingAuditAzureSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditDockerSettings(BaseModel):
+    enabled: bool
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditEntraSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditGcpSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditKubernetesSettings(BaseModel):
+    enabled: bool
+    account_file: str
+    account_env: str
+    allow_writing_account: bool
+
+
+class ValidatorsSettingAuditSettings(BaseModel):
+    enabled: bool
+    max_requests: int
+    pause_seconds: int | float
+    aws: ValidatorsSettingAuditAwsSettings
+    azure: ValidatorsSettingAuditAzureSettings
+    entra: ValidatorsSettingAuditEntraSettings
+    gcp: ValidatorsSettingAuditGcpSettings
+    kubernetes: ValidatorsSettingAuditKubernetesSettings
+    docker: ValidatorsSettingAuditDockerSettings
 
 
 class ValidatorsSettings(BaseModel):
@@ -1141,9 +1372,12 @@ class ValidatorsSettings(BaseModel):
     public_backends: ValidatorsPublicBackendsSettings
     service_exposure: ValidatorsServiceExposureSettings
     leaked_key: ValidatorsLeakedKeySettings
+    setting_audit: ValidatorsSettingAuditSettings
     platform_packs: ValidatorsPlatformPacksSettings
     uniqueness_race: ValidatorsUniquenessRaceSettings
     one_time_credential: ValidatorsOneTimeCredentialSettings
+    prompt_canary: ValidatorsPromptCanarySettings
+    ai_applications: ValidatorsAiApplicationsSettings
     optimistic_lock: ValidatorsOptimisticLockSettings
     browser_messages: ValidatorsBrowserMessagesSettings
     client_injection: ValidatorsClientInjectionSettings
@@ -1342,6 +1576,8 @@ def typed_section(name: Literal['mail_sink'], values: dict[str, Any] | None = No
 @overload
 def typed_section(name: Literal['app_files'], values: dict[str, Any] | None = None) -> AppFilesSettings: ...
 @overload
+def typed_section(name: Literal['source'], values: dict[str, Any] | None = None) -> SourceSettings: ...
+@overload
 def typed_section(name: Literal['autonomous_discovery'], values: dict[str, Any] | None = None) -> AutonomousDiscoverySettings: ...
 @overload
 def typed_section(name: Literal['surface_prioritization'], values: dict[str, Any] | None = None) -> SurfacePrioritizationSettings: ...
@@ -1362,9 +1598,15 @@ def typed_section(name: Literal['store'], values: dict[str, Any] | None = None) 
 @overload
 def typed_section(name: Literal['runs'], values: dict[str, Any] | None = None) -> RunsSettings: ...
 @overload
+def typed_section(name: Literal['alerts'], values: dict[str, Any] | None = None) -> AlertsSettings: ...
+@overload
+def typed_section(name: Literal['evidence_pictures'], values: dict[str, Any] | None = None) -> EvidencePicturesSettings: ...
+@overload
 def typed_section(name: Literal['outside_tools'], values: dict[str, Any] | None = None) -> OutsideToolsSettings: ...
 @overload
 def typed_section(name: Literal['outside_names'], values: dict[str, Any] | None = None) -> OutsideNamesSettings: ...
+@overload
+def typed_section(name: Literal['team'], values: dict[str, Any] | None = None) -> TeamSettings: ...
 @overload
 def typed_section(name: Literal['authz'], values: dict[str, Any] | None = None) -> AuthzSettings: ...
 @overload
@@ -1446,6 +1688,8 @@ def section_from(name: Literal['mail_sink'], value: Any) -> MailSinkSettings: ..
 @overload
 def section_from(name: Literal['app_files'], value: Any) -> AppFilesSettings: ...
 @overload
+def section_from(name: Literal['source'], value: Any) -> SourceSettings: ...
+@overload
 def section_from(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload
 def section_from(name: Literal['surface_prioritization'], value: Any) -> SurfacePrioritizationSettings: ...
@@ -1466,9 +1710,15 @@ def section_from(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_from(name: Literal['runs'], value: Any) -> RunsSettings: ...
 @overload
+def section_from(name: Literal['alerts'], value: Any) -> AlertsSettings: ...
+@overload
+def section_from(name: Literal['evidence_pictures'], value: Any) -> EvidencePicturesSettings: ...
+@overload
 def section_from(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload
 def section_from(name: Literal['outside_names'], value: Any) -> OutsideNamesSettings: ...
+@overload
+def section_from(name: Literal['team'], value: Any) -> TeamSettings: ...
 @overload
 def section_from(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload
@@ -1550,6 +1800,8 @@ def section_of(config: Any, name: Literal['mail_sink']) -> MailSinkSettings: ...
 @overload
 def section_of(config: Any, name: Literal['app_files']) -> AppFilesSettings: ...
 @overload
+def section_of(config: Any, name: Literal['source']) -> SourceSettings: ...
+@overload
 def section_of(config: Any, name: Literal['autonomous_discovery']) -> AutonomousDiscoverySettings: ...
 @overload
 def section_of(config: Any, name: Literal['surface_prioritization']) -> SurfacePrioritizationSettings: ...
@@ -1570,9 +1822,15 @@ def section_of(config: Any, name: Literal['store']) -> StoreSettings: ...
 @overload
 def section_of(config: Any, name: Literal['runs']) -> RunsSettings: ...
 @overload
+def section_of(config: Any, name: Literal['alerts']) -> AlertsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['evidence_pictures']) -> EvidencePicturesSettings: ...
+@overload
 def section_of(config: Any, name: Literal['outside_tools']) -> OutsideToolsSettings: ...
 @overload
 def section_of(config: Any, name: Literal['outside_names']) -> OutsideNamesSettings: ...
+@overload
+def section_of(config: Any, name: Literal['team']) -> TeamSettings: ...
 @overload
 def section_of(config: Any, name: Literal['authz']) -> AuthzSettings: ...
 @overload
@@ -1654,6 +1912,8 @@ def section_types_only(name: Literal['mail_sink'], value: Any) -> MailSinkSettin
 @overload
 def section_types_only(name: Literal['app_files'], value: Any) -> AppFilesSettings: ...
 @overload
+def section_types_only(name: Literal['source'], value: Any) -> SourceSettings: ...
+@overload
 def section_types_only(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
 @overload
 def section_types_only(name: Literal['surface_prioritization'], value: Any) -> SurfacePrioritizationSettings: ...
@@ -1674,9 +1934,15 @@ def section_types_only(name: Literal['store'], value: Any) -> StoreSettings: ...
 @overload
 def section_types_only(name: Literal['runs'], value: Any) -> RunsSettings: ...
 @overload
+def section_types_only(name: Literal['alerts'], value: Any) -> AlertsSettings: ...
+@overload
+def section_types_only(name: Literal['evidence_pictures'], value: Any) -> EvidencePicturesSettings: ...
+@overload
 def section_types_only(name: Literal['outside_tools'], value: Any) -> OutsideToolsSettings: ...
 @overload
 def section_types_only(name: Literal['outside_names'], value: Any) -> OutsideNamesSettings: ...
+@overload
+def section_types_only(name: Literal['team'], value: Any) -> TeamSettings: ...
 @overload
 def section_types_only(name: Literal['authz'], value: Any) -> AuthzSettings: ...
 @overload
@@ -1776,11 +2042,17 @@ def validator_section(validators: ValidatorsSettings, name: Literal['service_exp
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['leaked_key']) -> ValidatorsLeakedKeySettings: ...
 @overload
+def validator_section(validators: ValidatorsSettings, name: Literal['setting_audit']) -> ValidatorsSettingAuditSettings: ...
+@overload
 def validator_section(validators: ValidatorsSettings, name: Literal['platform_packs']) -> ValidatorsPlatformPacksSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['uniqueness_race']) -> ValidatorsUniquenessRaceSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['one_time_credential']) -> ValidatorsOneTimeCredentialSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['prompt_canary']) -> ValidatorsPromptCanarySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['ai_applications']) -> ValidatorsAiApplicationsSettings: ...
 @overload
 def validator_section(validators: ValidatorsSettings, name: Literal['optimistic_lock']) -> ValidatorsOptimisticLockSettings: ...
 @overload

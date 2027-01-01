@@ -8,13 +8,15 @@ import re
 import socket
 import threading
 import unittest
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
-from harness import config_model, config_schema, engagement_extras, engagement_terms, outside_lookup
+from harness import config_model, config_schema, engagement_extras, engagement_terms, global_throttle, outside_lookup
 from harness.models import HttpExchange
 from harness.run_context import RunContext
 from harness.testing_fixtures.fake_store import module_temp_store
+from harness.validators import ai_services
 from harness.validators import leaked_key_validator as keys
 from harness.validators import service_exposure_validator as services
 
@@ -173,6 +175,93 @@ class Unprotected(unittest.TestCase):
             with service(page(good)) as (port, _):
                 (report,) = scan([port], pages={port: services.PAGES[9200]})
                 self.assertEqual([u["service"] for u in report.unprotected], found)
+
+
+_MODEL = {"id": "secret-model", "object": "model"}
+AI_ANSWERS = {      # the forms are those of the products; names that must not be kept say "secret"
+    "Ollama": {"models": [{"name": "secret-model", "modified_at": "2026-12-01T00:00:00Z", "size": 5, "digest": "ab12"}]},
+    "vLLM": {"object": "list", "data": [{**_MODEL, "owned_by": "vllm", "max_model_len": 4096}]},
+    "LM Studio": {"object": "list", "data": [{**_MODEL, "type": "llm", "quantization": "Q4", "state": "loaded"}]},
+    "Open WebUI": {"status": True, "name": "secret-name", "version": "0.9.1", "oauth": {"providers": {}}, "features": {"auth": False}},
+    "Jupyter": {"default": "python3", "kernelspecs": {"python3": {"name": "python3"}}},
+    "MLflow": {"error_code": "RESOURCE_DOES_NOT_EXIST", "message": "No Experiment with id=999999999999 exists"},
+    "Ray": {"version": "4", "ray_version": "2.55.0", "ray_commit": "abc", "session_name": "secret-session"},
+    "Gradio": {"version": "6.1.0", "components": [], "dependencies": []},
+    "Qdrant": {"result": {"collections": [{"name": "secret-collection"}]}, "status": "ok", "time": 0.001},
+    "Weaviate": {"hostname": "http://[::]:8080", "modules": {}, "version": "1.30.0"},
+    "Chroma": {"user_id": "", "tenant": "default_tenant", "databases": ["default_database"]}}
+
+
+class AiServices(unittest.TestCase):
+    """The services around language models (validators.service_exposure.ai_services)."""
+
+    def setUp(self):
+        global_throttle.configure(0)        # the check's own pause is what paces it; here it is 0
+
+    def ask(self, name, answer, on=True):
+        """`answer(path, body of the open service, its status)` -> (status, body)."""
+        (known,) = [s for s in ai_services.AI_SERVICES if s.name == name]
+
+        def talk(data):
+            path = data.split(b" ")[1].decode()
+            status, body = answer(path, json.dumps(AI_ANSWERS[name]), known.status) if path != "/" else (200, "")
+            return b"HTTP/1.1 %d X\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s" % (status, len(body), body.encode())
+        with service(talk) as (port, got), \
+                mock.patch.object(services, "AI_SERVICES", (replace(known, ports=(port,)),)), mock.patch.object(services, "AI_PORTS", (port,)):
+            (report,) = scan([] if on else [port], ai_services=on, wait_seconds=0.1)
+            return known, report, list(services.finding_records([report])), [line.split(b"\r\n")[0].decode() for line in got]
+
+    def test_open(self):
+        for name in AI_ANSWERS:
+            with self.subTest(name):
+                known, report, records, got = self.ask(
+                    name, lambda path, body, status: (404, "no") if "harness-" in path else (status, body))
+                said = json.dumps([[f for f, _, _ in records], report.to_dict()])
+                self.assertNotIn("secret", said)
+                self.assertEqual(got[:2], [f"GET {known.path} HTTP/1.1"] * 2)
+                self.assertEqual(3, len(got))
+                if name in ("Gradio", "LM Studio", "Qdrant"):     # open on purpose, or no source says that a login covers the read
+                    self.assertEqual(([], [name], [None, None]), (report.unprotected, [u["service"] for u in report.by_design], [r for _, r, _ in records]))
+                    continue
+                self.assertEqual([name], [u["service"] for u in report.unprotected])
+                self.assertTrue(records[0][1].confirmed and records[0][1].control_artifact_ids)
+
+    def test_which_are_findings(self):
+        """A finding says that no login is needed, so its question must be one that a login refuses (ai_services says how that is known)."""
+        self.assertEqual({"Ollama", "vLLM", "Open WebUI", "Jupyter", "MLflow", "Ray", "Weaviate", "Chroma"},
+                         {s.name for s in ai_services.AI_SERVICES if not s.by_design})
+
+    def test_not_found(self):
+        cases = {"wants a login": lambda path, body, status: (401, '{"detail": "Unauthorized"}'),
+                 "says yes to every address": lambda path, body, status: (status, body),
+                 "another program on that port": lambda path, body, status: (200, '{"version": "1.0", "status": "ok"}'),
+                 "a page": lambda path, body, status: (200, "<html>Ollama is running</html>")}
+        for name in AI_ANSWERS:
+            for case, answer in cases.items():
+                with self.subTest(f"{name}: {case}"):
+                    _, report, _, got = self.ask(name, answer)
+                    self.assertEqual(([], []), (report.unprotected, report.by_design))
+                    self.assertLessEqual(len(got), 3)
+
+    def test_once_open_once_not(self):
+        turns = iter([True, False, False])
+        _, report, _, _ = self.ask("Ollama", lambda path, body, status: (200, body) if next(turns) else (401, "{}"))
+        self.assertEqual([], report.unprotected)
+
+    def test_open_webui_with_sign_in(self):
+        said = json.dumps({**AI_ANSWERS["Open WebUI"], "features": {"auth": True}})
+        self.assertEqual([], self.ask("Open WebUI", lambda path, body, status: (200, said))[1].unprotected)
+
+    def test_off_nothing_is_asked(self):
+        self.assertEqual([], self.ask("Ollama", lambda path, body, status: (200, body), on=False)[3])
+        self.assertFalse(config_model.build_config({}).typed.validators.service_exposure.ai_services)
+        self.assertEqual((21,), services.Limits(ports=(21,)).asked_ports)
+        self.assertIn("validators.service_exposure.ai_services", config_schema._PASSIVE_FORCE_OFF_KNOBS)
+
+    def test_no_question_runs_or_reads_anything(self):
+        self.assertEqual({
+            "/api/tags", "/v1/models", "/api/v0/models", "/api/config", "/api/kernelspecs", "/api/2.0/mlflow/experiments/get?experiment_id=999999999999",
+            "/api/version", "/config", "/collections", "/v1/meta", "/api/v2/auth/identity"}, {s.path for s in ai_services.AI_SERVICES})
 
 
 # Made up, and put together here so that no line of this file has the shape of a key.

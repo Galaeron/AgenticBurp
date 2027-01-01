@@ -66,7 +66,7 @@ SPLITS = {
                            "coverage_model_catalog_outputs",
                            "coverage_model_catalog_storage", "coverage_model_catalog_uploads", "coverage_model_catalog_desync", "coverage_model_catalog_crypto",
                            "coverage_model_catalog_reach", "coverage_model_catalog_messages",
-                           "coverage_model_catalog_host"),
+                           "coverage_model_catalog_host", "coverage_model_catalog_assistant"),
         None, frozenset()),
     "coverage_tracker": Split(
         "coverage_tracker",

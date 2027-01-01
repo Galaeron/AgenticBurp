@@ -31,7 +31,7 @@ from harness.models import Finding, HttpExchange
 HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
 REPOSITORIES = ("store_ddl", "store_rows", "store_schema", "store_layout", "store_findings", "store_observations", "store_plans",
-                "store_proofs", "store_ledger", "store_engagement", "store_maintenance", "store_writer",
+                "store_proofs", "store_ledger", "store_team", "store_engagement", "store_maintenance", "store_writer",
                 "store_migrations")
 MODULES = ("store_state",) + REPOSITORIES
 

@@ -98,7 +98,7 @@ class _AgentSection(_Strict):
     temperature: Optional[_Number] = None
 
 
-_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl", "dalfox", "commix")
+_OUTSIDE_TOOLS = ("nuclei", "nikto", "wapiti", "testssl", "dalfox", "commix", "garak", "prowler", "trivy")
 
 # Keys config.yaml ships as null, or as an empty list/map, typed here.
 _SHIPPED_TYPES: dict[str, Any] = {
@@ -111,6 +111,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
        for role in ("coordinator", "agents", "iterative", "helpers")},
     "model_backups.off_machine_allowed": list[StrictStr],
     "web_search.key_env": Optional[StrictStr],
+    "alerts.email.to": list[StrictStr],
     "ollama.api_key_env": Optional[StrictStr],
     "ollama.max_cost_usd": Optional[_Number],
     "ollama.price_per_million": Optional[dict[str, _Number]],
@@ -150,6 +151,14 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.execution_proof.repeats": Annotated[StrictInt, Field(ge=3, le=8)],
     "validators.execution_proof.wait_seconds": Annotated[StrictInt | StrictFloat, Field(ge=1, le=30)],
     # A tool in a container: its requests and its seconds (never under 30: it must start and report).
+    **{f"source.{limit}": _PositiveInt for limit in ("max_files", "max_file_mb", "max_total_mb", "max_depth", "max_seconds", "max_seeds", "max_leads")},
+    "source.scanners.max_seconds": Annotated[StrictInt, Field(ge=60, le=21600)],
+    "source.scanners.max_leads": _PositiveInt,
+    "source.packages.max_names": _PositiveInt,
+    "source.fix.port": Annotated[StrictInt, Field(ge=1, le=65535)],
+    "source.fix.max_seconds": _PositiveInt,
+    "source.fix.ready_seconds": _PositiveInt,
+    "source.packages.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
     "outside_names.max_names": _PositiveInt,
     "outside_names.max_requests": _PositiveInt,
     "outside_names.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
@@ -161,8 +170,19 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "validators.service_exposure.wait_seconds": Annotated[StrictInt | StrictFloat, Field(gt=0, le=30)],
     "validators.service_exposure.max_hosts": _PositiveInt,
     "validators.service_exposure.max_requests": _PositiveInt,
+    "validators.service_exposure.infrastructure.max_requests": _PositiveInt,
+    "validators.setting_audit.max_requests": _PositiveInt,
+    "validators.setting_audit.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
+    "validators.setting_audit.aws.regions": list[Annotated[StrictStr, Field(pattern=r"^[a-z]{2}(-[a-z]+)+-[0-9]$")]],
     "validators.leaked_key.max_keys": _PositiveInt,
     "validators.leaked_key.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
+    "engagement.ai_canaries": list[StrictStr],
+    "engagement.ai_tools_allowed": list[StrictStr],
+    "validators.ai_applications.max_questions": _PositiveInt,
+    "validators.ai_applications.max_question_chars": Annotated[StrictInt, Field(ge=200, le=4000)],
+    "validators.ai_applications.max_fields": _PositiveInt,
+    "validators.ai_applications.pause_seconds": Annotated[StrictInt | StrictFloat, Field(ge=0, le=60)],
+    "validators.ai_applications.answer_seconds": Annotated[StrictInt | StrictFloat, Field(gt=0, le=60)],
     "validators.write_integrity.restore_routes": list[StrictStr],
     "validators.browser_isolation.stated_cookies": StatedCookies,
     "validators.business_flow.read_backs": list[StrictStr],
@@ -282,6 +302,7 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement_terms.internal_addresses": (list[StrictStr], []),
     "engagement_terms.key_issuers": (list[StrictStr], []),
     "engagement_terms.outside_services": (list[StrictStr], []),
+    "engagement_terms.audit_targets": (list[StrictStr], []),
     "engagement_terms.one_session_per_account": (StrictBool, False),
     "engagement_terms.password_accounts": (list[dict[str, StrictStr]], []),
     # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and
@@ -290,6 +311,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     # The unsafe agent's run budgets (unsafe_agent.gates.Limits.from_settings). Any
     # value above zero; the server's POST /settings changes them for the next run
     # and a run's start body may set its own.
+    "team.tool_calls_per_minute": (_PositiveInt, 120),
+    "team.tool_starts_per_hour": (_PositiveInt, 4),
     "unsafe_agent.limits.max_turns": (_PositiveInt, 40),
     "unsafe_agent.limits.max_tokens": (_PositiveInt, 400_000),
     "unsafe_agent.limits.max_sends": (_PositiveInt, 500),
@@ -498,13 +521,14 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
         typed = config_model(config_path).model_validate(_without_deprecated(cfg))
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
-    from harness import backup_settings, client_name, config_schema
+    from harness import backup_settings, client_name, config_schema, team_access
     result = config_schema.validate_config(cfg)
     if result.errors:
         raise ConfigError(result.errors)
     try:
         backup_settings.of_settings(typed)
         client_name.client_id(cast(Any, typed).engagement.client)
+        team_access.check_settings(typed)
     except ValueError as e:
         raise ConfigError([str(e)]) from None
     return typed

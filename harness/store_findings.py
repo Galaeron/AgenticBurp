@@ -21,6 +21,8 @@ from harness import store_rows
 from harness import store_ddl
 from harness import store_layout
 from harness import store_schema
+from harness import store_team
+from harness import team_access
 
 
 def host_of(url: str) -> str:
@@ -428,6 +430,8 @@ def _host_finding_rows(host: str, engagement_id: str, captured_principal: str | 
                        run_id: str | None) -> list:
     """The host's stored finding rows in the partition (and principal and run, when
     named), oldest first, with their proof, input and suppression columns."""
+    if team_access.hidden(host):
+        return []
     conn = store_schema._connect()
     try:
         return conn.execute(
@@ -609,6 +613,8 @@ def suppress_finding(fingerprint: str, reason: str = "") -> None:
     """
     conn = store_schema._connect()
     try:
+        if store_team.hides_fingerprint(conn, fingerprint):
+            raise LookupError("no such finding")
         conn.execute(
             "INSERT OR REPLACE INTO finding_suppressions (fingerprint, reason, suppressed_at) VALUES (?, ?, ?)",
             (fingerprint, reason, time.time()),
@@ -622,6 +628,8 @@ def unsuppress_finding(fingerprint: str) -> bool:
     """Removes a suppression. Returns True if a row was actually removed."""
     conn = store_schema._connect()
     try:
+        if store_team.hides_fingerprint(conn, fingerprint):
+            return False
         cur = conn.execute("DELETE FROM finding_suppressions WHERE fingerprint = ?", (fingerprint,))
         conn.commit()
         return cur.rowcount > 0
@@ -647,6 +655,7 @@ def list_suppressions() -> list[dict]:
         rows = conn.execute(
             "SELECT fingerprint, reason, suppressed_at FROM finding_suppressions ORDER BY suppressed_at DESC"
         ).fetchall()
+        rows = [row for row in rows if not store_team.hides_fingerprint(conn, row[0])]
     finally:
         conn.close()
     return [{"fingerprint": fp, "reason": reason, "suppressed_at": ts} for (fp, reason, ts) in rows]
@@ -686,6 +695,8 @@ def remove_issue_merge(host: str, source_id: str) -> bool:
 
 def all_issue_merges(host: str) -> dict[str, str]:
     """{source_id: target_id} for every active merge override on `host`."""
+    if team_access.hidden(host):
+        return {}
     conn = store_schema._connect()
     try:
         rows = conn.execute(

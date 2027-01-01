@@ -319,6 +319,8 @@ class _AdmissionFixture(unittest.TestCase):
     def calls(self) -> dict:
         """One request per traffic route; each would reach the target if admitted."""
         origin = self.site.origin
+        from harness import team_profiles
+        team_profiles.save("saved", {"base_url": origin + "/"})
         return {
             ("POST", "/crawl"): ("/crawl", {"base_url": origin + "/", "max_pages": 2}),
             ("POST", "/crawl-roles"): ("/crawl-roles", {
@@ -339,6 +341,8 @@ class _AdmissionFixture(unittest.TestCase):
             ("POST", "/ui/api/engagement/{host}/investigate"): (
                 f"/ui/api/engagement/{_IN_SCOPE}/investigate",
                 {"base_url": origin + "/", "operating_profile": "deep-assessment"}),
+            # A run the operator saved, started by its name.
+            ("POST", "/automation/profiles/{name}/start"): ("/automation/profiles/saved/start", {}),
             # A recorded session's identities, asked once each whether they still work.
             ("POST", "/ui/api/session-import"): ("/ui/api/session-import", {
                 "target": origin + "/", "files": [_RECORDING % origin], "check_sessions": True}),

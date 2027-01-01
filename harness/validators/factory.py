@@ -147,10 +147,13 @@ MESSAGE_CHECKS = {"soap_action": "soap_action", "xml_value": "xml_value", "strea
 # leg -> its switch in validators.ssrf.
 SSRF_REACH = {"reach_metadata": "cloud_metadata", "reach_services": "internal_services",
               "reach_protocols": "other_protocols", "reach_filter": "filter_ways"}
+# leg -> its switch in validators.ai_applications.
+AI_APPLICATIONS = {"assistant_instructions": "instructions_leak", "assistant_tools": "tools", "mcp_server": "mcp_servers"}
 # leg -> (its section, its switch), for the legs that share a section.
 _SHARED_SECTIONS = {**{leg: ("session_identity", switch) for leg, switch in SESSION_IDENTITY.items()},
                     **{leg: ("upload_depth", switch) for leg, switch in UPLOAD_DEPTH.items()},
                     **{leg: ("ssrf", switch) for leg, switch in SSRF_REACH.items()},
+                    **{leg: ("ai_applications", switch) for leg, switch in AI_APPLICATIONS.items()},
                     **{leg: ("message_checks", switch) for leg, switch in MESSAGE_CHECKS.items()}}
 
 
@@ -192,9 +195,28 @@ def _password_checks(section, factory) -> dict:
 
 
 def _service_limits(s) -> Any:
+    from .infrastructure_questions import Advisories, Options
     from .service_exposure_validator import Limits
+    own = s.infrastructure
     return Limits(ports=tuple(dict.fromkeys(s.ports)), pause_seconds=s.pause_seconds, wait_seconds=s.wait_seconds,
-                  max_hosts=s.max_hosts, max_requests=s.max_requests)
+                  max_hosts=s.max_hosts, max_requests=s.max_requests, ai_services=s.ai_services,
+                  infrastructure=Options(own.enabled, own.max_requests, Advisories.read(own.advisory_file if own.enabled else "")))
+
+
+def talk_limits(factory: "ValidatorFactory") -> Any:
+    """The numbers of validators.ai_applications, shared by all checks that ask an assistant."""
+    from .assistant_talk import Limits
+    s = factory.section("ai_applications")
+    return Limits(s.max_questions, s.max_question_chars, s.max_fields, s.pause_seconds, s.answer_seconds)
+
+
+def _ai_application(_section, factory) -> dict:
+    return {"allowed_hosts": factory.allowed_hosts, "limits": talk_limits(factory)}
+
+
+def _assistant_tools(section, factory) -> dict:
+    oob = _oob(section, factory)
+    return {**_ai_application(section, factory), "collaborator": oob["collaborator"], "oob_callbacks_enabled": oob["oob_callbacks_enabled"]}
 
 
 def _platform_packs(switches) -> list:
@@ -441,11 +463,20 @@ SPECS: dict[str, _Spec] = {
         "allowed_hosts": f.allowed_hosts, "limits": _service_limits(s)}),
     "leaked_key": (".leaked_key_validator:LeakedKeyValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "max_keys": s.max_keys, "pause_seconds": s.pause_seconds}),
+    # Settings of a cloud account, read with a login of the client's; once, from the same stage. Default off.
+    "setting_audit": (".setting_audit_validator:SettingAuditValidator", lambda s, f: {
+        "allowed_hosts": f.allowed_hosts}),
     # A captured write carrying a version token, re-sent with a stale version, then restored.
     "optimistic_lock": (".optimistic_lock_validator:OptimisticLockValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "token_required_paths": s.token_required_paths or ()}),
     # An instruction inside quoted text, asked for with a harmless marker. POSTs.
-    "prompt_canary": (".prompt_canary_validator:PromptCanaryValidator", _scoped(10.0)),
+    "prompt_canary": (".prompt_canary_validator:PromptCanaryValidator", lambda s, f: {
+        **_scoped(10.0)(s, f), "documents": s.documents is True, "limits": talk_limits(f)}),
+    # Applications with a language model. Each runs once, from the engagement's legs stage
+    # (ai_applications_run). Default off.
+    "assistant_instructions": (".assistant_instructions_validator:AssistantInstructionsValidator", _ai_application),
+    "assistant_tools": (".assistant_tools_validator:AssistantToolsValidator", _assistant_tools),
+    "mcp_server": (".mcp_server_validator:McpServerValidator", _ai_application),
     # Messages, request paths and redirects inside the page; the browser is browser_xss's.
     "browser_messages": (".browser_messages_validator:BrowserMessagesValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "max_pages": min(s.max_pages, 20),
@@ -518,7 +549,7 @@ CONFIGURED = object()
 _DEFAULT_OFF = frozenset({
     "cross_identity", "authz_reads", "graphql_authz", "query_injection", "identity_drift",
     "uniqueness_race", "one_time_credential", "workflow_misuse", "optimistic_lock",
-    "service_exposure", "leaked_key",
+    "service_exposure", "leaked_key", "assistant_instructions", "assistant_tools", "mcp_server", "setting_audit",
     "prompt_canary", "public_backends", "platform_packs", "browser_messages",
     "client_injection",
     "code_eval", "argument_option", "page_directives",

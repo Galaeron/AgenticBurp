@@ -57,7 +57,7 @@ class _Probe:
         return self.seen(policy="script-src 'nonce-same'", navigation_bodies=[page], placed=self.mark in insert("x") or "%3C" in url,
                          ran={self.value()} if self.says() else set())
 
-    async def worker_of(self, url, headers, script=""):
+    async def worker_of(self, url, headers, script="", *, carries=False):
         return self.seen(workers=[{"script": "http://shop.example/sw.js", "scope": ""}],
                          answers=[{"scope": "/", "said": self.value() if self.says() else ""}])
 

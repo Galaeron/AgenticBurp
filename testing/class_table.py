@@ -28,7 +28,7 @@ _LABEL_NAMES = {"auth_bypass": "auth", "security_misconfiguration": "misconfig"}
 _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
     "A01:Broken-Access-Control": (
         "idor", "bfla", "pseudo_header_bypass", "parser_disagreement", "path_traversal", "csrf", "websocket", "client_request_path",
-        "public_backend_exposure", "platform_exposure", "service_exposure", "leaked_key", "script_inclusion", "cross_site_leak", "stored_credential", "oauth_redirect_address",
+        "public_backend_exposure", "platform_exposure", "service_exposure", "leaked_key", "system_prompt_leak", "assistant_tool_call", "mcp_exposure", "insecure_setting", "script_inclusion", "cross_site_leak", "stored_credential", "oauth_redirect_address",
         "oauth_code_binding", "oauth_account_link", "oauth_scope_upgrade", "reset_account_swap",
         "computable_identifier",
         "photo_location",
@@ -41,7 +41,7 @@ _OWASP_CLASSES: dict[str, tuple[str, ...]] = {
         "code_eval", "argument_injection", "page_directive_injection",
         "mail_header_injection", "mail_command_injection", "formula_injection", "format_string",
         "remote_file_inclusion", "cloud_metadata_read", "internal_service_reach", "fetch_protocol_reach", "fetch_filter_bypass",
-        "soap_action_mismatch", "xml_value_injection", "stream_event_injection"),
+        "soap_action_mismatch", "xml_value_injection", "stream_event_injection", "document_instruction"),
     "A04:Insecure-Design": (
         "business_logic", "business_logic_enhanced", "workflow_circumvention", "rate_limit",
         "race_condition", "toctou", "lost_update", "file_upload", "http_request_smuggling",
